@@ -1,6 +1,7 @@
-"""Profile strings: grammar, canonical form and errors (specs/behaviors/determinism.md#grammar).
+"""Profile strings: grammar, canonical form and errors (specs/behaviors/determinism.md#grammar), and named
+profiles as dated entries (specs/behaviors/determinism.md#dated-entries).
 
-No factor is built, so the registry is empty. These tests register factors of their own.
+The grammar tests use a registry of their own, with made-up factors.
 """
 from decimal import Decimal
 
@@ -23,19 +24,70 @@ def parse(text):
     return profiles.parse(text, FAKE)
 
 
-def test_the_registry_is_empty_and_baseline_is_named():
-    assert profiles.FACTORS == {}
-    assert list(profiles.NAMED) == ["baseline"] and profiles.DEFAULT == "baseline"
+def test_the_registry_and_the_named_profiles():
+    assert list(profiles.FACTORS) == ["dwell-scatter"]
+    assert sorted(profiles.NAMED) == ["baseline", "realistic"] and profiles.DEFAULT == "realistic"
     p = profiles.parse("baseline")
-    assert p is profiles.BASELINE and p.canonical == "baseline" and p.factors == () and p.pinned_seed == 0
-    assert profiles.default() is profiles.BASELINE
+    assert p is profiles.BASELINE and p.canonical == "baseline" and p.factors == () and p.entries == ()
+    r = profiles.parse("realistic")
+    assert r is profiles.REALISTIC and profiles.default() is r and r.pinned_seed == 0
+    assert r.entries == (profiles.Entry("dwell-scatter", (), "2026-12-13", None),)
+    assert r.factors == (("dwell-scatter", ()),)
 
 
-def test_every_factor_list_is_unknown_today():
-    for text in ("dwell-scatter", "signal-delays,dwell-scatter", "realistic", "storm"):
+def test_the_real_factor_parses():
+    assert profiles.parse("dwell-scatter").canonical == "dwell-scatter"
+    assert profiles.parse("dwell-scatter:scale=1.0").canonical == "dwell-scatter"
+    assert profiles.parse("dwell-scatter:scale=0.50:seed=07").canonical == "dwell-scatter:scale=0.5:seed=7"
+    # A custom profile carries no dates: on for all time.
+    assert profiles.parse("dwell-scatter").entries == (profiles.Entry("dwell-scatter", ()),)
+    for text in ("dwell-scatter:scale=2.01", "dwell-scatter:scale=-0.5", "dwell-scatter:start=20261213"):
+        with pytest.raises(profiles.BadProfile):
+            profiles.parse(text)
+    for text in ("signal-delays,dwell-scatter", "storm"):
         with pytest.raises(profiles.UnknownName) as e:
             profiles.parse(text)
         assert e.value.name == text.split(",")[0]
+
+
+def test_an_entry_applies_on_service_dates_in_start_to_end():
+    e = profiles.Entry("dwell-scatter", (), "2026-12-13", "2027-01-01")
+    assert [e.applies(d) for d in ("2026-12-12", "2026-12-13", "2026-12-31", "2027-01-01")] == [
+        False, True, True, False]
+    assert profiles.Entry("dwell-scatter").applies("1970-01-01") and profiles.Entry("dwell-scatter").applies("2099-12-31")
+    assert profiles.Entry("dwell-scatter", (), None, "2027-01-01").applies("2026-01-01")
+
+
+E = profiles.Entry
+
+
+@pytest.mark.parametrize("entries", [
+    (E("dwell-scatter", (), "2026-12-13"), E("dwell-scatter", (("scale", "2"),), "2027-01-01")),   # first has no end
+    (E("dwell-scatter", (), "2026-12-13", "2027-02-01"), E("dwell-scatter", (("scale", "2"),), "2027-01-01")),
+    (E("dwell-scatter", (), None, "2027-01-01"), E("dwell-scatter", (("scale", "2"),))),            # second has no start
+    (E("dwell-scatter", (), "2027-01-01", "2026-12-13"),),                                           # start after end
+    (E("dwell-scatter", (), "2027-01-01", "2027-01-01"),),                                           # empty
+    (E("dwell-scatter", (("scale", "2"),), "2027-01-01"), E("dwell-scatter", (), "2026-12-13", "2027-01-01")),
+    (E("storm", (), "2026-12-13"),),
+    (E("dwell-scatter", (("scale", "1"),), "2026-12-13"),),        # a default is left out
+    (E("dwell-scatter", (("scale", "2.0"),), "2026-12-13"),),      # not canonical
+    (E("dwell-scatter", (("scale", "3"),), "2026-12-13"),),        # out of range
+    (E("dwell-scatter", (("seed", "3"),), "2026-12-13"),),         # a named profile pins its seed, not a factor's
+    (E("dwell-scatter", (), "2026-13-01"),),
+    (E("dwell-scatter", (), "20261213"),),
+])
+def test_bad_definitions_do_not_load(entries):
+    with pytest.raises((profiles.BadProfile, ValueError)):
+        profiles.named("test", entries)
+
+
+def test_good_definitions_load():
+    p = profiles.named("test", (
+        E("dwell-scatter", (), "2026-12-13", "2027-01-01"),
+        E("dwell-scatter", (("scale", "1.5"),), "2027-01-01", "2027-02-01"),
+        E("dwell-scatter", (), "2027-03-01"),
+    ))
+    assert p.canonical == "test" and len(p.entries) == 3
 
 
 def test_canonical_form_is_order_insensitive():
