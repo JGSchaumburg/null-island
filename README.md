@@ -4,11 +4,11 @@ Null Island is a small made-up island city with its city hall at latitude 0, lon
 
 It exists so transit data tools can be built, tested and demonstrated against a system a person can fully understand: small enough to hold in your head, big enough to be a real feed.
 
-![Sketch map of Null Island: a round main island with a downtown grid, two subway lines crossing at City Hall, two rail lines, eight bus routes, and Epsilon Isle to the southwest](docs/images/sketch-map.png)
+![The map viewer at 08:01 on a weekday: Null Island tilted, with the subway, rail and bus lines in their colours, stations, district names, downtown buildings, and 77 vehicles from the realtime feed. A legend on the left lists every line and route.](docs/images/viewer-island.png)
 
 ## Status
 
-Just started. Nothing is published yet: no feed, no service, no map viewer. The seed world is in [`world/`](world/) and the design is written down as [specs](specs/README.md), with the work ahead in [plans](plans/README.md). Station, line and place names are provisional.
+Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed from it, and draws it all in a map viewer, but no instance is published yet. The seed world is in [`world/`](world/) and the design is written down as [specs](specs/README.md), with the work ahead in [plans](plans/README.md). Station, line and place names are provisional.
 
 ## The seed network
 
@@ -74,6 +74,17 @@ CI runs these and the other checks in [specs/architecture.md](specs/architecture
     curl 'http://127.0.0.1:8080/gtfs-rt/vehicle-positions?at=2027-03-01T07:30:00Z&format=json'
 
 Add `profile=baseline`, or put `/p/baseline` in front of the path, to name the profile; until the first disruption factor is built, `baseline` is the only one and the default. Response headers say which profile and seed answered.
+
+**Open the map viewer.** Fetch the viewer's pinned third-party files once (MapLibre, deck.gl, protobuf.js, fflate, the official `gtfs-realtime.proto` and label glyphs, about 2.5 MB, each checked against its SHA-384 hash into `dist/viewer/vendor/`), then serve and open <http://127.0.0.1:8080/>:
+
+    .venv/bin/null-island viewer-assets
+    .venv/bin/null-island serve
+
+It reads the same public endpoints as any client and draws every vehicle in VehiclePositions, moving along its trip's shape one feed update behind. **Time** picks a date, a time of day and a speed (try a weekday at 08:00, 60x); the choice goes in the URL, so `/?at=2027-03-01T08:00:00Z&speed=60` can be shared. Hover or tap a vehicle or station for what it is. `/p/<profile>/` shows a profile. The downtown buildings are provisional, generated until the base map has real ones. It is display only: nothing in it changes the world. See [specs/screens/map-viewer.md](specs/screens/map-viewer.md).
+
+![Downtown in the map viewer at 08:02 on a weekday: extruded provisional buildings on the street grid, the downtown circulator and rail lines, a rail train at Origin Terminal](docs/images/viewer-downtown.png)
+
+The headless check of the viewer needs the `browser` extra and Playwright's Chromium: `.venv/bin/pip install -e '.[dev,browser]'`, `.venv/bin/python -m playwright install chromium`, then `.venv/bin/pytest tests/test_viewer_browser.py --viewer`. `tools/viewer/screenshots.py` redraws the two viewer images.
 
 If you moved something on the map, redraw the images and commit them. That needs the `render` extra: `.venv/bin/pip install -e '.[render]'`, then `.venv/bin/python tools/sketch/render.py`. See [tools/sketch](tools/sketch/README.md).
 
