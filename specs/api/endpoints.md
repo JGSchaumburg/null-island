@@ -12,7 +12,7 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 | `/gtfs-rt/trip-updates` | `application/x-protobuf` | TripUpdates |
 | `/gtfs-rt/alerts` | `application/x-protobuf` | Alerts |
 | `/world/map.geojson` | `application/geo+json` | The base map file from the build, byte for byte |
-| `/world/transit.geojson` | `application/geo+json` | The transit network file from the build, byte for byte |
+| `/world/alignments.geojson` | `application/geo+json` | The line and route alignments file from the build, byte for byte |
 | `/version` | `application/json` | `{"feed_version": string, "service_version": string, "scenarios": [string]}` |
 | `/healthz` | `text/plain` | `ok` |
 

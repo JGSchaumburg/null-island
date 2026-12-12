@@ -2,15 +2,18 @@
 
 ## Rule
 
-The world is three files under `world/`:
+The world is two GeoJSON files and a set of gitsheets sheets, all under `world/`:
 
-| File | Holds | Format |
+| Path | Holds | Format |
 |---|---|---|
 | `world/map.geojson` | The base map ([base-map.md](base-map.md)) | GeoJSON, one feature per line |
-| `world/transit.geojson` | Stations, stops and lines ([transit-network.md](transit-network.md)) | GeoJSON, one feature per line |
-| `world/service.yaml` | When and how often vehicles run ([service.md](service.md)) | YAML |
+| `world/alignments.geojson` | The path of each line and bus route ([transit-network.md](transit-network.md#alignments)) | GeoJSON, one feature per line |
+| `world/transit/<sheet>/` | Stations, stops, lines, routes and their stop lists ([transit-network.md](transit-network.md)) | gitsheets records |
+| `world/service/<sheet>/` | When and how often vehicles run ([service.md](service.md)) | gitsheets records |
 
-These files are the only source of truth for the world. People edit them by pull request, by hand or with a tool, and every edit must leave them in the canonical form below.
+Each sheet is declared by `.gitsheets/<sheet>.toml` at the repo root: its root directory, its path template and its schema. These files and the sheet configs are the only source of truth for the world. People change them by pull request, and every change must leave them in the canonical forms below.
+
+Geometry stays in GeoJSON because it is geometry: polygons and long lines read best in map tools. Everything else about the transit system is a table of small records, and one record per file is what gitsheets gives: one thing to find, one file to edit, one line in a diff.
 
 ## Applies To
 
@@ -32,31 +35,53 @@ A world GeoJSON file is a valid RFC 7946 FeatureCollection laid out so that a ch
 - Numbers are written in plain decimal, never with an exponent, with no trailing zeros after the decimal point and no `-0`. Whole numbers have no decimal point.
 - No foreign members at the collection level. The collection has no `name`, `crs` or `bbox`.
 
-A file is canonical exactly when reading it and writing it back with these rules gives the same bytes. The validator checks this.
+A file is canonical exactly when reading it and writing it back with these rules gives the same bytes. The validator checks this. `tools/sketch/world_io.py` writes this form.
+
+### Records
+
+Transit and service data are [gitsheets](https://github.com/JarvusInnovations/gitsheets) records: one TOML file per record, at the path the sheet's template renders from the record's own fields, under the sheet's root.
+
+- Each sheet's config, `.gitsheets/<sheet>.toml`, holds `[gitsheet] root`, `[gitsheet] path` and a `[gitsheet.schema]` JSON Schema with `additionalProperties = false`. The sheets, their templates and their fields are listed in [transit-network.md](transit-network.md#sheets) and [service.md](service.md#sheets).
+- A record file is canonical when it is exactly the bytes gitsheets writes for that record: keys sorted, TOML as gitsheets serializes it. gitsheets defines the form; this project does not restate it.
+- A record is valid when it passes its sheet's schema and sits at the path its template renders.
+- Counts, minutes and seconds are TOML integers. Coordinates are TOML numbers: a float, except that a whole value is written as an integer (`lat = 0`, not `lat = 0.0`). That is how the gitsheets command line writes them, and `gitsheets check` rejects `0.0` as not canonical. The Python binding keeps an integer and a float apart, so tooling that writes through it must pass a whole coordinate as an integer.
+
+### How records are written
+
+Records live on the code branch, in the same tree as the specs and the build, and travel in the same pull request as any spec or code change they go with. They are not kept on a separate data branch or submodule, though gitsheets supports both: the world is small, changes to it are reviewed like code, and the build must read the world and the code from one commit.
+
+There are two ways to change a record. Both end in the same canonical bytes.
+
+1. **Through gitsheets.** `gitsheets upsert`, `gitsheets-axi upsert` or `patch`, or the Python binding's `transact`. Each call validates every record, writes canonical bytes and makes one commit on the checked-out branch. Pass a conventional commit message with `--message`. gitsheets writes the commit, not the working tree, so run `git checkout HEAD -- world/` afterwards to bring the files up to date. A bulk change goes in one call, so it is one commit.
+2. **By hand.** Edit the TOML file, then run `gitsheets check <sheet> <file> --fix`, which validates it and rewrites it in canonical form. Commit it like any other file.
+
+Sheet configs are read from the committed tree, so a change to `.gitsheets/` must be committed before gitsheets reads records with it.
 
 ### Ids
 
-Every feature has an id of the form `<kind>/<slug>`.
+Every thing in the world has a world id of the form `<kind>/<slug>`.
 
-- `kind` is one of the kinds listed in [base-map.md](base-map.md) or [transit-network.md](transit-network.md).
-- `slug` matches `[a-z0-9][a-z0-9+-]*`. It is readable: it says what the thing is, such as `station/city-hall`, `line/subway-v` or `road/radius-road`.
-- Bus stops are numbered: `stop/bus-0001` and up, four digits. A new stop takes the next number never used before.
-- The feature's `id` member and its `properties.id` are equal. The copy in properties is there because many tools drop the top-level id.
-- Ids are stable. Renaming a feature does not change its id. An id is never reused for a different thing, even after its feature is removed.
-- Ids are unique across all world files.
+- In GeoJSON files the id is the feature's `id`, and `properties.id` repeats it because many tools drop the top-level id. `kind` is one of the kinds in [base-map.md](base-map.md), or `line` or `route` in the alignments file.
+- In a sheet the record's `id` field is the slug, and the kind is fixed by the sheet: `stations` gives `station`, `stops` gives `stop`, `lines` gives `line`, `routes` gives `route`. The record at `world/transit/stops/bus-0042.toml` has the world id `stop/bus-0042`. Records that only join or configure other records (stop lists, service records) have no world id.
+- A field that refers to another record holds its slug: `station = "city-hall"`, `route = "bus-7"`.
+- `slug` matches `[a-z0-9][a-z0-9+-]*`. It is readable: it says what the thing is, such as `city-hall`, `subway-v` or `radius-road`. Transit slugs do not use `+`.
+- Bus stops are numbered: `bus-0001` and up, four digits. A new stop takes the next number never used before. A stop's street can change when it moves; its number cannot, so the number is the id.
+- Ids are stable. Renaming a thing does not change its id. An id is never reused for a different thing, even after it is removed.
+- World ids are unique across all world files and sheets.
 
-Ids flow through to every output unchanged. A GTFS `stop_id`, `route_id` or vehicle id can be traced to a world feature by reading it.
+World ids flow through to every output unchanged. A GTFS `stop_id`, `route_id` or vehicle id can be traced to a feature or record by reading it.
 
 ### Names
 
-Every feature has a `name`. Names of places, stations and lines are provisional and may change by pull request without changing ids.
+Every feature and every station, stop, line and route record has a `name`. Names of places, stations and lines are provisional and may change by pull request without changing ids.
 
 ### Coordinates
 
-- WGS84 longitude, latitude order, as RFC 7946 requires. No altitude.
+- GeoJSON: WGS84 longitude, latitude order, as RFC 7946 requires. No altitude.
+- Records: separate `lat` and `lon` fields.
 - Rounded to 5 decimal places, about 1.1 m.
 - Every coordinate lies within longitude and latitude -0.1 to 0.1, about 11 km from 0, 0 in each direction.
-- City Hall (`poi/city-hall`) and City Hall station (`station/city-hall`) are at exactly `[0,0]`.
+- City Hall (`poi/city-hall`) and City Hall station (`station/city-hall`) are at exactly 0, 0.
 - Polygon rings are closed and follow the right-hand rule: exterior rings counterclockwise, holes clockwise.
 
 ### The distance rule
@@ -72,10 +97,12 @@ Null Island keeps UTC. The IANA time zone is `Etc/UTC`, with no daylight saving.
 ## Principles
 
 **Inherited**
-- [One source of truth](../principles.md#one-source-of-truth): the canonical form makes every change a reviewable line diff.
+- [One source of truth](../principles.md#one-source-of-truth): canonical GeoJSON and canonical records make every change a reviewable line diff.
 - [Legible over realistic](../principles.md#legible-over-realistic): readable ids that flow unchanged into every output, and a distance rule a person can check by hand.
+
+**Local**
+- **Geometry in GeoJSON, tables in sheets.** A thing that is mostly coordinates (a district, a road, an alignment) is a GeoJSON feature. A thing that is mostly fields (a stop, a line, a headway) is a record. A stop's position is two fields, so it is a record.
 
 ## Open questions
 
-1. Whether bus stops should move from numbered ids to readable ids, such as the stop's street and cross street, before the first published feed. Changing later breaks the stable id rule.
-2. Whether the canonical form should be enforced by a formatter that rewrites files in place, in addition to the check.
+1. Whether the two GeoJSON files should get an in-place formatter like `gitsheets check --fix`, in addition to the check. Records already have one.

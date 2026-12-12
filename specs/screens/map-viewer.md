@@ -11,7 +11,8 @@ The viewer reads only public endpoints of the same service, the same ones any cl
 | Data | From |
 |---|---|
 | Base map | `/world/map.geojson` |
-| Stations, stops and line colours | `/world/transit.geojson` and `/gtfs/schedule.zip` (`routes.txt`) |
+| Stations, stops and line colours | `/gtfs/schedule.zip` (`stops.txt`, `routes.txt`) |
+| Line and route alignments | `/world/alignments.geojson` |
 | Trip shapes and trip to shape lookups | `/gtfs/schedule.zip` (`trips.txt`, `shapes.txt`) |
 | Vehicles | `/gtfs-rt/vehicle-positions` in protobuf, the public feed |
 

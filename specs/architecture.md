@@ -4,7 +4,7 @@
 
 Three parts, one direction of flow:
 
-1. **Source.** The world files in `world/`: base map, transit network, service definition. People edit these by pull request.
+1. **Source.** The world in `world/`: the base map and the line alignments as GeoJSON, the transit network and the service definition as gitsheets records, declared by the sheet configs in `.gitsheets/`. People edit these by pull request.
 2. **Build.** A deterministic build reads the source, validates it, and writes the generated outputs: the GTFS Schedule zip, the vehicle schedule model the realtime service reads, and the base map data the viewer reads.
 3. **Serve.** A small stateless HTTP service, shipped as one container image, serves the generated outputs, computes GTFS Realtime feeds per request, and serves the map viewer page.
 
@@ -14,7 +14,8 @@ Nothing flows back. No running component writes to the source or keeps state bet
 
 | Path | Kind | Contents |
 |---|---|---|
-| `world/` | Source | `map.geojson`, `transit.geojson`, `service.yaml` (see [world/format.md](world/format.md)) |
+| `world/` | Source | `map.geojson`, `alignments.geojson`, and the records under `transit/` and `service/` (see [world/format.md](world/format.md)) |
+| `.gitsheets/` | Source | One config per sheet: root, path template, schema |
 | `specs/` | Source | What should be true |
 | `plans/` | Source | Work in flight |
 | `docs/` | Source | Documentation and images. The sketch images are rendered from `world/` but committed as documentation. |
@@ -25,7 +26,7 @@ Directories for build, service and viewer code are chosen by the plans that crea
 
 ## Source and generated
 
-- Only files under `world/` define the world. Everything a client can download is generated from them.
+- Only files under `world/` and the sheet configs in `.gitsheets/` define the world. Everything a client can download is generated from them.
 - Generated outputs are not committed, with one exception: documentation images in `docs/images/`, which are committed so the README renders on the forge. They must be reproducible by a documented command.
 - The build is byte-deterministic: the same source and the same build code produce byte-identical outputs, including the GTFS zip.
 
@@ -34,6 +35,7 @@ Directories for build, service and viewer code are chosen by the plans that crea
 | Part | Choice | Why |
 |---|---|---|
 | Build and realtime service | Python 3.12 or later | The sketch tooling is Python with shapely. One language for build and service lets both share one schedule model. |
+| World records | [gitsheets](https://github.com/JarvusInnovations/gitsheets): the `gitsheets` Python package for reading, validating and writing in tooling and the build; the `gitsheets` and `gitsheets-axi` command lines (`npx -y gitsheets`) for people and agents | Canonical, schema-checked records, one per file, in plain git. The Python package and the command line run the same engine and write the same bytes. The Python package version is pinned where tooling installs it. |
 | GTFS Realtime encoding | The official `gtfs-realtime.proto`, compiled bindings | The feed must be what any client expects. |
 | Map viewer | MapLibre GL JS in a static page, with a vehicle layer chosen by the [motion prototype](../plans/motion-prototype.md) (deck.gl is the candidate) | Vector rendering of our own data, no third-party basemap. |
 | Schedule validation | MobilityData's canonical GTFS validator, pinned version | The common bar every consumer trusts. |
@@ -44,7 +46,7 @@ Directories for build, service and viewer code are chosen by the plans that crea
 
 Every pull request and every push to `main` runs these checks. Any failure fails the run.
 
-1. World files are in canonical form ([world/format.md](world/format.md)).
+1. World GeoJSON files and records are in canonical form and records pass their schemas ([world/format.md](world/format.md)).
 2. World files pass every rule in [world/validation.md](world/validation.md).
 3. The build runs twice from a clean checkout and the outputs are byte-identical.
 4. The GTFS Schedule zip passes the validator gate in [feeds/gtfs-schedule.md](feeds/gtfs-schedule.md). The validator report is kept as a run artifact.

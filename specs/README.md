@@ -10,10 +10,10 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 |---|---|
 | [`principles.md`](principles.md) | The purpose of the project and the principles that settle cases no rule covers |
 | [`architecture.md`](architecture.md) | Repo layout, what is source and what is generated, build, CI, container and hosting |
-| [`world/format.md`](world/format.md) | World files: one feature per line, ids, coordinates, the distance rule |
+| [`world/format.md`](world/format.md) | World files: canonical GeoJSON, gitsheets records and how to write them, ids, coordinates, the distance rule |
 | [`world/base-map.md`](world/base-map.md) | Base map schema and the OpenStreetMap tags it uses |
-| [`world/transit-network.md`](world/transit-network.md) | Stations, stops and lines |
-| [`world/service.md`](world/service.md) | The service definition: days, hours, headways, run times, vehicle blocks |
+| [`world/transit-network.md`](world/transit-network.md) | The transit sheets (stations, stops, lines, routes, stop lists) and the alignments |
+| [`world/service.md`](world/service.md) | The service sheets (services, periods, modes, headways), trips, stop times, vehicle blocks |
 | [`world/validation.md`](world/validation.md) | Rules every world change must pass |
 | [`feeds/gtfs-schedule.md`](feeds/gtfs-schedule.md) | The GTFS Schedule feed and its validator gate |
 | [`feeds/gtfs-realtime.md`](feeds/gtfs-realtime.md) | The GTFS Realtime feeds and how vehicle state is computed |

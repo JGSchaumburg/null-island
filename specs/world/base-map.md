@@ -2,13 +2,13 @@
 
 ## Rule
 
-`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places and buildings. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`.
+`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places and buildings. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
 
 The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/sketch-map.png).
 
 ## Applies To
 
-The world files, the validator, the base map data the viewer reads, and a future OSM export.
+`world/map.geojson`, the validator, the base map data the viewer reads, and a future OSM export.
 
 ## Details
 
@@ -35,7 +35,7 @@ Every feature also has `id` and `name`. Tags not in this table are not allowed u
 |---|---|---|
 | `id` | every feature | Copy of the feature id ([format.md](format.md#ids)). |
 | `label_point` | `district`, `water` | `[lon, lat]` where a map should put the label, when the centroid is a poor spot. |
-| `carries` | `bridge` | The id of the line feature the bridge carries. |
+| `carries` | `bridge` | The id of the alignment the bridge carries, such as `line/rail-r2` ([transit-network.md](transit-network.md#alignments)). |
 
 An OSM export drops these three.
 
@@ -45,8 +45,8 @@ An OSM export drops these three.
 - **Districts** tile each island: they do not overlap, and together with the lakes they cover the island. Each district lies within one island.
 - **Water.** Lakes lie inside an island. Straits and the sea lie outside all islands.
 - **Roads** lie on land. A road is one named way; a street with two named halves is two features.
-- **Bridges** cross water and are the only place a line may leave land.
-- **Buildings** lie on land, inside one district, and do not overlap each other, roads, or rail and bus lines. Subway lines run underground and may pass under them. Height is in metres. Where only `building:levels` is given, height is 3 m per level.
+- **Bridges** cross water and are the only place an alignment may leave land.
+- **Buildings** lie on land, inside one district, and do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under them. Height is in metres. Where only `building:levels` is given, height is 3 m per level.
 
 ### The seed
 
