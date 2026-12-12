@@ -1,0 +1,874 @@
+"""The world validator: every rule in specs/world/validation.md, one function per rule code.
+
+    from null_island import validate, world
+    problems = validate.run(world.load())   # [Problem(code, subject, message), ...]
+
+Each rule yields (subject, message) pairs. The subject is the world id of the feature or record,
+or the path of the file, that is wrong.
+"""
+import math
+import re
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from functools import cached_property
+
+import gitsheets
+import shapely
+from shapely.geometry import Point, shape
+from shapely.ops import unary_union
+
+from . import geojson
+from .world import ALIGNMENTS, KIND, MAP, SHEETS
+
+# The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
+M_PER_DEG = 111_320
+
+SLUG = re.compile(r"[a-z0-9][a-z0-9+-]*\Z")
+TRANSIT_SLUG = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
+HMS = re.compile(r"([0-9]{2}):([0-5][0-9]):([0-5][0-9])\Z")
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+MODES = ("subway", "rail", "bus")
+ROUTE_TYPE = {"subway": 1, "rail": 2, "bus": 3}
+
+# Tolerances from the rules, in metres and square metres.
+STOP_ON_ALIGNMENT_M = 3      # N4
+BRIDGE_ZONE_M = 10           # N2
+INTERCHANGE_M = 300          # N8
+DISTRICT_OVERLAP_M2 = 1      # M3
+DISTRICT_GAPS_M2 = 100       # M3
+OFF_LAND_M = 2               # M4
+
+ANY = object()  # a tag that must be present, with any value
+
+# Base map kinds (specs/world/base-map.md#feature-kinds): geometry, required tags with their allowed
+# values, optional tags. Every feature also has id and name.
+MAP_KINDS = {
+    "island": ("Polygon", {"place": {"island"}}, set()),
+    "coastline": ("LineString", {"natural": {"coastline"}}, set()),
+    "district": ("Polygon", {"place": {"suburb"}, "landuse": {"residential", "commercial", "industrial"}},
+                 {"label_point"}),
+    "water": ("Polygon", {"natural": {"water"}, "water": {"lake", "strait"}}, {"label_point"}),
+    "park": ("Polygon", {"leisure": {"park"}}, set()),
+    "place": ("Point", {"place": {"sea"}}, set()),
+    "poi": ("Point", {"amenity": {"townhall"}, "townhall:type": {"city"}}, set()),
+    "road": ("LineString", {"highway": {"primary", "secondary", "residential"}}, set()),
+    "bridge": ("LineString", {"bridge": {"yes"}, "layer": {"1"}, "railway": {"rail"}, "carries": ANY}, set()),
+    "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape"}),
+}
+ALIGNMENT_KINDS = {"line", "route"}
+
+# Tags that must match a station's or line's mode exactly (specs/world/transit-network.md#osm-tags).
+STATION_TAGS = {"subway": {"railway": "station", "public_transport": "station", "station": "subway", "subway": "yes"},
+                "rail": {"railway": "station", "public_transport": "station", "train": "yes"}}
+LINE_TAGS = {"subway": {"type": "route", "route": "subway", "railway": "subway"},
+             "rail": {"type": "route", "route": "train", "railway": "rail"}}
+
+
+@dataclass(frozen=True)
+class Problem:
+    code: str
+    subject: str
+    message: str
+
+    def __str__(self):
+        return f"{self.code} {self.subject}: {self.message}"
+
+
+RULES = {}
+
+
+def rule(code):
+    def register(fn):
+        RULES[code] = fn
+        return fn
+    return register
+
+
+def run(w):
+    """Check every rule. Returns the problems, in rule order."""
+    ctx = Context(w)
+    out = []
+    for code, fn in RULES.items():
+        for subject, message in fn(ctx):
+            out.append(Problem(code, subject, message))
+    return out
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def is_feature(f):
+    return isinstance(f, dict) and isinstance(f.get("id"), str)
+
+
+def is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def metres(g):
+    return shapely.transform(g, lambda a: a * M_PER_DEG)
+
+
+def secs(hms):
+    m = HMS.match(hms) if isinstance(hms, str) else None
+    return None if not m else int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
+
+
+def ref_order(ref):
+    return (0, int(ref), ref) if ref.isdigit() else (1, 0, ref)
+
+
+def by_id(records):
+    out = {}
+    for r in records:
+        if isinstance(r.get("id"), str):
+            out.setdefault(r["id"], r)
+    return out
+
+
+class Context:
+    """The world as read, with lookups and geometry built once for all rules."""
+
+    def __init__(self, w):
+        self.w = w
+        self.map = [f for f in w.map if is_feature(f)]
+        self.alignments = [f for f in w.alignments if is_feature(f)]
+        self.map_by_id = {}
+        for f in self.map:
+            self.map_by_id.setdefault(f["id"], f)
+        self.alignment_by_id = {}
+        for f in self.alignments:
+            self.alignment_by_id.setdefault(f["id"], f)
+        self.stations = by_id(w.records("stations"))
+        self.stops = by_id(w.records("stops"))
+        self.lines = by_id(w.records("lines"))
+        self.routes = by_id(w.records("routes"))
+        self._geom = {}
+
+    def kind(self, f):
+        return f["id"].partition("/")[0]
+
+    def of_kind(self, kind):
+        return [f for f in self.map if self.kind(f) == kind]
+
+    def geom(self, f):
+        """The feature's geometry in metres, or None if it cannot be built."""
+        key = id(f)
+        if key not in self._geom:
+            try:
+                g = metres(shape(f["geometry"]))
+                self._geom[key] = None if g.is_empty else g
+            except Exception:
+                self._geom[key] = None
+        return self._geom[key]
+
+    def point(self, r):
+        lat, lon = r.get("lat"), r.get("lon")
+        if not (is_number(lat) and is_number(lon)):
+            return None
+        return Point(lon * M_PER_DEG, lat * M_PER_DEG)
+
+    def polygons(self, kind, **tags):
+        out = []
+        for f in self.of_kind(kind):
+            props = f.get("properties") or {}
+            g = self.geom(f)
+            if g is not None and g.geom_type == "Polygon" and all(props.get(k) == v for k, v in tags.items()):
+                out.append((f, g.buffer(0) if not g.is_valid else g))
+        return out
+
+    @cached_property
+    def islands(self):
+        return self.polygons("island")
+
+    @cached_property
+    def lakes(self):
+        return self.polygons("water", water="lake")
+
+    @cached_property
+    def land(self):
+        land = unary_union([g for _, g in self.islands]) if self.islands else shapely.Polygon()
+        if self.lakes:
+            land = land.difference(unary_union([g for _, g in self.lakes]))
+        return land
+
+    @cached_property
+    def land_with_allowance(self):
+        return self.land.buffer(OFF_LAND_M)
+
+    def owners(self):
+        """(sheet of stop lists, owner key, stop field, owner records, stop records) for lines and routes."""
+        return (("line-stations", "line", "station", self.lines, self.stations),
+                ("route-stops", "route", "stop", self.routes, self.stops))
+
+    def stop_rows(self, sheet, key, ident):
+        rows = [(p, r) for p, r in self.w.record_files(sheet)
+                if r.get(key) == ident and isinstance(r.get("sequence"), int)]
+        return sorted(rows, key=lambda pr: pr[1]["sequence"])
+
+    def mode(self, owner_key, rec):
+        return rec.get("mode") if owner_key == "line" else "bus"
+
+
+# ---------------------------------------------------------------- Form
+
+
+@rule("F1")
+def f1_canonical_geojson(ctx):
+    for rel, g in ctx.w.geo.items():
+        if g.error:
+            yield rel, g.error
+            continue
+        try:
+            canon = geojson.dumps(g.features)
+        except Exception as e:
+            yield rel, f"cannot be written in canonical form: {e!r}"
+            continue
+        if canon != g.text:
+            have, want = g.text.split("\n"), canon.split("\n")
+            line = next((i for i, (a, b) in enumerate(zip(have, want), 1) if a != b), min(len(have), len(want)) + 1)
+            yield rel, f"is not in canonical form, first difference at line {line}"
+
+
+@rule("F2")
+def f2_ids(ctx):
+    for rel, kinds in ((MAP, set(MAP_KINDS)), (ALIGNMENTS, ALIGNMENT_KINDS)):
+        for i, f in enumerate(ctx.w.geo[rel].features):
+            if not isinstance(f, dict):
+                yield f"{rel} line {i + 2}", "is not a GeoJSON feature"
+                continue
+            fid = f.get("id")
+            if not isinstance(fid, str):
+                yield f"{rel} line {i + 2}", "feature has no string id"
+                continue
+            kind, sep, slug = fid.partition("/")
+            if not sep or kind not in kinds:
+                yield fid, f"kind {kind!r} is not a kind of {rel}"
+            elif not (TRANSIT_SLUG if kind in ALIGNMENT_KINDS else SLUG).match(slug):
+                yield fid, f"slug {slug!r} is not a valid slug"
+            props = f.get("properties")
+            if not isinstance(props, dict) or props.get("id") != fid:
+                got = props.get("id") if isinstance(props, dict) else None
+                yield fid, f"properties.id is {got!r}, not the feature id"
+
+
+@rule("F3")
+def f3_unique_ids(ctx):
+    seen = {}
+    for rel, feats in ((MAP, ctx.map), (ALIGNMENTS, ctx.alignments)):
+        for f in feats:
+            seen.setdefault((rel, f["id"]), []).append(rel)
+    for (rel, fid), where in seen.items():
+        if len(where) > 1:
+            yield fid, f"appears {len(where)} times in {rel}"
+    for sheet, kind in KIND.items():
+        count = {}
+        for r in ctx.w.records(sheet):
+            if isinstance(r.get("id"), str):
+                count[r["id"]] = count.get(r["id"], 0) + 1
+        for ident, n in count.items():
+            if n > 1:
+                yield f"{kind}/{ident}", f"{n} records in the {sheet} sheet have this id"
+    records = {f"{KIND[s]}/{i}" for s in KIND for i in by_id(ctx.w.records(s))}
+    for fid in sorted({f["id"] for f in ctx.map} & (records | set(ctx.alignment_by_id))):
+        yield fid, f"is used by {MAP} and by a transit record or alignment"
+
+
+@rule("F4")
+def f4_names(ctx):
+    for f in ctx.map:
+        name = (f.get("properties") or {}).get("name") if isinstance(f.get("properties"), dict) else None
+        if not isinstance(name, str) or not name.strip():
+            yield f["id"], "has no name"
+    for sheet, kind in KIND.items():
+        for r in ctx.w.records(sheet):
+            name = r.get("name")
+            if not isinstance(name, str) or not name.strip():
+                yield f"{kind}/{r.get('id')}", "has no name"
+
+
+@rule("F5")
+def f5_kinds_and_tags(ctx):
+    for f in ctx.map:
+        kind = ctx.kind(f)
+        if kind not in MAP_KINDS:
+            continue  # F2
+        gtype, required, optional = MAP_KINDS[kind]
+        geometry = f.get("geometry") if isinstance(f.get("geometry"), dict) else {}
+        if geometry.get("type") != gtype:
+            yield f["id"], f"geometry is {geometry.get('type')}, a {kind} is a {gtype}"
+        props = f.get("properties") if isinstance(f.get("properties"), dict) else {}
+        for tag, allowed in required.items():
+            if tag not in props:
+                yield f["id"], f"has no {tag} tag"
+            elif allowed is not ANY and props[tag] not in allowed:
+                yield f["id"], f"{tag}={props[tag]} is not allowed on a {kind}"
+        extra = sorted(set(props) - set(required) - optional - {"id", "name"})
+        if extra:
+            yield f["id"], f"has tags the spec does not list for a {kind}: {', '.join(extra)}"
+        if kind == "building" and "height" not in props and "building:levels" not in props:
+            yield f["id"], "has neither height nor building:levels"
+        lp = props.get("label_point")
+        if "label_point" in props and not (isinstance(lp, list) and len(lp) == 2 and all(map(is_number, lp))):
+            yield f["id"], "label_point is not [lon, lat]"
+    for f in ctx.alignments:
+        geometry = f.get("geometry") if isinstance(f.get("geometry"), dict) else {}
+        if geometry.get("type") != "LineString":
+            yield f["id"], f"geometry is {geometry.get('type')}, an alignment is a LineString"
+        props = f.get("properties") if isinstance(f.get("properties"), dict) else {}
+        if set(props) != {"id"}:
+            yield f["id"], "an alignment has only the id property"
+    for sheet, kind, want in (("stations", "station", STATION_TAGS), ("lines", "line", LINE_TAGS)):
+        for r in ctx.w.records(sheet):
+            if r.get("mode") in want and r.get("tags") != want[r["mode"]]:
+                yield f"{kind}/{r.get('id')}", f"tags do not match mode {r['mode']}: want {want[r['mode']]}"
+
+
+def _bad_number(v):
+    """Why a coordinate is not allowed, or None."""
+    if not is_number(v):
+        return f"{v!r} is not a number"
+    if not -0.1 <= v <= 0.1:
+        return f"{v} is outside -0.1 to 0.1"
+    if isinstance(v, float):
+        try:
+            if Decimal(repr(v)).as_tuple().exponent < -5:
+                return f"{v} has more than 5 decimals"
+        except InvalidOperation:
+            return f"{v!r} is not a number"
+    return None
+
+
+def _positions(c):
+    """Every number in a nested coordinate array."""
+    if isinstance(c, list):
+        for x in c:
+            yield from _positions(x)
+    else:
+        yield c
+
+
+@rule("F6")
+def f6_coordinates(ctx):
+    for f in ctx.map + ctx.alignments:
+        geometry = f.get("geometry") if isinstance(f.get("geometry"), dict) else {}
+        values = list(_positions(geometry.get("coordinates", [])))
+        props = f.get("properties") if isinstance(f.get("properties"), dict) else {}
+        if isinstance(props.get("label_point"), list):
+            values += list(_positions(props["label_point"]))
+        for v in values:
+            why = _bad_number(v)
+            if why:
+                yield f["id"], f"coordinate {why}"
+                break
+    for sheet in ("stations", "stops"):
+        for r in ctx.w.records(sheet):
+            for axis in ("lat", "lon"):
+                why = _bad_number(r.get(axis))
+                if why:
+                    yield f"{KIND[sheet]}/{r.get('id')}", f"{axis} {why}"
+
+
+@rule("F7")
+def f7_polygons(ctx):
+    for f in ctx.map:
+        geometry = f.get("geometry") if isinstance(f.get("geometry"), dict) else {}
+        if geometry.get("type") != "Polygon":
+            continue
+        rings = geometry.get("coordinates")
+        if not isinstance(rings, list) or not rings:
+            yield f["id"], "polygon has no rings"
+            continue
+        ok = True
+        for i, ring in enumerate(rings):
+            which = "exterior ring" if i == 0 else f"hole {i}"
+            if not isinstance(ring, list) or len(ring) < 4:
+                yield f["id"], f"{which} has fewer than 4 positions"
+                ok = False
+                continue
+            if ring[0] != ring[-1]:
+                yield f["id"], f"{which} is not closed"
+                ok = False
+                continue
+            try:
+                ccw = shapely.LinearRing(ring).is_ccw
+            except Exception:
+                yield f["id"], f"{which} has bad positions"
+                ok = False
+                continue
+            if ccw != (i == 0):
+                yield f["id"], f"{which} is {'counterclockwise' if ccw else 'clockwise'}, " \
+                               f"the right-hand rule wants {'counterclockwise' if i == 0 else 'clockwise'}"
+        if ok:
+            g = ctx.geom(f)
+            if g is None or not g.is_valid:
+                reason = shapely.is_valid_reason(g) if g is not None else "cannot be built"
+                yield f["id"], f"polygon is not valid: {reason}"
+
+
+# ---------------------------------------------------------------- Records
+
+
+@rule("R1")
+def r1_sheet_configs(ctx):
+    for name in SHEETS:
+        sheet = ctx.w.sheets[name]
+        if sheet.error:
+            yield sheet.config_path, sheet.error
+            continue
+        for key, typ in (("root", str), ("path", str), ("schema", dict)):
+            if not isinstance(sheet.config.get(key), typ) or not sheet.config.get(key):
+                yield sheet.config_path, f"[gitsheet] has no {key}"
+        if isinstance(sheet.template, str) and sheet.template:
+            try:
+                fields = gitsheets.template_field_names(sheet.template)
+            except gitsheets.GitsheetsError as e:
+                yield sheet.config_path, f"path template does not compile: {e}"
+                fields = []
+            if isinstance(sheet.schema, dict):
+                required = set(sheet.schema.get("required") or [])
+                for fld in fields:
+                    if fld not in required:
+                        yield sheet.config_path, f"path template uses {fld!r}, which the schema does not require"
+        if isinstance(sheet.schema, dict) and not _schema_compiles(sheet.schema):
+            yield sheet.config_path, "schema does not compile"
+
+
+def _schema_compiles(schema):
+    try:
+        gitsheets.validate_batch(schema, [{}])
+        return True
+    except gitsheets.GitsheetsError:
+        return False
+
+
+def _sheet_records(ctx):
+    for name in SHEETS:
+        sheet = ctx.w.sheets[name]
+        files = [f for f in sheet.files if f.record is not None]
+        if files:
+            yield name, sheet, files
+
+
+@rule("R2")
+def r2_canonical_records(ctx):
+    for name, _, files in _sheet_records(ctx):
+        canon = gitsheets.serialize_records([f.record for f in files])
+        for f, c in zip(files, canon):
+            if f.text != c:
+                yield f.path, f"is not canonical; run: npx -y gitsheets check {name} {f.path} --fix"
+
+
+@rule("R3")
+def r3_schemas(ctx):
+    for _, sheet, files in _sheet_records(ctx):
+        if not isinstance(sheet.schema, dict) or not _schema_compiles(sheet.schema):
+            continue  # R1
+        for f, issues in zip(files, gitsheets.validate_batch(sheet.schema, [f.record for f in files])):
+            for i in issues:
+                where = ".".join(str(x) for x in i["path"]) or "record"
+                yield f.path, f"{where}: {i['message']}"
+
+
+@rule("R4")
+def r4_paths(ctx):
+    for _, sheet, files in _sheet_records(ctx):
+        if not isinstance(sheet.template, str) or not isinstance(sheet.root, str):
+            continue  # R1
+        try:
+            rendered = gitsheets.render_paths_batch(sheet.template, [f.record for f in files])
+        except gitsheets.GitsheetsError:
+            rendered = []
+            for f in files:
+                try:
+                    rendered.append(gitsheets.render_paths_batch(sheet.template, [f.record])[0])
+                except gitsheets.GitsheetsError as e:
+                    rendered.append(e)
+        for f, path in zip(files, rendered):
+            if isinstance(path, Exception):
+                yield f.path, f"its path cannot be rendered: {path}"
+            elif f"{sheet.root}/{path}.toml" != f.path:
+                yield f.path, f"should be at {sheet.root}/{path}.toml"
+
+
+@rule("R5")
+def r5_only_records(ctx):
+    for name in SHEETS:
+        for f in ctx.w.sheets[name].files:
+            if f.error:
+                yield f.path, f"is under the {name} sheet's root but is not a record: it {f.error}"
+
+
+# ---------------------------------------------------------------- Map
+
+
+@rule("M1")
+def m1_city_hall(ctx):
+    poi = ctx.map_by_id.get("poi/city-hall")
+    if poi is None:
+        yield "poi/city-hall", "is missing"
+    elif (poi.get("geometry") or {}).get("coordinates") != [0, 0]:
+        at = (poi.get("geometry") or {}).get("coordinates")
+        if isinstance(at, list) and all(map(is_number, at)):
+            at = ", ".join(geojson.number(v) for v in at)
+        yield "poi/city-hall", f"is at {at}, not 0, 0"
+    st = ctx.stations.get("city-hall")
+    if st is None:
+        yield "station/city-hall", "is missing"
+    elif st.get("lat") != 0 or st.get("lon") != 0:
+        yield "station/city-hall", f"is at lat {st.get('lat')}, lon {st.get('lon')}, not 0, 0"
+
+
+@rule("M2")
+def m2_coastlines(ctx):
+    coasts = [(f.get("geometry") or {}).get("coordinates") for f in ctx.of_kind("coastline")]
+    for f in ctx.of_kind("island"):
+        rings = (f.get("geometry") or {}).get("coordinates")
+        if not isinstance(rings, list) or not rings:
+            continue  # F7
+        if rings[0] not in coasts:
+            yield f["id"], "has no coastline equal to its exterior ring"
+
+
+@rule("M3")
+def m3_districts(ctx):
+    districts = ctx.polygons("district")
+    gaps = []
+    for island, ig in ctx.islands:
+        mine = [(f, g) for f, g in districts if g.intersection(ig).area > g.area / 2]
+        for i, (a, ag) in enumerate(mine):
+            for b, bg in mine[i + 1:]:
+                overlap = ag.intersection(bg).area
+                if overlap > DISTRICT_OVERLAP_M2:
+                    yield a["id"], f"overlaps {b['id']} by {overlap:.1f} m²"
+        cover = [g for _, g in mine] + [g for _, g in ctx.lakes if g.intersection(ig).area > g.area / 2]
+        gap = ig.difference(unary_union(cover)).area if cover else ig.area
+        gaps.append((island["id"], gap))
+    total = sum(g for _, g in gaps)
+    if total > DISTRICT_GAPS_M2:
+        for ident, gap in gaps:
+            if gap > 0:
+                yield ident, (f"{gap:.0f} m² is not covered by districts or lakes "
+                              f"({total:.0f} m² on all islands, at most {DISTRICT_GAPS_M2} m² allowed)")
+
+
+@rule("M4")
+def m4_on_land(ctx):
+    for kind in ("road", "park", "district", "building"):
+        for f in ctx.of_kind(kind):
+            g = ctx.geom(f)
+            if g is None:
+                continue  # F5, F7
+            if not ctx.land_with_allowance.covers(g):
+                off = g.difference(ctx.land)
+                size = f"{off.area:.0f} m²" if g.geom_type == "Polygon" else f"{off.length:.0f} m"
+                yield f["id"], f"{size} of it is off land, more than {OFF_LAND_M} m from the shore"
+
+
+@rule("M5")
+def m5_bridges(ctx):
+    for f in ctx.of_kind("bridge"):
+        g = ctx.geom(f)
+        if g is not None and g.difference(ctx.land).length <= 0:
+            yield f["id"], "does not cross water"
+        carries = (f.get("properties") or {}).get("carries")
+        if carries not in ctx.alignment_by_id:
+            yield f["id"], f"carries {carries!r}, which is not an alignment"
+
+
+@rule("M6")
+def m6_buildings(ctx):
+    buildings = [(f, ctx.geom(f)) for f in ctx.of_kind("building")]
+    buildings = [(f, g) for f, g in buildings if g is not None]
+    if not buildings:
+        return
+    others = [(f, ctx.geom(f)) for f in ctx.of_kind("road")]
+    for f in ctx.alignments:
+        kind, _, ident = f["id"].partition("/")
+        if kind == "route" or (kind == "line" and (ctx.lines.get(ident) or {}).get("mode") == "rail"):
+            others.append((f, ctx.geom(f)))
+    others = [(f, g) for f, g in others if g is not None]
+    for i, (a, ag) in enumerate(buildings):
+        for b, bg in buildings[i + 1:]:
+            if ag.relate_pattern(bg, "T********"):
+                yield a["id"], f"overlaps {b['id']}"
+        for b, bg in others:
+            if ag.relate_pattern(bg, "T********"):
+                yield a["id"], f"overlaps {b['id']}"
+
+
+# ---------------------------------------------------------------- Network
+
+
+@rule("N1")
+def n1_stops_on_land(ctx):
+    for sheet, recs in (("stations", ctx.stations), ("stops", ctx.stops)):
+        for ident, r in recs.items():
+            p = ctx.point(r)
+            if p is not None and not ctx.land.contains(p):
+                yield f"{KIND[sheet]}/{ident}", f"at lat {r['lat']}, lon {r['lon']} is not on land"
+
+
+@rule("N2")
+def n2_alignments_on_land(ctx):
+    bridges = [(f, ctx.geom(f)) for f in ctx.of_kind("bridge")]
+    for f in ctx.alignments:
+        g = ctx.geom(f)
+        if g is None:
+            continue
+        off = g.difference(ctx.land)
+        for b, bg in bridges:
+            if bg is not None and (b.get("properties") or {}).get("carries") == f["id"]:
+                off = off.difference(bg.buffer(BRIDGE_ZONE_M))
+        if off.length > 1e-6:
+            yield f["id"], f"runs {off.length:.1f} m off land outside a bridge that carries it"
+
+
+@rule("N3")
+def n3_references(ctx):
+    for sheet, key, field, owners, targets in ctx.owners():
+        for path, r in ctx.w.record_files(sheet):
+            if r.get(key) not in owners:
+                yield path, f"names {key} {r.get(key)!r}, which does not exist"
+            if r.get(field) not in targets:
+                yield path, f"names {field} {r.get(field)!r}, which does not exist"
+            elif key == "line" and r.get(key) in owners:
+                want, got = owners[r[key]].get("mode"), targets[r[field]].get("mode")
+                if want != got:
+                    yield path, f"lists {got} station {r[field]} on {want} line {r[key]}"
+
+
+@rule("N4")
+def n4_stops_along_alignments(ctx):
+    for sheet, key, field, owners, targets in ctx.owners():
+        for ident in owners:
+            wid = f"{key}/{ident}"
+            al = ctx.alignment_by_id.get(wid)
+            g = ctx.geom(al) if al is not None else None
+            if g is None or g.geom_type != "LineString":
+                continue  # N10, F5
+            ids = [r.get(field) for _, r in ctx.stop_rows(sheet, key, ident)]
+            loop = len(ids) > 2 and ids[0] == ids[-1]
+            if loop and g.coords[0] != g.coords[-1]:
+                yield wid, "is a loop but its alignment is not closed"
+            last = -1.0
+            for i, s in enumerate(ids):
+                p = ctx.point(targets.get(s) or {})
+                if p is None:
+                    continue  # N3
+                d = p.distance(g)
+                if d > STOP_ON_ALIGNMENT_M:
+                    yield wid, f"passes {field}/{s} at {d:.1f} m, more than {STOP_ON_ALIGNMENT_M} m"
+                at = g.length if (loop and i == len(ids) - 1) else g.project(p)
+                if at < last:
+                    yield wid, f"{field}/{s} (sequence {i + 1}) is out of order along the alignment"
+                last = at
+
+
+
+@rule("N5")
+def n5_served(ctx):
+    served = {"station": set(), "stop": set()}
+    for sheet, key, field, _, _ in ctx.owners():
+        for r in ctx.w.records(sheet):
+            served[field].add(r.get(field))
+    for field, recs in (("station", ctx.stations), ("stop", ctx.stops)):
+        for ident in recs:
+            if ident not in served[field]:
+                yield f"{field}/{ident}", "is not served by any line or route"
+
+
+@rule("N6")
+def n6_refs(ctx):
+    seen = {}
+    for kind, recs in (("line", ctx.lines), ("route", ctx.routes)):
+        for ident, r in recs.items():
+            mode, ref = (r.get("mode") if kind == "line" else "bus"), r.get("ref")
+            if not isinstance(ref, str):
+                continue  # R3
+            if (mode, ref) in seen:
+                yield f"{kind}/{ident}", f"ref {ref} is also the ref of {seen[(mode, ref)]}, both {mode}"
+            seen.setdefault((mode, ref), f"{kind}/{ident}")
+            want = f"{mode}-{ref.lower()}"
+            if ident != want:
+                yield f"{kind}/{ident}", f"id should be {want}, from mode {mode} and ref {ref}"
+
+
+@rule("N7")
+def n7_route_ref(ctx):
+    serving = {}
+    for r in ctx.w.records("route-stops"):
+        route = ctx.routes.get(r.get("route"))
+        if route is not None and isinstance(route.get("ref"), str):
+            serving.setdefault(r.get("stop"), set()).add(route["ref"])
+    for ident, r in ctx.stops.items():
+        want = ";".join(sorted(serving.get(ident, ()), key=ref_order))
+        got = (r.get("tags") or {}).get("route_ref")
+        if got != want:
+            yield f"stop/{ident}", f"route_ref is {got!r}, the routes that list it say {want!r}"
+
+
+@rule("N8")
+def n8_station_names(ctx):
+    by_name = {}
+    for ident, r in ctx.stations.items():
+        if isinstance(r.get("name"), str):
+            by_name.setdefault(r["name"], []).append((ident, r))
+    for name, group in by_name.items():
+        for i, (a, ar) in enumerate(group):
+            for b, br in group[i + 1:]:
+                if ar.get("mode") == br.get("mode"):
+                    yield f"station/{b}", f"has the same name as {ar.get('mode')} station/{a}: {name!r}"
+                    continue
+                pa, pb = ctx.point(ar), ctx.point(br)
+                if pa is not None and pb is not None and pa.distance(pb) > INTERCHANGE_M:
+                    yield f"station/{b}", (f"shares the name {name!r} with station/{a} but is "
+                                           f"{pa.distance(pb):.0f} m away, more than {INTERCHANGE_M} m")
+
+
+@rule("N9")
+def n9_stop_names(ctx):
+    first = {}
+    for ident, r in ctx.stops.items():
+        name = r.get("name")
+        if name in first:
+            yield f"stop/{ident}", f"has the same name as stop/{first[name]}: {name!r}"
+        first.setdefault(name, ident)
+
+
+@rule("N10")
+def n10_alignments_and_stops(ctx):
+    count = {}
+    for f in ctx.alignments:
+        count[f["id"]] = count.get(f["id"], 0) + 1
+    for sheet, key, _, owners, _ in ctx.owners():
+        for ident in owners:
+            wid = f"{key}/{ident}"
+            if count.get(wid, 0) != 1:
+                yield wid, f"has {count.get(wid, 0)} alignments, not exactly one"
+            n = len(ctx.stop_rows(sheet, key, ident))
+            if n < 2:
+                yield wid, f"has {n} stops, fewer than two"
+    for wid in count:
+        kind, _, ident = wid.partition("/")
+        if not ((kind == "line" and ident in ctx.lines) or (kind == "route" and ident in ctx.routes)):
+            yield wid, "is an alignment with no line or route record"
+
+
+@rule("N11")
+def n11_run_time_on_last(ctx):
+    for sheet, key, _, owners, _ in ctx.owners():
+        for ident in owners:
+            rows = ctx.stop_rows(sheet, key, ident)
+            if rows and "run_time_s" in rows[-1][1]:
+                yield rows[-1][0], f"sets run_time_s on the last stop of {key} {ident}"
+
+
+# ---------------------------------------------------------------- Service
+
+
+@rule("S1")
+def s1_headway_references(ctx):
+    services = by_id(ctx.w.records("services"))
+    periods = by_id(ctx.w.records("periods"))
+    for path, h in ctx.w.record_files("headways"):
+        if h.get("service") not in services:
+            yield path, f"names service {h.get('service')!r}, which does not exist"
+        if h.get("period") not in periods:
+            yield path, f"names period {h.get('period')!r}, which does not exist"
+        overrides = h.get("overrides")
+        for k in (overrides if isinstance(overrides, dict) else {}):
+            if k not in ctx.lines and k not in ctx.routes:
+                yield path, f"overrides {k!r}, which is not a line or route"
+
+
+@rule("S2")
+def s2_everything_runs(ctx):
+    services = by_id(ctx.w.records("services"))
+    periods = by_id(ctx.w.records("periods"))
+    runs = set()
+    for h in ctx.w.records("headways"):
+        if h.get("service") not in services or h.get("period") not in periods:
+            continue
+        overrides = h.get("overrides") if isinstance(h.get("overrides"), dict) else {}
+        for kind, recs in (("line", ctx.lines), ("route", ctx.routes)):
+            for ident, r in recs.items():
+                mode = r.get("mode") if kind == "line" else "bus"
+                if overrides.get(ident) is not None or h.get(mode) is not None:
+                    runs.add(f"{kind}/{ident}")
+    for kind, recs in (("line", ctx.lines), ("route", ctx.routes)):
+        for ident in recs:
+            if f"{kind}/{ident}" not in runs:
+                yield f"{kind}/{ident}", "does not run in any period of any service"
+
+
+@rule("S3")
+def s3_periods(ctx):
+    spans = []
+    for path, p in ctx.w.record_files("periods"):
+        a, b = secs(p.get("start")), secs(p.get("end"))
+        if a is None or b is None:
+            yield path, "start or end is not HH:MM:SS"
+            continue
+        if a >= b:
+            yield path, f"starts at {p['start']}, not before its end {p['end']}"
+            continue
+        spans.append((a, b, path, p))
+    spans.sort(key=lambda s: (s[0], s[1], s[2]))
+    for i, (a1, b1, path1, p1) in enumerate(spans):
+        for a2, b2, path2, p2 in spans[i + 1:]:
+            if a2 < b1 and a1 < b2:
+                yield path2, f"overlaps {path1}: {p2['start']} to {p2['end']} and {p1['start']} to {p1['end']}"
+
+
+@rule("S4")
+def s4_services(ctx):
+    records = ctx.w.record_files("services")
+    for d in DAYS:
+        n = [r.get("id") for _, r in records if r.get(d) is True]
+        if len(n) != 1:
+            yield "world/service/services", f"{d} is in {len(n)} services ({', '.join(map(str, n)) or 'none'}), not one"
+    for path, r in records:
+        try:
+            start, end = date.fromisoformat(r.get("start_date")), date.fromisoformat(r.get("end_date"))
+        except (TypeError, ValueError):
+            yield path, "start_date or end_date is not a date"
+            continue
+        if start > end:
+            yield path, f"start_date {start} is after end_date {end}"
+
+
+@rule("S5")
+def s5_modes(ctx):
+    modes = {}
+    for r in ctx.w.records("modes"):
+        modes.setdefault(r.get("id"), []).append(r)
+    for m, rt in ROUTE_TYPE.items():
+        got = modes.get(m, [])
+        if len(got) != 1:
+            yield f"world/service/modes/{m}.toml", f"there are {len(got)} {m} mode records, not one"
+        elif got[0].get("route_type") != rt:
+            yield f"world/service/modes/{m}.toml", f"route_type is {got[0].get('route_type')!r}, {m} is {rt}"
+
+
+# ---------------------------------------------------------------- Counts
+
+
+def summary(w):
+    """Counts that describe the world. Never a failure (specs/world/validation.md#not-rules)."""
+    ctx = Context(w)
+    st = list(ctx.stations.values())
+    km = {}
+    for f in ctx.alignments:
+        kind, _, ident = f["id"].partition("/")
+        mode = (ctx.lines.get(ident) or {}).get("mode") if kind == "line" else "bus"
+        g = ctx.geom(f)
+        if mode and g is not None:
+            km[mode] = km.get(mode, 0) + g.length / 1000
+    records = sum(len(w.records(s)) for s in SHEETS)
+    parts = [f"{len(ctx.map)} map features", f"{len(ctx.alignments)} alignments", f"{records} records",
+             f"{sum(r.get('mode') == 'subway' for r in st)} subway and {sum(r.get('mode') == 'rail' for r in st)} "
+             f"rail stations", f"{len(ctx.stops)} bus stops", f"{len(ctx.lines)} lines", f"{len(ctx.routes)} routes"]
+    route_km = ", ".join(f"{m} {km[m]:.1f}" for m in MODES if m in km)
+    return "; ".join(parts) + f"; route km {route_km}, all {sum(km.values()):.1f}"
