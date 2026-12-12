@@ -77,10 +77,14 @@ jobs:
             sheet=$(basename "$config" .toml)
             root=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["gitsheet"]["root"])' "$config")
             count=$(find "$root" -type f | wc -l)
-            if find "$root" -type f -print0 | sort -z | xargs -0 -r -n 1 -P 8 gitsheets check "$sheet"; then
+            # One gitsheets check per file, eight at a time; a failing file is named in an error line.
+            if find "$root" -type f -print0 | sort -z | xargs -0 -r -n 1 -P 8 sh -c '
+                out=$(gitsheets check "$0" "$1" 2>&1) && exit 0
+                echo "::error file=$1::$1: $(echo "$out" | tr -s "\n" " ")"
+                exit 1' "$sheet"; then
               echo "$sheet: $count records pass"
             else
-              echo "::error::$sheet: a record is not canonical or fails the schema"
+              echo "$sheet: FAIL"
               status=1
             fi
           done
