@@ -50,7 +50,7 @@ An OSM export drops these three.
 
 ### The seed
 
-The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has no buildings yet.
+The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has no buildings yet. Until it has some, the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
 
 ## Principles
 
@@ -60,6 +60,6 @@ The seed is the compact grid layout. A roughly round main island about 10 km acr
 
 ## Open questions
 
-1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable.
+1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable. The viewer's provisional buildings are a stopgap, not an answer to this question.
 2. Whether roads need more OSM detail (`oneway`, `lanes`, `maxspeed`, junction nodes shared between ways) before an OSM export is useful to routers.
 3. Whether districts should use `place=neighbourhood` for the downtown blocks and `place=suburb` only for outer districts.

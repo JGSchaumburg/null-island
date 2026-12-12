@@ -2,7 +2,16 @@
 
 ## Route
 
-`/` on the service. Query parameters `at`, `speed`, `scenario` and `seed` are passed to the realtime feeds as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer sets `from` to the real time the page loaded. The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
+`/` on the service, and the same page under a profile prefix at `/p/<profile>/` ([endpoints](../api/endpoints.md#the-profile-prefix)). The page's own files, the pinned libraries and glyphs, and the provisional buildings are served under `/viewer/` only, without a prefix ([Assets](#assets)).
+
+The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It sends no other feed parameter. The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
+
+The profile ([choosing the profile](../api/endpoints.md#choosing-the-profile)):
+
+- Under `/p/<profile>/` the page reads the feeds under the same prefix, so it shows that profile.
+- On `/` with no `profile` in the URL, the `null-island-profile` cookie chooses the profile if the browser has one, as for any request from a page the service serves, and otherwise the default does. The viewer never sets or changes the cookie.
+- The status line shows the profile and seed that produced the vehicles on screen, read from the feed's `Null-Island-Profile` and `Null-Island-Seed` headers, so a profile chosen by the cookie is never hidden.
+- There is no control to choose a profile while `baseline` is the only one.
 
 ## Data Requirements
 
@@ -13,10 +22,27 @@ The viewer reads only public endpoints of the same service, the same ones any cl
 | Base map | `/world/map.geojson` |
 | Stations, stops and line colours | `/gtfs/schedule.zip` (`stops.txt`, `routes.txt`) |
 | Line and route alignments | `/world/alignments.geojson` |
-| Trip shapes and trip to shape lookups | `/gtfs/schedule.zip` (`trips.txt`, `shapes.txt`) |
+| Trip shapes, headsigns and trip to shape lookups | `/gtfs/schedule.zip` (`trips.txt`, `shapes.txt`) |
 | Vehicles | `/gtfs-rt/vehicle-positions` in protobuf, the public feed |
+| Provisional buildings | `/viewer/buildings.geojson` ([Buildings](#buildings)) |
+
+The viewer reads the schedule zip in the browser and unpacks only the files above. It never unpacks `stop_times.txt`, the largest file, which drawing does not need. It decodes VehiclePositions with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets.
 
 It makes no request to any other host: no third-party basemap, tile server, font service or analytics. Map glyphs and every script it loads are served by the service.
+
+### Assets
+
+| Path | What |
+|---|---|
+| `/` | The page |
+| `/viewer/<file>` | The page's own script and style sheet, from the `null_island` package |
+| `/viewer/vendor/<file>` | Pinned third-party files: MapLibre GL JS and its style sheet, the deck.gl core, layers and MapLibre modules, protobuf.js, fflate (to unzip), `gtfs-realtime.proto`, and the glyphs for the map labels |
+| `/viewer/buildings.geojson` | The provisional buildings ([Buildings](#buildings)) |
+
+- Every third-party file is pinned to an exact version and a SHA-384 hash in one manifest in the package. The page loads each script and style sheet with that hash as its subresource integrity.
+- Third-party files are not committed. `null-island viewer-assets` downloads them from the URLs in the manifest into `dist/viewer/vendor/` under the repo root, checks every hash, and writes nothing that fails. The container image runs it when it is built, so the running service makes no network call ([architecture](../architecture.md#container-and-hosting)).
+- The service loads the vendor files at startup and serves only those whose hash matches. Without them `/` still answers, and the page says the viewer's libraries are not installed and how to install them. The feeds are not affected.
+- Unknown paths under `/viewer/` answer `404` like any unknown path. Viewer files carry an `ETag` of their content hash and `Cache-Control: public, max-age=300`; vendor files, fixed by their hash, `max-age=86400`.
 
 ## Display Rules
 
@@ -26,28 +52,52 @@ It makes no request to any other host: no third-party basemap, tile server, font
 - The target look sits between a flat toy map and a full city-sim: a tilted camera (default pitch 50 degrees) with extruded buildings, plain fills, few colours.
 - Water is the background. Islands are land, districts are tinted by `landuse`, parks are green, lakes and straits are water.
 - Roads are drawn by `highway` class, primary widest. Grid streets appear from about zoom 14.
-- Buildings are extruded to their height ([base-map.md](../world/base-map.md)). Until the base map has buildings, none are drawn.
-- Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter lines to show they run underground.
+- Buildings are extruded to their height ([base-map.md](../world/base-map.md)), in one plain colour under MapLibre's default light, with no shadows. While the base map has no buildings, the viewer draws the provisional set ([Buildings](#buildings)) instead.
+- Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
-- Labels come from `name`: islands, districts, stations, then streets at higher zoom.
-- A fixed note says the city is fictional and the map is not for navigation, with the project's license.
+- Labels come from `name`: islands, districts, stations, then streets and bus stops at higher zoom.
+- A fixed note says the city is fictional and the map is not for navigation, says the buildings are provisional while they are, and gives the project's license and a link to the repo.
+- A legend lists every line and route with its colour, ref and name, grouped by mode, and shows the vehicle marker of each mode. On a narrow screen it starts folded.
+
+### Buildings
+
+The base map has no buildings yet, and how they enter it is an open question in [base-map.md](../world/base-map.md#open-questions). Until it has some, the service generates a provisional set so the tilted view has something to extrude, and serves it at `/viewer/buildings.geojson`. These buildings are not part of the world: they are never written to `world/`, never in a feed, and the note on the page says they are provisional.
+
+- They are a pure function of the base map and the alignments: the same world gives byte-identical GeoJSON.
+- They fill the downtown street grid: up to four boxes per 200 m block, set back from the streets. A box is kept only if it lies on land, in one district, and touches no road, park, lake, rail or bus alignment, or other box. Subway alignments may pass under them.
+- Heights are whole metres from 9 to 130, taller near City Hall, picked per box from a hash of its id.
+- Each is a `Polygon` feature with `id` `building/provisional-<column>-<row>-<n>`, `building=yes`, `height` and `provisional=true`, so they use the same style as real buildings.
+- When the base map has any `building` feature, the provisional set is empty.
 
 ### Vehicles
 
-- Each vehicle in the feed is one marker in its line's colour, pointed along its bearing, sized so a bus, a subway train and a rail train are told apart by shape or size.
+- Each vehicle in the feed is one marker in its line's colour with a white outline, pointed along its bearing, sized so a bus, a subway train and a rail train are told apart by shape or size.
 - Motion is smooth between feed updates. The viewer polls VehiclePositions once per update step of real time (5 seconds at speed 1, scaled by `1 / speed`, but not more often than once per second).
 - **The rule for smooth motion:** the viewer draws each vehicle one update behind the feed. Between the two most recent updates it moves the vehicle along its trip's shape from the earlier position to the later one, at constant speed over the update interval. It never draws a vehicle where the feed has not been.
 - Positions are placed on the shape by projecting the reported point onto the trip's shape, searching forward from the previous distance so a loop or a doubled-back shape does not make the vehicle jump.
 - A vehicle whose trip changed between updates is drawn at its new position without animation. A vehicle new to the feed appears; one gone from the feed is removed.
+- A response with the same `header.timestamp` as the latest one is not a new update and changes nothing.
+- With `at` fixed and no `speed`, the feed never changes: the viewer reads it once and draws every vehicle where the feed puts it.
+- When the feed has no vehicles, the panel says no vehicles are in service at that time. When a feed request fails, the panel shows the service's error message, and the viewer keeps polling.
+
+### Details on hover or tap
+
+Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed.
+
+- A vehicle: its label, its line or route (ref and name), its trip's headsign, whether it is stopped at or in transit to which stop (by name, from the feed's `current_status` and `stop_id`), and its vehicle and trip ids.
+- A station: its name, its id and the lines that call there (from its platforms in `stops.txt`).
+- A bus stop: its name and its id.
 
 ### Clock
 
-A small clock shows the simulated time (UTC) and the speed. It updates with the animation.
+A small clock shows the simulated date, weekday and time (UTC) of the vehicles as drawn, and the speed. Because vehicles are drawn one update behind, it runs from the earlier update's `header.timestamp` to the later one's over the update interval, so the clock always matches the positions on screen. It updates with the animation. Beside it is the number of vehicles in the feed.
 
 ## Actions
 
 - Pan, zoom, rotate and tilt the camera, by mouse, touch and keyboard.
-- Nothing else. There are no controls that change the world, the schedule or the vehicles. Changing the time means changing the URL.
+- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown. This is the only control besides the camera, and it only changes which moment is read from the feed ([Display only](../principles.md#display-only)).
+- Hover or tap for details ([Details on hover or tap](#details-on-hover-or-tap)).
+- Nothing else. There are no controls that change the world, the schedule or the vehicles.
 
 ## Navigation
 
@@ -79,9 +129,10 @@ Not yet measured, to be validated on the reference devices by the [map viewer pl
 ## Principles
 
 **Inherited**
-- [Display only](../principles.md#display-only): camera controls only.
+- [Display only](../principles.md#display-only): camera controls and the choice of time only. The details label reads; it never writes.
 - [One source of truth](../principles.md#one-source-of-truth): the viewer reads the same public feeds as any client, never a private channel.
 - [Legible over realistic](../principles.md#legible-over-realistic): plain looks, so the data stays readable.
+- [Deterministic](../principles.md#deterministic): the URL says which moment is shown, so two people with the same URL see the same vehicles.
 
 **Local**
 - **Confirmed over current.** A vehicle is drawn one update late rather than drawn where it might be. A viewer used to check feed data must never show a position the feed did not report or pass through.
@@ -89,6 +140,4 @@ Not yet measured, to be validated on the reference devices by the [map viewer pl
 ## Open questions
 
 1. The reference devices for "mid-range laptop" and "mid-range phone". Until they are named, a result from any laptop or phone is recorded with its device name in the [prototype's results](../../prototypes/motion/README.md#device-results).
-2. Whether hovering or tapping a vehicle or stop may show a read-only label with its ids. It changes nothing, but it is more than camera control.
-3. How buildings are styled and whether they cast shadows or use lighting.
-4. Whether the viewer should read the schedule zip in the browser or a smaller build product with only shapes and routes.
+2. How the viewer offers a choice of profile once there is more than one, and whether choosing one sets the `null-island-profile` cookie or changes the URL.

@@ -26,10 +26,12 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `.github/workflows/` | Source | The CI workflow, `ci.yml` ([Continuous integration](#continuous-integration)). |
 | `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model, `t`, the profile and the seed; and the HTTP service over it, run by `null-island serve`. |
 | `src/null_island/profiles.py`, `src/null_island/keyed_random.py` | Source | Profile strings: grammar, canonical form and the registry of factors ([determinism](behaviors/determinism.md#profiles)); and the reference for keyed random draws ([determinism](behaviors/determinism.md#randomness-is-keyed-never-sequential)). |
+| `src/null_island/viewer/` | Source | The map viewer: the page, its script and style sheet, the manifest of pinned third-party files, the provisional buildings generator, and the routes the service adds for them ([map-viewer.md](screens/map-viewer.md#assets)). Installed with the package. |
 | `Dockerfile` | Source | The service image ([Container and hosting](#container-and-hosting)). |
+| `tools/viewer/` | Source | `screenshots.py` draws the map viewer images in `docs/images/` from the running service. |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `prototypes/` | Source, temporary | Throwaway pages that answer one question with a measurement. `prototypes/motion/` is the [motion prototype](../plans/motion-prototype.md). Never served by the service or shipped. |
-| `dist/` | Generated | Build outputs. Ignored by git, never committed. |
+| `dist/` | Generated | Build outputs. Ignored by git, never committed. `dist/viewer/vendor/` holds the viewer's third-party files, downloaded and checked by `null-island viewer-assets`. |
 
 Directories for build, service and viewer code are chosen by the plans that create them and recorded here when they land. Build code goes in the `null_island` package, and each build step is a subcommand of `null-island`, as `null-island validate` is.
 
@@ -49,7 +51,7 @@ The service runs the build in memory when it starts: it reads the world, validat
 | World records | [gitsheets](https://github.com/JarvusInnovations/gitsheets): the `gitsheets` Python package for reading, validating and writing in tooling and the build; the `gitsheets` and `gitsheets-axi` command lines (`npx -y gitsheets`) for people and agents | Canonical, schema-checked records, one per file, in plain git. The Python package and the command line run the same engine and write the same bytes. The Python package version is pinned where tooling installs it. |
 | GTFS Realtime encoding | The official `gtfs-realtime.proto`, compiled bindings: MobilityData's `gtfs-realtime-bindings` Python package, pinned | The feed must be what any client expects. |
 | HTTP service | Starlette on uvicorn, pinned | A small, well-known ASGI stack with a test client, and nothing the service does not use. |
-| Map viewer | MapLibre GL JS in a static page, with vehicles in a deck.gl `IconLayer` interleaved in the map ([map-viewer.md](screens/map-viewer.md#vehicle-layer)) | Vector rendering of our own data, no third-party basemap. The [motion prototype](../plans/motion-prototype.md) chose the vehicle layer. |
+| Map viewer | MapLibre GL JS in a static page, with vehicles in a deck.gl `IconLayer` interleaved in the map ([map-viewer.md](screens/map-viewer.md#vehicle-layer)); protobuf.js to decode the feed and fflate to unzip the schedule. Plain scripts, no build step: every third-party file is pinned by version and hash, fetched by `null-island viewer-assets` and served by the service. | Vector rendering of our own data, no third-party basemap. The [motion prototype](../plans/motion-prototype.md) chose the vehicle layer. Fetching pinned files keeps megabytes of other projects' code out of the repo without adding a JavaScript toolchain. |
 | Schedule validation | MobilityData's canonical GTFS validator, pinned version | The common bar every consumer trusts. |
 | CI | GitHub Actions | The repo lives on GitHub. |
 | Container | One OCI image published to the GitHub Container Registry | Runs anywhere that runs containers. |
@@ -66,6 +68,7 @@ Every pull request and every push to `main` runs these checks. Any failure fails
 6. The container image builds, starts, and answers every endpoint in [api/endpoints.md](api/endpoints.md) with status 200 for a fixed `at`.
 7. No generated file is committed outside `docs/images/`: nothing tracked under `dist/` or `build/`, no Python caches or package metadata. Running the build and the tests leaves the checkout unchanged.
 8. Every relative link in Markdown files resolves, to a file and to a heading when it names one, outside the vendored skills in `.agents/`; and `specops next` and `specops dag` parse the plans.
+9. The map viewer loads in headless Chromium from the real service with its pinned files, with no console errors and no request to another host; it draws as many vehicles as the feed has at a fixed weekday 08:00, moves them between updates when the clock runs faster, and draws none at 03:00. Playwright and its Chromium are pinned, and the check is its own job.
 
 The checks run as separate jobs in one workflow, `.github/workflows/ci.yml`, so a pull request shows every failure at once. The workflow follows these rules:
 
@@ -81,7 +84,7 @@ On push to `main`, CI also publishes the container image tagged with the commit 
 The service must need nothing beyond a container runtime and plain HTTP:
 
 - One image, one process, listening for plain HTTP on the port in the `PORT` environment variable, default `8080`. TLS is terminated outside it. Outside a container, `null-island serve` listens on `127.0.0.1` unless `--host` says otherwise; the image passes `--host 0.0.0.0`.
-- No required environment variables, volumes, databases, queues or network calls. Everything it serves is in the image.
+- No required environment variables, volumes, databases, queues or network calls. Everything it serves is in the image: the image build runs `null-island viewer-assets`, so the viewer's pinned third-party files are fetched once, when the image is built, and never at run time.
 - Runs as a non-root user and works with a read-only root filesystem.
 - `GET /healthz` answers 200 when the process can serve.
 - Any number of replicas give identical answers to identical requests.

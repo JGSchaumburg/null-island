@@ -89,6 +89,9 @@ def pytest_addoption(parser):
                      help="also run the pinned GTFS validator on the built feed (needs Docker or GTFS_VALIDATOR_JAR)")
     parser.addoption("--gtfs-rt-js", action="store_true",
                      help="also decode the realtime feeds with the npm gtfs-realtime-bindings (needs node and npm)")
+    parser.addoption("--viewer", action="store_true",
+                     help="also run the headless browser check of the map viewer (needs the browser extra, "
+                          "Playwright's Chromium and null-island viewer-assets)")
 
 
 @pytest.fixture

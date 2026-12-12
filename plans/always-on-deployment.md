@@ -31,6 +31,7 @@ Out:
 2. Add a CI smoke test that starts the image read-only and calls every endpoint with a fixed `at`.
 3. Document `docker run` with only a port mapping.
 4. Build the `Dockerfile` that [`realtime-service`](realtime-service.md) wrote but could not build: it was never run, so check it first.
+5. The image build now runs `null-island viewer-assets`, which fetches the map viewer's pinned files over the network at build time. Check that it succeeds in the image build and that the running image serves `/`, `/p/baseline/` and every file under `/viewer/vendor/` with no network (deferred from [`map-viewer`](map-viewer.md)).
 
 ## Validation
 
@@ -39,6 +40,7 @@ Out:
 - [ ] The image runs as a non-root user.
 - [ ] The repo's `Dockerfile` builds, and the image runs with a read-only root filesystem and no environment variables, with `/healthz` answering 200 (deferred from [`realtime-service`](realtime-service.md)).
 - [ ] Nothing in the repo names a particular cluster, namespace or host.
+- [ ] The image serves the map viewer at `/` with every pinned file under `/viewer/vendor/` (the service logs no missing viewer files at start), read-only and with no network (deferred from [`map-viewer`](map-viewer.md)).
 - [ ] The publish job runs only on push to `main`, is the only job with `packages: write`, and uses only SHA-pinned actions (deferred from [`continuous-integration`](continuous-integration.md)).
 - [ ] The maintainer's always-on instance answers `/healthz` and `/gtfs-rt/vehicle-positions` at a public URL, recorded in Notes.
 

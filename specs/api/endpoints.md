@@ -6,7 +6,7 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 
 | Path | Content type | Body |
 |---|---|---|
-| `/` | `text/html` | The map viewer ([map-viewer.md](../screens/map-viewer.md)) and its static assets under `/viewer/`. Until the viewer lands these answer `404`. |
+| `/` | `text/html` | The map viewer ([map-viewer.md](../screens/map-viewer.md)), with its assets under `/viewer/` ([assets](../screens/map-viewer.md#assets)) |
 | `/gtfs/schedule.zip` | `application/zip` | The GTFS Schedule feed ([gtfs-schedule.md](../feeds/gtfs-schedule.md)) |
 | `/gtfs-rt/vehicle-positions` | `application/x-protobuf` | VehiclePositions ([gtfs-realtime.md](../feeds/gtfs-realtime.md)) |
 | `/gtfs-rt/trip-updates` | `application/x-protobuf` | TripUpdates |
@@ -20,11 +20,12 @@ The three `/gtfs-rt/` paths and `/version` are the **profiled endpoints**: what 
 
 ### The profile prefix
 
-Every path in the table except `/`, `/viewer/` and `/healthz` is also served under a profile prefix, `/p/<profile>`, for example `/p/baseline/gtfs-rt/vehicle-positions`. The prefix gives every profile a base URL that a consumer can store and append paths to, for a consumer that keeps a bare URL and cannot add query parameters.
+Every path in the table except `/viewer/` and `/healthz` is also served under a profile prefix, `/p/<profile>`, for example `/p/baseline/gtfs-rt/vehicle-positions`. The prefix gives every profile a base URL that a consumer can store and append paths to, for a consumer that keeps a bare URL and cannot add query parameters.
 
 - `<profile>` is one path segment, percent-decoded once, then read by the [profile grammar](../behaviors/determinism.md#grammar). `/p/dwell-scatter%2Csignal-delays/...` and `/p/dwell-scatter,signal-delays/...` are the same request.
 - Under the prefix, a profiled endpoint answers for that profile.
 - Under the prefix, `/gtfs/schedule.zip` and `/world/` answer exactly what they answer without it: the same bytes and the same headers, because no profile changes them. The profile is still checked, and a bad one is a `400`, so a stored base URL with a typo fails at once rather than pairing a good schedule with a realtime feed that fails.
+- `/p/<profile>/` (and `/p/<profile>` without the slash) serves the map viewer page, which then reads the feeds under the same prefix ([map-viewer.md](../screens/map-viewer.md#route)). The profile is checked as for the schedule, and a bad one is a `400`. The viewer's files stay under `/viewer/` only.
 - A path under the prefix that is not in the table is a `404`.
 
 ## Request

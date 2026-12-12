@@ -14,6 +14,9 @@ RUN pip install .
 
 COPY .gitsheets ./.gitsheets
 COPY world ./world
+# The map viewer's pinned third-party files, fetched and hash-checked now so the service makes no
+# network call at run time (specs/screens/map-viewer.md#assets).
+RUN null-island viewer-assets --root /app
 
 RUN useradd --system --uid 10001 --no-create-home null-island
 USER 10001
