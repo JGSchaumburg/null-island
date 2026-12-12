@@ -15,8 +15,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The gitsheets command line released with the pinned Python package (gitsheets==0.9.0).
-  GITSHEETS_NPM_VERSION: 2.15.0
+  # The gitsheets command line released with the pinned Python package (gitsheets==0.9.0). Not named
+  # GITSHEETS_*: the command line reads every such variable as an option.
+  PINNED_GITSHEETS_CLI: 2.15.0
   NODE_VERSION: "22"
 
 jobs:
@@ -66,9 +67,9 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
-          key: npm-gitsheets-${{ env.GITSHEETS_NPM_VERSION }}
+          key: npm-gitsheets-${{ env.PINNED_GITSHEETS_CLI }}
       - name: Install gitsheets
-        run: npm install --global "gitsheets@$GITSHEETS_NPM_VERSION"
+        run: npm install --global "gitsheets@$PINNED_GITSHEETS_CLI"
       - name: Check every record
         run: |
           status=0
