@@ -1,0 +1,10 @@
+id = "bus-0006"
+lat = 0.01874
+lon = 0.0108
+name = "Radius Road at Transfer Hill (2)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "1"

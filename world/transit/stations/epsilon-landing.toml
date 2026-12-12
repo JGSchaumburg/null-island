@@ -1,0 +1,10 @@
+id = "epsilon-landing"
+lat = -0.03234
+lon = -0.03279
+mode = "rail"
+name = "Epsilon Landing"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

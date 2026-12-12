@@ -1,0 +1,10 @@
+id = "bus-0049"
+lat = -0.02879
+lon = 0.01192
+name = "Shore Road at Southing (2)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "4"

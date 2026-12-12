@@ -1,0 +1,10 @@
+id = "zero-market"
+lat = -0.00853
+lon = 0.00404
+mode = "rail"
+name = "Zero Market"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

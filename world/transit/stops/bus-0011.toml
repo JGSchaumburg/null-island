@@ -1,0 +1,10 @@
+id = "bus-0011"
+lat = 0.01556
+lon = -0.01556
+name = "Radius Road at Westing"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "1"

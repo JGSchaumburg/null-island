@@ -1,0 +1,11 @@
+id = "origin-terminal-subway"
+lat = 0
+lon = 0.00719
+mode = "subway"
+name = "Origin Terminal"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

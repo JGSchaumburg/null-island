@@ -1,0 +1,10 @@
+id = "headway-heights"
+lat = 0.04132
+lon = 0.04132
+mode = "rail"
+name = "Headway Heights"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

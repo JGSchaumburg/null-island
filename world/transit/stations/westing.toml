@@ -1,0 +1,11 @@
+id = "westing"
+lat = 0
+lon = -0.02156
+mode = "subway"
+name = "Westing"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

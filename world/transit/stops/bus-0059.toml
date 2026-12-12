@@ -1,0 +1,10 @@
+id = "bus-0059"
+lat = 0
+lon = 0.03358
+name = "Equator Street East at Eastport (2)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "4;5"

@@ -1,0 +1,11 @@
+id = "southing"
+lat = -0.02156
+lon = 0
+mode = "subway"
+name = "Southing"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

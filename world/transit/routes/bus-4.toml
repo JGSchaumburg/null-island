@@ -1,0 +1,8 @@
+colour = "#c0392b"
+id = "bus-4"
+name = "Eastport"
+ref = "4"
+
+[tags]
+route = "bus"
+type = "route"

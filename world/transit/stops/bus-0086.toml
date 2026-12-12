@@ -1,0 +1,10 @@
+id = "bus-0086"
+lat = 0.00054
+lon = -0.00719
+name = "West Equator Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "7"

@@ -1,0 +1,8 @@
+colour = "#16a085"
+id = "bus-3"
+name = "South Shore"
+ref = "3"
+
+[tags]
+route = "bus"
+type = "route"

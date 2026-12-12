@@ -1,0 +1,10 @@
+id = "bus-0085"
+lat = 0.00719
+lon = -0.00719
+name = "North 4th Street & West 4th Avenue"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "7"

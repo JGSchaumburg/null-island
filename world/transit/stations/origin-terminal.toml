@@ -1,0 +1,10 @@
+id = "origin-terminal"
+lat = -0.00162
+lon = 0.00719
+mode = "rail"
+name = "Origin Terminal"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

@@ -1,0 +1,10 @@
+id = "bus-0080"
+lat = 0.02964
+lon = 0.03315
+name = "Peak Hour Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "6"

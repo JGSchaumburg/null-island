@@ -1,0 +1,10 @@
+colour = "#2b2b2b"
+id = "rail-r1"
+mode = "rail"
+name = "Headway Line"
+ref = "R1"
+
+[tags]
+railway = "rail"
+route = "train"
+type = "route"

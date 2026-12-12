@@ -1,0 +1,10 @@
+id = "bus-0017"
+lat = -0.01554
+lon = -0.01554
+name = "Bridgehead Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "1"

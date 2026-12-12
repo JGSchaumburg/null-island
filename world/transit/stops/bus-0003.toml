@@ -1,0 +1,10 @@
+id = "bus-0003"
+lat = 0.00844
+lon = 0.0203
+name = "Farebox Lane Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "1"

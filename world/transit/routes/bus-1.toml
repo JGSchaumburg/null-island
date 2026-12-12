@@ -1,0 +1,8 @@
+colour = "#8e44ad"
+id = "bus-1"
+name = "Radius Loop"
+ref = "1"
+
+[tags]
+route = "bus"
+type = "route"

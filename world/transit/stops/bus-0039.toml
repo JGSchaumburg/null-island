@@ -1,0 +1,10 @@
+id = "bus-0039"
+lat = 0
+lon = -0.02356
+name = "Equator Street West & Shore Road"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "2;3"

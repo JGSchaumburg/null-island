@@ -1,0 +1,10 @@
+colour = "#e2492f"
+id = "subway-v"
+mode = "subway"
+name = "Vermilion Line"
+ref = "V"
+
+[tags]
+railway = "subway"
+route = "subway"
+type = "route"

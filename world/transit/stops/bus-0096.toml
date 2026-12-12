@@ -1,0 +1,10 @@
+id = "bus-0096"
+lat = -0.04312
+lon = -0.04447
+name = "Epsilon Point Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "8"

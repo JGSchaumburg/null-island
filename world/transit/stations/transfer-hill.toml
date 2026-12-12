@@ -1,0 +1,10 @@
+id = "transfer-hill"
+lat = 0.01797
+lon = 0.02695
+mode = "rail"
+name = "Transfer Hill"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

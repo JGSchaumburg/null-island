@@ -1,0 +1,10 @@
+id = "bus-0029"
+lat = 0.0357
+lon = -0.00943
+name = "Shore Road at Northing"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "2"

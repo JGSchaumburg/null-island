@@ -1,0 +1,11 @@
+id = "west-equator"
+lat = 0
+lon = -0.00719
+mode = "subway"
+name = "West Equator"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

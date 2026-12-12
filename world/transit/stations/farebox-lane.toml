@@ -1,0 +1,10 @@
+id = "farebox-lane"
+lat = 0.00791
+lon = 0.01976
+mode = "rail"
+name = "Farebox Lane"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

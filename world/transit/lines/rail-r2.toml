@@ -1,0 +1,10 @@
+colour = "#2b2b2b"
+id = "rail-r2"
+mode = "rail"
+name = "Epsilon Line"
+ref = "R2"
+
+[tags]
+railway = "rail"
+route = "train"
+type = "route"
