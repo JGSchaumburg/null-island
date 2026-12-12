@@ -1,0 +1,4 @@
+end = "18:30:00"
+id = "pm-peak"
+name = "Afternoon peak"
+start = "15:30:00"

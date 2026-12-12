@@ -1,0 +1,8 @@
+bus = 10
+period = "pm-peak"
+rail = 10
+service = "weekday"
+subway = 4
+
+[overrides]
+bus-7 = 6

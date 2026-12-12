@@ -1,0 +1,10 @@
+id = "bus-0077"
+lat = 0.01842
+lon = 0.02641
+name = "Transfer Hill Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "6"

@@ -1,0 +1,10 @@
+id = "bus-0067"
+lat = 0.04078
+lon = 0.04186
+name = "Headway Heights Station"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "5;6"

@@ -1,0 +1,8 @@
+colour = "#d35400"
+id = "bus-2"
+name = "North Shore"
+ref = "2"
+
+[tags]
+route = "bus"
+type = "route"

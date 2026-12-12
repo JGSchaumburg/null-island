@@ -1,0 +1,47 @@
+# Service ids and the days they run. GTFS: calendar.txt.
+# Spec: specs/world/service.md
+[gitsheet]
+root = 'world/service/services'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'start_date', 'end_date']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z]+$'
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.monday]
+type = 'boolean'
+
+[gitsheet.schema.properties.tuesday]
+type = 'boolean'
+
+[gitsheet.schema.properties.wednesday]
+type = 'boolean'
+
+[gitsheet.schema.properties.thursday]
+type = 'boolean'
+
+[gitsheet.schema.properties.friday]
+type = 'boolean'
+
+[gitsheet.schema.properties.saturday]
+type = 'boolean'
+
+[gitsheet.schema.properties.sunday]
+type = 'boolean'
+
+[gitsheet.schema.properties.start_date]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.end_date]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'

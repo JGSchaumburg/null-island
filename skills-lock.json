@@ -1,5 +1,12 @@
 {
   "skills": {
+    "gitsheets": {
+      "commit": "b3688ae4c333552d3bac781277be8a7f2ac46c45",
+      "computedHash": "a4d3744b345a2430ca02f730c63acb815ffdafefe68d6494221690fa6fdd95f5",
+      "skillPath": "skills/gitsheets/SKILL.md",
+      "source": "JarvusInnovations/gitsheets",
+      "sourceType": "github"
+    },
     "specops": {
       "commit": "279ff2a40d51e9ccde18e6bea2d79903621ad602",
       "computedHash": "22b3f71a5bad24d9c742a82172cacf9b437d9201a19e190685a636dceebf2c0d",

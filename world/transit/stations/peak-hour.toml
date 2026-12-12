@@ -1,0 +1,10 @@
+id = "peak-hour"
+lat = 0.0292
+lon = 0.03369
+mode = "rail"
+name = "Peak Hour"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

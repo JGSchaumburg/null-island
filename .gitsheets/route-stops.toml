@@ -1,0 +1,28 @@
+# The ordered stops of each bus route, in direction 0.
+# One record per stop on a route. Feeds stop_times.txt.
+# Spec: specs/world/transit-network.md
+[gitsheet]
+root = 'world/transit/route-stops'
+path = '${{ route }}/${{ String(sequence).padStart(3, "0") }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['route', 'sequence', 'stop']
+additionalProperties = false
+
+[gitsheet.schema.properties.route]
+type = 'string'
+pattern = '^bus-[a-z0-9]+$'
+
+[gitsheet.schema.properties.sequence]
+type = 'integer'
+minimum = 1
+maximum = 999
+
+[gitsheet.schema.properties.stop]
+type = 'string'
+pattern = '^bus-[0-9]{4}$'
+
+[gitsheet.schema.properties.run_time_s]
+type = 'integer'
+minimum = 1

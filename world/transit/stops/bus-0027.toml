@@ -1,0 +1,10 @@
+id = "bus-0027"
+lat = 0.03378
+lon = 0.00027
+name = "Meridian Avenue North at Northing"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "2;5"

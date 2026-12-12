@@ -1,0 +1,35 @@
+# Per-mode defaults: GTFS route_type, running speed, dwell, layover, pull-out.
+# Spec: specs/world/service.md
+[gitsheet]
+root = 'world/service/modes'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'route_type', 'speed_kmh', 'dwell_s', 'layover_s', 'pull_out_s']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+enum = ['subway', 'rail', 'bus']
+
+[gitsheet.schema.properties.route_type]
+type = 'integer'
+enum = [1, 2, 3]
+
+[gitsheet.schema.properties.speed_kmh]
+type = 'integer'
+minimum = 1
+maximum = 200
+
+[gitsheet.schema.properties.dwell_s]
+type = 'integer'
+minimum = 0
+
+[gitsheet.schema.properties.layover_s]
+type = 'integer'
+minimum = 0
+
+[gitsheet.schema.properties.pull_out_s]
+type = 'integer'
+minimum = 0

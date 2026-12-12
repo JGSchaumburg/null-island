@@ -1,0 +1,89 @@
+# World: validation
+
+## Rule
+
+Every change to the world must pass every rule below. The validator checks them all, reports every failure with the world id or record path, and exits non-zero on any failure. CI runs it on every pull request.
+
+## Applies To
+
+`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/` and `world/service/`.
+
+## Details
+
+Each rule has a stable code so reports and tests can name it.
+
+### Form
+
+| Code | Rule |
+|---|---|
+| F1 | Each GeoJSON world file is in canonical form ([format.md](format.md#canonical-geojson-form)). |
+| F2 | Every GeoJSON id matches `<kind>/<slug>` with a known kind and a valid slug, and equals `properties.id`. |
+| F3 | World ids are unique across all world files and sheets. |
+| F4 | Every feature, and every station, stop, line and route record, has a non-empty `name`. |
+| F5 | Every feature's geometry type and tags match its kind's row in [base-map.md](base-map.md) or [transit-network.md](transit-network.md#alignments), and it has no tags the spec does not list. Every station's and line's `tags` match its mode exactly ([transit-network.md](transit-network.md#osm-tags)). |
+| F6 | Coordinates have at most 5 decimals and lie within -0.1 to 0.1. |
+| F7 | Polygons are valid, closed, and follow the right-hand rule. |
+
+### Records
+
+| Code | Rule |
+|---|---|
+| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets) and [service.md](service.md#sheets) exists and gitsheets opens it. |
+| R2 | Every record file is canonical: gitsheets serializes the parsed record to the same bytes. |
+| R3 | Every record passes its sheet's schema. |
+| R4 | Every record sits at the path its sheet's template renders from it. |
+| R5 | No file under a sheet's root is anything but a record of that sheet. |
+
+`gitsheets check <sheet> <file>` checks R2 and R3 for one file.
+
+### Map
+
+| Code | Rule |
+|---|---|
+| M1 | `poi/city-hall` and `station/city-hall` are at exactly 0, 0. |
+| M2 | Each island has a coastline equal to its exterior ring. |
+| M3 | Districts on an island do not overlap by more than 1 m², and with lakes they cover the island except for at most 100 m² in all. The allowance absorbs slivers from rounding coordinates to 5 decimals. |
+| M4 | Roads, parks, districts and buildings lie on land. |
+| M5 | Each bridge crosses water and its `carries` names an existing alignment. |
+| M6 | Buildings do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under buildings. |
+
+### Network
+
+| Code | Rule |
+|---|---|
+| N1 | Every station and bus stop is on land (inside an island and outside every lake). |
+| N2 | Every alignment lies on land except within 10 m of a bridge that carries it. |
+| N3 | Every `line` and `station` in `line-stations`, and every `route` and `stop` in `route-stops`, names an existing record. A line lists only stations of its own mode. |
+| N4 | Every listed stop lies within 3 m of its alignment, and the stops are in `sequence` order along it. A loop's last stop is its first stop at the end of the alignment. |
+| N5 | Every station and bus stop is served by at least one line or route. |
+| N6 | `ref` is unique within a mode; a line's id is `<mode>-<ref in lowercase>` and a route's is `bus-<ref in lowercase>`. |
+| N7 | Each bus stop's `tags.route_ref` equals the refs of the routes that list it. |
+| N8 | Station names are unique within a mode. Two stations of different modes may share a name only if they are no more than 300 m apart. |
+| N9 | Bus stop names are unique. |
+| N10 | Every line and route has exactly one alignment, every alignment has a line or route, and every line and route has at least two stops. |
+| N11 | `run_time_s` is not set on the last record of a line or route. |
+
+### Service
+
+| Code | Rule |
+|---|---|
+| S1 | Every `headways` record names an existing service and period, and each key in its `overrides` names an existing line or route. |
+| S2 | Every line and route runs in at least one period of at least one service. |
+| S3 | Periods do not overlap, and each starts before it ends. |
+| S4 | Services cover each weekday exactly once, and each `start_date` is on or before its `end_date`. |
+| S5 | There is one `modes` record for each of `subway`, `rail` and `bus`, with the `route_type` given in [service.md](service.md#fields). |
+
+### Not rules
+
+Counts of stations, stops and lines describe the seed. The validator may report them, but a count is never a failure.
+
+## Principles
+
+**Inherited**
+- [One world for everyone](../principles.md#one-world-for-everyone): one bar for every contribution, checked by machine.
+- [Legible over realistic](../principles.md#legible-over-realistic): rules N1 and N4 keep every stop where a reader expects it.
+
+## Open questions
+
+1. The tolerances (3 m for stops on alignments, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers) are first guesses from the seed and may need tuning.
+2. Whether a minimum spacing between bus stops on a route should be a rule.

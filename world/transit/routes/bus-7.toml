@@ -1,0 +1,8 @@
+colour = "#b5527a"
+id = "bus-7"
+name = "Downtown Circulator"
+ref = "7"
+
+[tags]
+route = "bus"
+type = "route"

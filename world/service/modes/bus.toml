@@ -1,0 +1,6 @@
+dwell_s = 20
+id = "bus"
+layover_s = 180
+pull_out_s = 300
+route_type = 3
+speed_kmh = 20

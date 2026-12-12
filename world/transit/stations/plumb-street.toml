@@ -1,0 +1,11 @@
+id = "plumb-street"
+lat = 0.01437
+lon = 0
+mode = "subway"
+name = "Plumb Street"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

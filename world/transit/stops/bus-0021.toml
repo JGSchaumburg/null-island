@@ -1,0 +1,10 @@
+id = "bus-0021"
+lat = -0.02089
+lon = 0.00561
+name = "Radius Road at Southing"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "1"

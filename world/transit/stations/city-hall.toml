@@ -1,0 +1,11 @@
+id = "city-hall"
+lat = 0
+lon = 0
+mode = "subway"
+name = "City Hall"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

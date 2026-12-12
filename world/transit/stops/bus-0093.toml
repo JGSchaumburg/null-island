@@ -1,0 +1,10 @@
+id = "bus-0093"
+lat = -0.03259
+lon = -0.03823
+name = "Epsilon Loop Road at Epsilon"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "8"

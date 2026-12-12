@@ -1,0 +1,8 @@
+colour = "#2c7bb6"
+id = "bus-5"
+name = "Heights Shore"
+ref = "5"
+
+[tags]
+route = "bus"
+type = "route"

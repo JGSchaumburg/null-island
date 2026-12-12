@@ -1,0 +1,11 @@
+end_date = "2099-12-31"
+friday = false
+id = "weekend"
+monday = false
+name = "Weekend"
+saturday = true
+start_date = "2026-01-01"
+sunday = true
+thursday = false
+tuesday = false
+wednesday = false

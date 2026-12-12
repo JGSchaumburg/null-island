@@ -1,0 +1,10 @@
+id = "bus-0079"
+lat = 0.02216
+lon = 0.02866
+name = "Northeast Boulevard at Transfer Hill (3)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "6"

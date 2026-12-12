@@ -1,0 +1,10 @@
+id = "epsilon-point"
+lat = -0.04267
+lon = -0.04492
+mode = "rail"
+name = "Epsilon Point"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

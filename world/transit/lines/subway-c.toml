@@ -1,0 +1,10 @@
+colour = "#2a7ab9"
+id = "subway-c"
+mode = "subway"
+name = "Cerulean Line"
+ref = "C"
+
+[tags]
+railway = "subway"
+route = "subway"
+type = "route"

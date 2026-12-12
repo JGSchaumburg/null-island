@@ -1,0 +1,5 @@
+bus = 15
+period = "midday"
+rail = 20
+service = "weekend"
+subway = 8

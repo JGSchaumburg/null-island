@@ -1,0 +1,8 @@
+colour = "#6d4c41"
+id = "bus-8"
+name = "Epsilon Shuttle"
+ref = "8"
+
+[tags]
+route = "bus"
+type = "route"

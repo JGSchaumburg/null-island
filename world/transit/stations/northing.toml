@@ -1,0 +1,11 @@
+id = "northing"
+lat = 0.02875
+lon = 0
+mode = "subway"
+name = "Northing"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

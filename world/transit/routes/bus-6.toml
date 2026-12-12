@@ -1,0 +1,8 @@
+colour = "#7f8c2b"
+id = "bus-6"
+name = "Northeast Boulevard"
+ref = "6"
+
+[tags]
+route = "bus"
+type = "route"

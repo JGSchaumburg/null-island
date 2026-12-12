@@ -1,0 +1,28 @@
+# The ordered stations of each subway and rail line, in direction 0.
+# One record per station on a line. Feeds stops.txt (platforms) and stop_times.txt.
+# Spec: specs/world/transit-network.md
+[gitsheet]
+root = 'world/transit/line-stations'
+path = '${{ line }}/${{ String(sequence).padStart(3, "0") }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['line', 'sequence', 'station']
+additionalProperties = false
+
+[gitsheet.schema.properties.line]
+type = 'string'
+pattern = '^(subway|rail)-[a-z0-9]+$'
+
+[gitsheet.schema.properties.sequence]
+type = 'integer'
+minimum = 1
+maximum = 999
+
+[gitsheet.schema.properties.station]
+type = 'string'
+pattern = '^[a-z0-9][a-z0-9-]*$'
+
+[gitsheet.schema.properties.run_time_s]
+type = 'integer'
+minimum = 1

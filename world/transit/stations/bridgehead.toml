@@ -1,0 +1,10 @@
+id = "bridgehead"
+lat = -0.0159
+lon = -0.0159
+mode = "rail"
+name = "Bridgehead"
+
+[tags]
+public_transport = "station"
+railway = "station"
+train = "yes"

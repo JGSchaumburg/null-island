@@ -1,0 +1,11 @@
+id = "south-meridian"
+lat = -0.00719
+lon = 0
+mode = "subway"
+name = "South Meridian"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

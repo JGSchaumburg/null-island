@@ -1,0 +1,10 @@
+id = "bus-0040"
+lat = -0.00435
+lon = -0.02229
+name = "Shore Road at Westing (6)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "3"

@@ -1,0 +1,65 @@
+# World: base map
+
+## Rule
+
+`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places and buildings. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
+
+The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/sketch-map.png).
+
+## Applies To
+
+`world/map.geojson`, the validator, the base map data the viewer reads, and a future OSM export.
+
+## Details
+
+### Feature kinds
+
+| Kind | Geometry | Required tags | Optional tags | Seed count |
+|---|---|---|---|---|
+| `island` | Polygon | `place=island` | | 2 |
+| `coastline` | LineString | `natural=coastline` | | 2 |
+| `district` | Polygon | `place=suburb`, `landuse=residential` or `commercial` or `industrial` | `label_point` | 9 |
+| `water` | Polygon | `natural=water`, `water=lake` or `strait` | `label_point` | 2 |
+| `park` | Polygon | `leisure=park` | | 4 |
+| `place` | Point | `place=sea` | | 1 |
+| `poi` | Point | `amenity=townhall`, `townhall:type=city` | | 1 |
+| `road` | LineString | `highway=primary`, `secondary` or `residential` | | 46 |
+| `bridge` | LineString | `bridge=yes`, `layer=1`, `railway=rail`, `carries` | | 1 |
+| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape` | 0 |
+
+Every feature also has `id` and `name`. Tags not in this table are not allowed until this spec lists them.
+
+### Tags that are not OSM tags
+
+| Property | On | Meaning |
+|---|---|---|
+| `id` | every feature | Copy of the feature id ([format.md](format.md#ids)). |
+| `label_point` | `district`, `water` | `[lon, lat]` where a map should put the label, when the centroid is a poor spot. |
+| `carries` | `bridge` | The id of the alignment the bridge carries, such as `line/rail-r2` ([transit-network.md](transit-network.md#alignments)). |
+
+An OSM export drops these three.
+
+### Rules per kind
+
+- **Islands.** The land is the union of all `island` polygons minus every `water=lake` polygon. Every island has a `coastline` feature whose coordinates are the island's exterior ring, counterclockwise, so land is on the left as in OSM.
+- **Districts** tile each island: they do not overlap, and together with the lakes they cover the island. Each district lies within one island.
+- **Water.** Lakes lie inside an island. Straits and the sea lie outside all islands.
+- **Roads** lie on land. A road is one named way; a street with two named halves is two features.
+- **Bridges** cross water and are the only place an alignment may leave land.
+- **Buildings** lie on land, inside one district, and do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under them. Height is in metres. Where only `building:levels` is given, height is 3 m per level.
+
+### The seed
+
+The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has no buildings yet.
+
+## Principles
+
+**Inherited**
+- [OpenStreetMap vocabulary](../principles.md#openstreetmap-vocabulary): OSM tags first, invented properties only when listed here.
+- [One world for everyone](../principles.md#one-world-for-everyone): new kinds and tags arrive by changing this spec, then the data.
+
+## Open questions
+
+1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable.
+2. Whether roads need more OSM detail (`oneway`, `lanes`, `maxspeed`, junction nodes shared between ways) before an OSM export is useful to routers.
+3. Whether districts should use `place=neighbourhood` for the downtown blocks and `place=suburb` only for outer districts.

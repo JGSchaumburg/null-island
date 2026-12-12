@@ -1,0 +1,10 @@
+id = "bus-0044"
+lat = -0.01973
+lon = -0.01307
+name = "Shore Road at Bridgehead (4)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "3"

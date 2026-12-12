@@ -1,0 +1,10 @@
+id = "bus-0053"
+lat = -0.0166
+lon = 0.02877
+name = "Shore Road at Eastport"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "4"

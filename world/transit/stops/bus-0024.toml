@@ -1,0 +1,10 @@
+id = "bus-0024"
+lat = -0.00561
+lon = 0.02089
+name = "Radius Road at Eastport (2)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "1"

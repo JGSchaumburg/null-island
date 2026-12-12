@@ -1,0 +1,6 @@
+dwell_s = 45
+id = "rail"
+layover_s = 300
+pull_out_s = 300
+route_type = 2
+speed_kmh = 50

@@ -1,0 +1,11 @@
+id = "longitude"
+lat = 0
+lon = -0.01437
+mode = "subway"
+name = "Longitude"
+
+[tags]
+public_transport = "station"
+railway = "station"
+station = "subway"
+subway = "yes"

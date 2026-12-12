@@ -1,0 +1,6 @@
+dwell_s = 30
+id = "subway"
+layover_s = 240
+pull_out_s = 300
+route_type = 1
+speed_kmh = 32

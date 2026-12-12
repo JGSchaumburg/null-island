@@ -1,0 +1,43 @@
+# Minutes between departures, per service and period: one value per mode,
+# and optional overrides for single lines or routes.
+# Spec: specs/world/service.md
+[gitsheet]
+root = 'world/service/headways'
+path = '${{ service }}/${{ period }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['service', 'period']
+additionalProperties = false
+
+[gitsheet.schema.properties.service]
+type = 'string'
+pattern = '^[a-z]+$'
+
+[gitsheet.schema.properties.period]
+type = 'string'
+pattern = '^[a-z][a-z-]*$'
+
+[gitsheet.schema.properties.subway]
+type = 'integer'
+minimum = 1
+maximum = 120
+
+[gitsheet.schema.properties.rail]
+type = 'integer'
+minimum = 1
+maximum = 120
+
+[gitsheet.schema.properties.bus]
+type = 'integer'
+minimum = 1
+maximum = 120
+
+[gitsheet.schema.properties.overrides]
+type = 'object'
+additionalProperties = false
+
+[gitsheet.schema.properties.overrides.patternProperties.'^(subway|rail|bus)-[a-z0-9]+$']
+type = 'integer'
+minimum = 1
+maximum = 120

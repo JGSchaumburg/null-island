@@ -1,0 +1,10 @@
+id = "bus-0070"
+lat = 0.04357
+lon = 0.02803
+name = "Shore Road at Headway Heights (6)"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "5"
