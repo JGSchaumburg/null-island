@@ -47,7 +47,29 @@ Paste here. Keep the headless rows below as the floor.
 
 | Device | Browser | Date | Layer | N | Mean fps | 5th pct fps | p99 ms | Dropped |
 |---|---|---|---|---:|---:|---:|---:|---:|
-| | | | | | | | | |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-icons | 100 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-trips | 100 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | maplibre-symbols | 100 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-icons | 300 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-trips | 300 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | maplibre-symbols | 300 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-icons | 500 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-trips | 500 | 60 | 59.5 | 16.8 | 0 |
+| Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | maplibre-symbols | 500 | 60 | 59.5 | 16.8 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 100 | 30 | 29.2 | 34.4 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 100 | 30 | 29.4 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 100 | 30 | 29.7 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 300 | 30 | 29.3 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 300 | 30 | 29.5 | 34.2 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 300 | 30 | 29.2 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 500 | 30 | 29.2 | 34.4 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 500 | 30 | 29.4 | 34.2 | 0 |
+| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 500 | 30 | 29.3 | 34.3 | 0 |
+
+What these two runs show (quick preset, target look, 9 s per cell):
+
+- **The phone meets the target.** 60 fps at 500 vehicles on every layer, no dropped frames, worst frame 16.9 ms, at most 0.4 ms of main-thread script per frame. With MapLibre symbols the position updates fell to 54.7 per second at 500 vehicles while frames held 60; the deck.gl layers did not slip.
+- **The laptop run does not test 60 fps.** The browser's frame clock measured 33 ms before the run, so every cell sat at 30 fps with no dropped frames and 0.3 ms of script per frame. Something on the laptop limited the browser to 30 Hz (not confirmed: a browser or system power saving mode is the likely cause). A run with the limit off is still wanted.
 
 ## Headless results
 
@@ -88,7 +110,7 @@ The first cell of each run (deck-icons at N=50) includes start-up work and reads
 - **deck-trips is the slowest layer when drawing is cheaper.** In the plain look it falls to 7.4 fps at 500 vehicles against 18.8 for deck-icons and 19.2 for maplibre-symbols, and its worst frames are two to three times longer from 200 vehicles up. Its paths cost more to draw per vehicle than an icon. A real GPU may narrow this; nothing here shows it.
 - **deck-icons and maplibre-symbols reach about the same frame rate up to 500 vehicles.** deck-icons is ahead at 1000 (19.1 against 13.3 fps) and behind at 2000 (11.3 against 16.6); with this much noise neither difference is firm.
 - **deck-icons uses less of the main thread.** About 3 ms per frame, flat from 100 to 2000 vehicles, against 5 to 9 ms for maplibre-symbols, which also re-tiles the source in a worker that is not counted here. With maplibre-symbols, fewer new positions reach the screen than frames are drawn once N reaches 1000 (8.4 updates per second at 16.6 fps for 2000), so vehicles move in steps. With deck-icons every frame draws the new positions.
-- **Not shown:** whether any layer reaches 60 fps on a mid-range laptop or phone, the cost at a phone's device pixel ratio of 2 or 3, and the cost of labels, which the prototype does not draw because the page loads no glyphs.
+- **Not shown by the headless runs** (see [device results](#device-results) for a phone that reaches 60 fps at a pixel ratio of 2.625)**:** whether a laptop reaches 60 fps, and the cost of labels, which the prototype does not draw because the page loads no glyphs.
 
 ## Check it
 
