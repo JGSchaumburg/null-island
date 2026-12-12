@@ -1,5 +1,6 @@
 # The checks in specs/architecture.md#continuous-integration. Each job is one group of checks; the jobs
-# run in parallel, so a pull request shows every failure at once. No secrets, no publishing.
+# run in parallel, so a pull request shows every failure at once. No secrets. On push to main only, the
+# publish job pushes the image the image job built and tested; it is the only job that may write.
 name: CI
 
 on:
@@ -19,6 +20,10 @@ env:
   # GITSHEETS_*: the command line reads every such variable as an option.
   PINNED_GITSHEETS_CLI: 2.15.0
   NODE_VERSION: "22"
+  # The sha256 of baseline VehiclePositions at 2027-03-01T08:00:00Z (specs/behaviors/determinism.md#history-is-frozen;
+  # the same digest as tests/test_frozen_history.py). The realtime and image jobs check it.
+  PINNED_BASELINE_DIGEST: c16d175c0626e0df7631e86927d7bafd157f5dc464a2c11ea35cd5693dcb2feb
+  IMAGE: ghcr.io/jarvusinnovations/null-island
 
 jobs:
   world:
@@ -215,7 +220,7 @@ jobs:
           # Two profiles: realistic (the default, dwell scatter) differs from baseline, and baseline's bytes
           # are pinned (specs/behaviors/determinism.md#history-is-frozen; the same digest as
           # tests/test_frozen_history.py).
-          pinned=c16d175c0626e0df7631e86927d7bafd157f5dc464a2c11ea35cd5693dcb2feb
+          pinned=$PINNED_BASELINE_DIGEST
           curl -fs -D "$RUNNER_TEMP/h-default" -o "$RUNNER_TEMP/b-default" "$base/gtfs-rt/vehicle-positions?at=$at" || status=1
           curl -fs -D "$RUNNER_TEMP/h-realistic" -o "$RUNNER_TEMP/b-realistic" "$base/p/realistic/gtfs-rt/vehicle-positions?at=$at" || status=1
           cat "$RUNNER_TEMP/h-realistic"
@@ -281,3 +286,120 @@ jobs:
             exit 1
           fi
           echo "no generated files committed"
+
+  image:
+    # Check 6: the image builds from the Dockerfile and runs as specs/architecture.md#container-and-hosting
+    # says, in two runs. As documented: read-only, a port mapping only, no environment, no volume, no tmpfs;
+    # tools/image/check.py calls every endpoint from the runner. With no network: --network none and another
+    # PORT; the same script runs in a second container that shares only the first one's loopback, so any
+    # outbound fetch at run time would fail. Pull requests never push. On push to main the tested image is
+    # saved for the publish job.
+    name: Container image (build, run read-only, every endpoint, no network)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: null-island:test
+          build-args: REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,mode=max,scope=image
+      - name: Inspect the image
+        run: |
+          docker image inspect null-island:test --format 'size: {{.Size}} bytes; user: {{.Config.User}}; labels: {{json .Config.Labels}}'
+          size=$(docker image inspect null-island:test --format '{{.Size}}')
+          echo "image size: $((size / 1000000)) MB"
+          user=$(docker image inspect null-island:test --format '{{.Config.User}}')
+          case "${user%%:*}" in ""|0|root) echo "::error::the image's user is root ($user)"; exit 1 ;; esac
+          [ "$(docker image inspect null-island:test --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA" ] \
+            || { echo "::error::the revision label is not $GITHUB_SHA"; exit 1; }
+      - name: Run it as documented and fetch every endpoint
+        run: |
+          docker run -d --name ni --read-only -p 8080:8080 null-island:test
+          status=0
+          python3 -I tools/image/check.py http://127.0.0.1:8080 \
+            --manifest src/null_island/viewer/vendor.json --pinned "$PINNED_BASELINE_DIGEST" || status=1
+          uid=$(docker exec ni cat /proc/1/status | awk '/^Uid:/ {print $2}')
+          echo "process uid: $uid"
+          [ -n "$uid" ] && [ "$uid" != 0 ] || { echo "::error::the service runs as root"; status=1; }
+          docker logs ni > "$RUNNER_TEMP/ni.log" 2>&1
+          cat "$RUNNER_TEMP/ni.log"
+          grep -q 'listening on' "$RUNNER_TEMP/ni.log" || { echo "::error::no start line in the log"; status=1; }
+          grep -q 'lacks' "$RUNNER_TEMP/ni.log" && { echo "::error::the service logs missing viewer files"; status=1; }
+          grep -q '"GET /healthz HTTP/1.1" 200' "$RUNNER_TEMP/ni.log" || { echo "::error::no request lines in the log"; status=1; }
+          docker rm -f ni > /dev/null
+          exit $status
+      - name: Run it with no network and another PORT, and fetch every endpoint from inside
+        run: |
+          docker run -d --name ni-offline --read-only --network none -e PORT=9000 null-island:test
+          status=0
+          docker run --rm --network container:ni-offline --read-only -v "$GITHUB_WORKSPACE:/work:ro" \
+            --entrypoint python null-island:test -I /work/tools/image/check.py http://127.0.0.1:9000 \
+            --manifest /work/src/null_island/viewer/vendor.json --pinned "$PINNED_BASELINE_DIGEST" || status=1
+          docker inspect ni-offline --format 'networks: {{json .NetworkSettings.Networks}}'
+          docker exec ni-offline sh -c 'cat /proc/net/route; ls /sys/class/net'
+          docker logs ni-offline > "$RUNNER_TEMP/ni-offline.log" 2>&1
+          head -n 5 "$RUNNER_TEMP/ni-offline.log"
+          grep -q 'listening on http://0.0.0.0:9000' "$RUNNER_TEMP/ni-offline.log" || { echo "::error::PORT was not honored"; status=1; }
+          grep -q 'lacks' "$RUNNER_TEMP/ni-offline.log" && { echo "::error::the service logs missing viewer files"; status=1; }
+          docker rm -f ni-offline > /dev/null
+          exit $status
+      - name: Save the tested image for the publish job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker save null-island:test -o "$RUNNER_TEMP/image.tar"
+      - name: Keep the tested image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    # On push to main only, after every check has passed: push the image the image job built and tested,
+    # unchanged, tagged with the full commit SHA and main. The only job with packages: write.
+    name: Publish the image (push to main only)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [world, records, gtfs, realtime, viewer, docs, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Load the tested image
+        run: docker load -i "$RUNNER_TEMP/image.tar"
+      - name: Tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=main
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker tag null-island:test "$tag"
+            docker push "$tag"
+          done
