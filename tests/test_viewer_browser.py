@@ -127,9 +127,9 @@ def test_weekday_morning_draws_every_vehicle_in_the_feed(base, browser):
         assert p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['route-bus']}).length") > 0
         check = p.js("window.__viewer.state.fleet.check(performance.now())")
         assert check["vehicles"] == expected and check["maxOffShapeM"] < 0.5
-        assert p.js("window.__viewer.producedBy.profile") == "baseline"
+        assert p.js("window.__viewer.producedBy.profile") == "realistic"
         assert "Mon 2027-03-01 08:00:00 UTC" == p.js("document.getElementById('clock').textContent")
-        assert "profile baseline" in p.js("document.getElementById('status').textContent")
+        assert "profile realistic" in p.js("document.getElementById('status').textContent")
         assert p.js("!document.getElementById('note-buildings').hidden")
         # Hovering over a vehicle shows its details; tapping a station shows the station.
         x, y = p.js("(() => { const f = window.__viewer.state.fleet; const m = window.__viewer.state.map;"
