@@ -114,7 +114,8 @@ def test_version(client, svc):
 
 
 def test_not_found_and_method_not_allowed(client):
-    for path in ("/", "/viewer/app.js", "/nope", "/world/other.geojson", "/gtfs-rt/vehicle-positions.pb"):
+    for path in ("/viewer/app.js", "/viewer/vendor/nope.js", "/p/baseline/viewer/viewer.js", "/nope",
+                 "/world/other.geojson", "/gtfs-rt/vehicle-positions.pb"):
         r = client.get(path)
         assert r.status_code == 404 and r.json() == {"error": "not_found"}, path
         assert r.headers["access-control-allow-origin"] == "*"
@@ -186,10 +187,13 @@ def test_files_under_the_prefix_are_the_same(client):
 
 
 def test_paths_not_under_the_prefix(client):
-    for path in ("/p/baseline/healthz", "/p/baseline/", "/p/baseline/nope", "/p/baseline", "/p//gtfs-rt/alerts",
-                 "/p/storm/nope"):
+    for path in ("/p/baseline/healthz", "/p/baseline/nope", "/p//gtfs-rt/alerts", "/p/storm/nope",
+                 "/p/baseline/viewer/viewer.js"):
         r = client.get(path)
         assert r.status_code == 404 and r.json() == {"error": "not_found"}, path
+    # /p/<profile>/ serves the map viewer page (specs/api/endpoints.md#the-profile-prefix).
+    for path in ("/p/baseline/", "/p/baseline"):
+        assert client.get(path).headers["content-type"].startswith("text/html"), path
 
 
 def test_prefix_and_query_together_are_a_400(client):
