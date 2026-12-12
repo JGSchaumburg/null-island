@@ -64,7 +64,7 @@ Grid streets are numbered out from Meridian Avenue and Equator Street, except wh
 | Soo Street | `road/grid-y-1` | The first street south of Equator Street | A downtown street. |
 | Transit Lake | `water/transit-lake` | Transfer Hill, inside the district | The island's second lake, after Zero Lake. |
 
-No stop, station, line, route or headsign takes its name from these, so they change no name in any feed.
+No stop, station, line, route or headsign takes its name from these.
 
 ## Principles
 
