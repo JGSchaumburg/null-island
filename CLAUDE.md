@@ -24,7 +24,7 @@ Query the DAG: `.agents/skills/specops/scripts/specops next` and
 
 The base map and alignments (`world/*.geojson`) must stay in canonical form
 (`specs/world/format.md`); edit them with a tool that writes that form
-(`tools/sketch/world_io.py`). Transit and service data are gitsheets records under
+(`null_island.geojson` in `src/null_island/`). Transit and service data are gitsheets records under
 `world/transit/` and `world/service/`, declared in `.gitsheets/`.
 
 - Before editing transit or service records, read the **gitsheets** skill
@@ -32,4 +32,5 @@ The base map and alignments (`world/*.geojson`) must stay in canonical form
   commit, and run `gitsheets check <sheet> <file> --fix` after editing a record file.
 - Records stay on the code branch (`specs/world/format.md`, How records are written).
   After a gitsheets write, run `git checkout HEAD -- world/`.
-- Run `tools/sketch/verify.py` after any world change until the real validator lands.
+- Run `null-island validate` after any world change, and `pytest` after any code change.
+  Install with `pip install -e '.[dev]'` in a venv.
