@@ -86,7 +86,7 @@ A factor list is canonical as a list even when it has the same factors as a name
 
 #### Unknown names and bad strings
 
-A name that is neither a named profile nor a known factor is an error the service answers with `400` and a JSON body naming it and listing what is known ([endpoints](../api/endpoints.md#response)). A string that breaks the grammar or the rules above is a `400` too. Since no factor exists yet, every factor list is answered that way today.
+A name that is neither a named profile nor a known factor is an error the service answers with `400` and a JSON body naming it and listing what is known ([endpoints](../api/endpoints.md#response)). A string that breaks the grammar or the rules above is a `400` too. The whole string is checked against the grammar before any name is looked up, so a syntax error anywhere is reported before an unknown name. Since no factor exists yet, every factor list is answered that way today.
 
 ### Randomness is keyed, never sequential
 
