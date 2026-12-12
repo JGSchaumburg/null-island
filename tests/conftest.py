@@ -87,6 +87,8 @@ class WorldCopy:
 def pytest_addoption(parser):
     parser.addoption("--gtfs-validator", action="store_true",
                      help="also run the pinned GTFS validator on the built feed (needs Docker or GTFS_VALIDATOR_JAR)")
+    parser.addoption("--gtfs-rt-js", action="store_true",
+                     help="also decode the realtime feeds with the npm gtfs-realtime-bindings (needs node and npm)")
 
 
 @pytest.fixture

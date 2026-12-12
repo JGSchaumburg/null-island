@@ -1,0 +1,515 @@
+"""The realtime state and its feeds: the rules of specs/feeds/gtfs-realtime.md, checked against the GTFS
+Schedule feed the same world builds, and the determinism contract of specs/behaviors/determinism.md.
+
+The checks against the schedule recompute everything they expect from the published CSV files, not from
+the model, so they test the realtime code against what a consumer of both feeds would see.
+"""
+import bisect
+import calendar
+import csv
+import datetime
+import hashlib
+import io
+import json
+import math
+import random
+import subprocess
+import sys
+import zipfile
+from collections import defaultdict
+
+import pytest
+from google.protobuf import json_format
+from google.transit import gtfs_realtime_pb2 as rt
+
+from conftest import REPO
+from null_island import gtfs, realtime, schedule, world
+
+M = 111_320
+STOPPED_AT = rt.VehiclePosition.STOPPED_AT
+IN_TRANSIT_TO = rt.VehiclePosition.IN_TRANSIT_TO
+
+
+def ts(iso):
+    """Unix seconds of a UTC 'YYYY-MM-DDTHH:MM:SS'."""
+    return calendar.timegm(datetime.datetime.fromisoformat(iso).timetuple())
+
+
+def decode(data):
+    msg = rt.FeedMessage()
+    msg.ParseFromString(data)
+    return msg
+
+
+# Moments to check: weekday and weekend, each period, and the hour after midnight on each day type.
+# 2027-03-01 is a Monday; 2027-03-05 a Friday; 2027-03-06 a Saturday; 2027-03-07 a Sunday.
+MOMENTS = [
+    "2027-03-01T03:00:00", "2027-03-01T04:56:40", "2027-03-01T05:03:15", "2027-03-01T08:00:00",
+    "2027-03-01T12:00:00", "2027-03-01T17:42:05", "2027-03-01T23:00:00", "2027-03-02T00:30:00",
+    "2027-03-06T00:30:00", "2027-03-06T12:00:00", "2027-03-06T22:15:00", "2027-03-07T00:30:00",
+    "2027-03-08T00:30:00",
+]
+
+
+@pytest.fixture(scope="module")
+def model():
+    return realtime.Model(schedule.build(world.load(REPO)))
+
+
+@pytest.fixture(scope="module")
+def feed():
+    """The published schedule, parsed from the zip the same world builds."""
+    w = world.load(REPO)
+    with zipfile.ZipFile(io.BytesIO(gtfs.build(w))) as z:
+        t = {n: list(csv.DictReader(io.StringIO(z.read(n).decode()))) for n in z.namelist()}
+    trips = {r["trip_id"]: r for r in t["trips.txt"]}
+    st = defaultdict(list)
+    for r in t["stop_times.txt"]:
+        st[r["trip_id"]].append(r)
+    for rows in st.values():
+        rows.sort(key=lambda r: int(r["stop_sequence"]))
+    shapes = defaultdict(list)
+    for r in t["shapes.txt"]:
+        shapes[r["shape_id"]].append(r)
+    shape_pts = {}
+    for sid, rows in shapes.items():
+        rows.sort(key=lambda r: int(r["shape_pt_sequence"]))
+        pts = [(float(r["shape_pt_lon"]), float(r["shape_pt_lat"])) for r in rows]
+        cum = [0.0]
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            cum.append(cum[-1] + math.hypot((x1 - x0) * M, (y1 - y0) * M))
+        shape_pts[sid] = (pts, cum)
+    routes = {r["route_id"]: r for r in t["routes.txt"]}
+    stops = {r["stop_id"]: r for r in t["stops.txt"]}
+    cal = {r["service_id"]: r for r in t["calendar.txt"]}
+    modes = {m["route_type"]: m for m in world.load(REPO).records("modes")}
+    blocks = defaultdict(list)
+    for tid, r in trips.items():
+        blocks[r["block_id"]].append(tid)
+    for b in blocks.values():
+        b.sort(key=lambda tid: st[tid][0]["departure_time"])
+    return {"trips": trips, "stop_times": st, "shapes": shape_pts, "routes": routes, "stops": stops,
+            "calendar": cal, "modes": modes, "blocks": blocks}
+
+
+# -- independent expectations from the CSV
+
+
+def runs_on(feed, service_id, date):
+    c = feed["calendar"][service_id]
+    day = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[date.weekday()]
+    ymd = date.strftime("%Y%m%d")
+    return c[day] == "1" and c["start_date"] <= ymd <= c["end_date"]
+
+
+def times(feed, tid):
+    rows = feed["stop_times"][tid]
+    return ([schedule.secs(r["arrival_time"]) for r in rows], [schedule.secs(r["departure_time"]) for r in rows],
+            [float(r["shape_dist_traveled"]) for r in rows])
+
+
+def expected(feed, t):
+    """What the feeds must hold at t, from the published schedule alone.
+
+    Returns ({block_id: (trip_id, date, status, stop index, dist, speed)}, {(trip_id, date)}).
+    """
+    vehicles, trips = {}, set()
+    day = datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date()
+    for back in (2, 1, 0):
+        date = day - datetime.timedelta(days=back)
+        midnight = calendar.timegm(date.timetuple())
+        s = t - midnight
+        for block_id, tids in feed["blocks"].items():
+            service = feed["trips"][tids[0]]["service_id"]
+            if not runs_on(feed, service, date):
+                continue
+            route_type = feed["routes"][feed["trips"][tids[0]]["route_id"]]["route_type"]
+            pull_out = feed["modes"][int(route_type)]["pull_out_s"]
+            first = times(feed, tids[0])[1][0]
+            last = times(feed, tids[-1])[0][-1]
+            for tid in tids:
+                a, d, _ = times(feed, tid)
+                if d[0] <= s < a[-1] or d[0] > s and d[0] - s <= 3600:
+                    trips.add((tid, date))
+            if not first - pull_out <= s < last:
+                continue
+            tid = next(x for x in tids if times(feed, x)[0][-1] > s)
+            trips.add((tid, date))
+            a, d, dist = times(feed, tid)
+            if s < d[0]:
+                vehicles[block_id] = (tid, date, STOPPED_AT, 0, dist[0], 0.0)
+                continue
+            i = max(k for k in range(len(a)) if a[k] <= s)
+            if s < d[i]:
+                vehicles[block_id] = (tid, date, STOPPED_AT, i, dist[i], 0.0)
+            else:
+                span = a[i + 1] - d[i]
+                vehicles[block_id] = (tid, date, IN_TRANSIT_TO, i + 1,
+                                      dist[i] + (dist[i + 1] - dist[i]) * (s - d[i]) / span,
+                                      (dist[i + 1] - dist[i]) / span)
+    return vehicles, trips
+
+
+def along(feed, shape_id, dist):
+    """(lon, lat, bearing) at dist metres along a published shape."""
+    pts, cum = feed["shapes"][shape_id]
+    dist = min(max(dist, 0.0), cum[-1])
+    j = min(bisect.bisect_right(cum, dist) - 1, len(pts) - 2)
+    (x0, y0), (x1, y1) = pts[j], pts[j + 1]
+    f = (dist - cum[j]) / (cum[j + 1] - cum[j])
+    return x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, math.degrees(math.atan2(x1 - x0, y1 - y0)) % 360
+
+
+def off_shape(feed, shape_id, lon, lat):
+    """Metres from a point to a published shape."""
+    pts, _ = feed["shapes"][shape_id]
+    px, py = lon * M, lat * M
+    best = math.inf
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        ax, ay, bx, by = x0 * M, y0 * M, x1 * M, y1 * M
+        dx, dy = bx - ax, by - ay
+        f = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+        best = min(best, math.hypot(px - ax - f * dx, py - ay - f * dy))
+    return best
+
+
+# -- the feeds against the schedule
+
+
+@pytest.mark.parametrize("iso", MOMENTS)
+def test_vehicle_positions_follow_the_schedule(model, feed, iso):
+    t = ts(iso)
+    msg = decode(realtime.feed(model, "vehicle-positions", t))
+    want, _ = expected(feed, t)
+    got = {e.id: e.vehicle for e in msg.entity}
+    assert set(got) == set(want), "vehicles in service"
+    for block_id, vp in got.items():
+        tid, date, status, i, dist, speed = want[block_id]
+        trip = feed["trips"][tid]
+        rows = feed["stop_times"][tid]
+        assert vp.trip.trip_id == tid
+        assert vp.trip.route_id == trip["route_id"] and vp.trip.route_id in feed["routes"]
+        assert vp.trip.direction_id == int(trip["direction_id"])
+        assert vp.trip.start_date == date.strftime("%Y%m%d")
+        assert vp.trip.start_time == rows[0]["departure_time"]
+        assert vp.trip.schedule_relationship == rt.TripDescriptor.SCHEDULED
+        assert vp.vehicle.id == trip["block_id"] == block_id
+        ref = feed["routes"][trip["route_id"]]["route_short_name"]
+        assert vp.vehicle.label == f"{ref} #{block_id.rsplit('/', 1)[1]}"
+        assert vp.current_status == status
+        assert vp.current_stop_sequence == i + 1 == int(rows[i]["stop_sequence"])
+        assert vp.stop_id == rows[i]["stop_id"] and vp.stop_id in feed["stops"]
+        assert vp.timestamp == t
+        lon, lat, bearing = along(feed, trip["shape_id"], dist)
+        assert math.hypot((vp.position.longitude - lon) * M, (vp.position.latitude - lat) * M) < 0.05
+        assert off_shape(feed, trip["shape_id"], vp.position.longitude, vp.position.latitude) < 0.05
+        assert abs((vp.position.bearing - bearing + 180) % 360 - 180) < 0.001
+        assert vp.position.speed == pytest.approx(speed, abs=1e-4)
+
+
+@pytest.mark.parametrize("iso", MOMENTS)
+def test_trip_updates_follow_the_schedule(model, feed, iso):
+    t = ts(iso)
+    msg = decode(realtime.feed(model, "trip-updates", t))
+    _, want = expected(feed, t)
+    got = {e.id: e.trip_update for e in msg.entity}
+    assert set(got) == {f"{tid}@{d.strftime('%Y%m%d')}" for tid, d in want}
+    for eid, tu in got.items():
+        tid, ymd = eid.split("@")
+        trip = feed["trips"][tid]
+        rows = feed["stop_times"][tid]
+        midnight = calendar.timegm(datetime.datetime.strptime(ymd, "%Y%m%d").timetuple())
+        assert runs_on(feed, trip["service_id"], datetime.datetime.strptime(ymd, "%Y%m%d").date())
+        assert (tu.trip.trip_id, tu.trip.route_id, tu.trip.start_date, tu.trip.start_time) == (
+            tid, trip["route_id"], ymd, rows[0]["departure_time"])
+        assert tu.vehicle.id == trip["block_id"]
+        assert tu.timestamp == t and tu.delay == 0 and tu.HasField("delay")
+        left = [r for r in rows if midnight + schedule.secs(r["departure_time"]) > t]
+        assert [u.stop_sequence for u in tu.stop_time_update] == [int(r["stop_sequence"]) for r in left]
+        for u, r in zip(tu.stop_time_update, left):
+            assert u.stop_id == r["stop_id"]
+            assert u.arrival.time == midnight + schedule.secs(r["arrival_time"])
+            assert u.departure.time == midnight + schedule.secs(r["departure_time"])
+            assert u.arrival.delay == 0 and u.departure.delay == 0 and u.arrival.HasField("delay")
+            assert u.schedule_relationship == rt.TripUpdate.StopTimeUpdate.SCHEDULED
+
+
+@pytest.mark.parametrize("iso", MOMENTS)
+def test_vehicles_and_trip_updates_agree(model, iso):
+    t = ts(iso)
+    vp = decode(realtime.feed(model, "vehicle-positions", t))
+    tu = decode(realtime.feed(model, "trip-updates", t))
+    updates = {(e.trip_update.trip.trip_id, e.trip_update.trip.start_date): e.trip_update for e in tu.entity}
+    for e in vp.entity:
+        key = (e.vehicle.trip.trip_id, e.vehicle.trip.start_date)
+        assert key in updates, "every vehicle's trip has a TripUpdate"
+        assert updates[key].vehicle.id == e.vehicle.vehicle.id
+    vehicles = {(e.vehicle.trip.trip_id, e.vehicle.trip.start_date) for e in vp.entity}
+    for key, u in updates.items():
+        first = u.stop_time_update[0]
+        if first.stop_sequence > 1:
+            assert key in vehicles, "every trip in progress has a vehicle"
+
+
+def test_headers_order_and_ids(model):
+    for iso in MOMENTS:
+        t = ts(iso)
+        for name in realtime.FEEDS:
+            msg = decode(realtime.feed(model, name, t))
+            assert msg.header.gtfs_realtime_version == "2.0"
+            assert msg.header.incrementality == rt.FeedHeader.FULL_DATASET
+            assert msg.header.timestamp == t
+            ids = [e.id for e in msg.entity]
+            assert ids == sorted(ids, key=str.encode) and len(set(ids)) == len(ids)
+
+
+def test_alerts_is_a_valid_empty_feed(model):
+    data = realtime.feed(model, "alerts", ts("2027-03-01T08:00:00"))
+    msg = decode(data)
+    assert msg.IsInitialized() and len(msg.entity) == 0
+    assert msg.header.timestamp == ts("2027-03-01T08:00:00")
+
+
+def test_after_midnight_belongs_to_the_previous_service_date(model):
+    for iso, prev, service in (("2027-03-02T00:30:00", "20270301", "weekday"),
+                               ("2027-03-06T00:30:00", "20270305", "weekday"),
+                               ("2027-03-07T00:30:00", "20270306", "weekend"),
+                               ("2027-03-08T00:30:00", "20270307", "weekend")):
+        msg = decode(realtime.feed(model, "vehicle-positions", ts(iso)))
+        assert msg.entity, iso
+        for e in msg.entity:
+            assert e.vehicle.trip.start_date == prev
+            assert f"/{service}/" in e.vehicle.trip.trip_id
+
+
+def test_no_service_in_the_small_hours(model):
+    for iso in ("2027-03-01T03:00:00", "2027-03-06T05:30:00", "2027-03-07T06:00:00"):
+        assert len(decode(realtime.feed(model, "vehicle-positions", ts(iso))).entity) == 0
+
+
+# -- each row of the position table, at any second
+
+
+def block_of(model, block_id):
+    service = block_id.split("/")[2]
+    return next(b for b in model.blocks[service] if b.block_id == block_id)
+
+
+DATE = datetime.date(2027, 3, 1).toordinal()
+
+
+@pytest.mark.parametrize("block_id", ["route/bus-7/weekday/1", "line/subway-v/weekday/1", "line/rail-r1/weekday/1"])
+def test_position_table_rows(model, block_id):
+    b = block_of(model, block_id)
+    pull_out = b.trips[0].departure - b.start
+    x = model.trip_times[b.trips[0].trip_id]
+    pattern = b.trips[0].pattern
+
+    # From pull-out: waiting at stop 1. (Not in service before it: test_vehicle_positions_follow_the_schedule.)
+    v = model.vehicle_at(b, DATE, b.start)
+    assert (v.trip.trip.trip_id, v.status, v.stop, v.speed) == (x.trip.trip_id, STOPPED_AT, 0, 0.0)
+    assert v.dist == x.dist[0] and pull_out in (240, 300)
+    # Each stop: dwelling from arrival to departure, then moving at constant speed to the next.
+    for i in range(len(x.arr) - 1):
+        if x.dep[i] > x.arr[i]:
+            for s in (x.arr[i], x.dep[i] - 1):
+                v = model.vehicle_at(b, DATE, s)
+                assert (v.status, v.stop, v.dist, v.speed) == (STOPPED_AT, i, x.dist[i], 0.0)
+        span = x.arr[i + 1] - x.dep[i]
+        for s in (x.dep[i], x.dep[i] + span // 2, x.arr[i + 1] - 1):
+            v = model.vehicle_at(b, DATE, s)
+            assert (v.status, v.stop) == (IN_TRANSIT_TO, i + 1)
+            assert v.dist == pytest.approx(x.dist[i] + (x.dist[i + 1] - x.dist[i]) * (s - x.dep[i]) / span)
+            assert v.speed == pytest.approx((x.dist[i + 1] - x.dist[i]) / span)
+            lon, lat, bearing = realtime.point_along(pattern, v.dist)
+            assert (v.lon, v.lat, v.bearing) == (lon, lat, bearing)
+    # The last stop: moving towards it until the arrival; then on the next trip, waiting at its first stop.
+    v = model.vehicle_at(b, DATE, x.arr[-1] - 1)
+    assert (v.status, v.stop) == (IN_TRANSIT_TO, len(x.arr) - 1)
+    v = model.vehicle_at(b, DATE, x.arr[-1])
+    assert v.trip.trip.trip_id == b.trips[1].trip_id and (v.status, v.stop) == (STOPPED_AT, 0)
+    # After the block's last arrival: out of service.
+    assert b.end == b.trips[-1].arrival
+    v = model.vehicle_at(b, DATE, b.end - 1)
+    assert v.trip.trip.trip_id == b.trips[-1].trip_id and v.status == IN_TRANSIT_TO
+
+
+@pytest.mark.parametrize("route_id", ["route/bus-7", "line/subway-c", "line/rail-r2", "route/bus-1"])
+def test_position_at_each_departure_is_the_stop(model, route_id):
+    """At each stop's departure, the vehicle stands at the stop: the stop's point on the shape, which N4
+    keeps within 3 m of the stop's coordinates."""
+    b = next(b for b in model.blocks["weekday"] if b.block_id.startswith(route_id + "/"))
+    x = model.trip_times[b.trips[1].trip_id]
+    for i, st in enumerate(x.trip.stop_times[:-1]):
+        v = model.vehicle_at(b, DATE, x.dep[i])
+        lon, lat, _ = realtime.point_along(x.trip.pattern, x.dist[i])
+        assert (v.lon, v.lat) == (lon, lat)
+        assert math.hypot((v.lon - st.stop.lon) * M, (v.lat - st.stop.lat) * M) <= 3.0, st.stop.stop_id
+    v = model.vehicle_at(b, DATE, x.arr[-1] - 1)
+    last = x.trip.stop_times[-1].stop
+    assert math.hypot((v.lon - last.lon) * M, (v.lat - last.lat) * M) <= 3.0 + v.speed
+
+
+def test_bearing_at_vertices_and_ends(model):
+    p = model.blocks["weekday"][0].trips[0].pattern
+    for j in range(len(p.shape) - 1):
+        (x0, y0), (x1, y1) = p.shape[j], p.shape[j + 1]
+        want = math.degrees(math.atan2(x1 - x0, y1 - y0)) % 360
+        assert realtime.point_along(p, p.shape_dist[j])[2] == want, "a shape point takes the leaving segment"
+    assert realtime.point_along(p, p.shape_dist[-1])[2] == want, "the end takes the last segment"
+    assert realtime.point_along(p, p.shape_dist[-1] + 5)[:2] == tuple(p.shape[-1])
+    assert realtime.point_along(p, -5)[:2] == tuple(p.shape[0])
+
+
+def test_blocks_move_continuously(model):
+    """Sweep the longest block of each line and route every 5 seconds of its day: no jumps, including
+    from one trip to the next."""
+    fastest = max(m["speed_kmh"] for m in model.schedule.modes.values()) / 3.6
+    longest = {}
+    for b in model.blocks["weekday"]:
+        r = b.trips[0].route_id
+        if r not in longest or b.end - b.start > longest[r].end - longest[r].start:
+            longest[r] = b
+    for b in longest.values():
+        prev = None
+        for s in range(b.start, b.end, 5):
+            v = model.vehicle_at(b, DATE, s)
+            if prev is not None:
+                jump = math.hypot((v.lon - prev.lon) * M, (v.lat - prev.lat) * M)
+                assert jump <= fastest * 5 * 1.5 + 0.5, (b.block_id, s)
+            prev = v
+
+
+# -- determinism
+
+
+def all_bytes(model, moments, fmts=("pb", "json")):
+    return {(iso, name, f): realtime.feed(model, name, ts(iso), fmt=f)
+            for iso in moments for name in realtime.FEEDS for f in fmts}
+
+
+def test_same_inputs_same_bytes(model):
+    a = all_bytes(model, MOMENTS)
+    b = all_bytes(model, MOMENTS)
+    assert a == b
+
+
+def test_order_of_requests_does_not_matter(model):
+    forward = all_bytes(model, MOMENTS, ("pb",))
+    fresh = realtime.Model(schedule.build(world.load(REPO)))
+    shuffled = list(MOMENTS)
+    random.Random(7).shuffle(shuffled)
+    backward = all_bytes(fresh, list(reversed(MOMENTS)) + shuffled, ("pb",))
+    assert forward == {k: backward[k] for k in forward}
+
+
+def test_the_seed_does_not_change_the_baseline(model):
+    t = ts("2027-03-01T08:00:00")
+    for name in realtime.FEEDS:
+        assert realtime.feed(model, name, t, seed=0) == realtime.feed(model, name, t, seed=4294967295)
+    with pytest.raises(realtime.UnknownScenario):
+        model.state(t, "storm")
+
+
+DIGEST = """
+import hashlib, sys
+from null_island import realtime, schedule, world
+m = realtime.Model(schedule.build(world.load(sys.argv[1])))
+h = hashlib.sha256()
+for t in map(int, sys.argv[2:]):
+    for name in realtime.FEEDS:
+        for f in ("pb", "json"):
+            h.update(realtime.feed(m, name, t, fmt=f))
+print(h.hexdigest())
+"""
+
+
+def test_two_processes_give_the_same_bytes(model):
+    moments = [str(ts(iso)) for iso in MOMENTS[:6]]
+    h = hashlib.sha256()
+    for t in map(int, moments):
+        for name in realtime.FEEDS:
+            for f in ("pb", "json"):
+                h.update(realtime.feed(model, name, t, fmt=f))
+    run = [sys.executable, "-c", DIGEST, str(REPO), *moments]
+    one = subprocess.run(run, capture_output=True, text=True, check=True, env={"PYTHONHASHSEED": "1"})
+    two = subprocess.run(run, capture_output=True, text=True, check=True, env={"PYTHONHASHSEED": "2"})
+    assert one.stdout.strip() == two.stdout.strip() == h.hexdigest()
+
+
+def test_past_present_and_future_work_alike(model):
+    """The same weekday and time in 2026, now and 2098 give the same vehicles in the same places; only the
+    dates and timestamps differ. Nothing is replayed to get there."""
+    now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+    today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
+    monday = today - datetime.timedelta(days=today.weekday())
+    days = [datetime.date(2026, 3, 2), monday, datetime.date(2098, 3, 3)]
+    assert all(d.weekday() == 0 for d in days)
+    seen = []
+    for d in days:
+        t = calendar.timegm(d.timetuple()) + 8 * 3600
+        fresh = realtime.Model(schedule.build(world.load(REPO))) if d is days[0] else model
+        msg = decode(realtime.feed(fresh, "vehicle-positions", t))
+        seen.append([(e.id, e.vehicle.trip.trip_id, e.vehicle.position.latitude, e.vehicle.position.longitude,
+                      e.vehicle.current_status, e.vehicle.stop_id) for e in msg.entity])
+        assert msg.header.timestamp == t
+        assert {e.vehicle.trip.start_date for e in msg.entity} == {d.strftime("%Y%m%d")}
+    assert seen[0] and seen[0] == seen[1] == seen[2]
+
+
+def test_json_is_the_same_message(model):
+    t = ts("2027-03-01T08:00:00")
+    for name in realtime.FEEDS:
+        pb = decode(realtime.feed(model, name, t))
+        js = json_format.Parse(realtime.feed(model, name, t, fmt="json").decode(), rt.FeedMessage())
+        assert js == pb
+
+
+def test_calendar_range(model):
+    assert not model.in_range(ts("2025-12-31T23:59:55"))
+    assert model.in_range(ts("2026-01-01T00:00:00"))
+    assert model.in_range(ts("2099-12-31T23:59:55"))
+    assert not model.in_range(ts("2100-01-01T00:00:00"))
+    # The first service date has no trips from the day before it.
+    assert len(decode(realtime.feed(model, "vehicle-positions", ts("2026-01-01T00:30:00"))).entity) == 0
+
+
+JS_VERSION = "3.0.0"
+JS = """
+const fs = require("fs");
+const { transit_realtime } = require("gtfs-realtime-bindings");
+const out = {};
+for (const path of process.argv.slice(2)) {
+  const msg = transit_realtime.FeedMessage.decode(fs.readFileSync(path));
+  out[path] = transit_realtime.FeedMessage.toObject(msg, { longs: String, enums: String });
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif("not config.getoption('--gtfs-rt-js')", reason="needs --gtfs-rt-js, node and npm")
+def test_feeds_decode_with_another_library(model, tmp_path):
+    """MobilityData's JavaScript bindings (protobuf.js) read the feeds the Python bindings wrote."""
+    subprocess.run(["npm", "install", "--prefix", str(tmp_path), "--no-save", "--silent",
+                    f"gtfs-realtime-bindings@{JS_VERSION}"], check=True)
+    (tmp_path / "decode.js").write_text(JS)
+    t = ts("2027-03-01T08:00:00")
+    paths = {}
+    for name in realtime.FEEDS:
+        paths[name] = tmp_path / f"{name}.pb"
+        paths[name].write_bytes(realtime.feed(model, name, t))
+    out = subprocess.run(["node", str(tmp_path / "decode.js"), *map(str, paths.values())], cwd=tmp_path,
+                         capture_output=True, text=True, check=True).stdout
+    decoded = json.loads(out)
+    for name, path in paths.items():
+        js = decoded[str(path)]
+        py = decode(path.read_bytes())
+        assert js["header"]["gtfsRealtimeVersion"] == "2.0" and js["header"]["timestamp"] == str(t)
+        assert [e["id"] for e in js.get("entity", [])] == [e.id for e in py.entity]
+    vp = decoded[str(paths["vehicle-positions"])]["entity"][0]["vehicle"]
+    py = decode(paths["vehicle-positions"].read_bytes()).entity[0].vehicle
+    assert vp["trip"]["tripId"] == py.trip.trip_id and vp["currentStatus"] in ("STOPPED_AT", "IN_TRANSIT_TO")
+    assert vp["position"]["latitude"] == pytest.approx(py.position.latitude)
+    tu = decoded[str(paths["trip-updates"])]["entity"][0]["tripUpdate"]
+    first = decode(paths["trip-updates"].read_bytes()).entity[0].trip_update
+    assert len(tu["stopTimeUpdate"]) == len(first.stop_time_update)
