@@ -28,8 +28,8 @@ RUN null-island validate --root /app
 
 FROM ${PYTHON_IMAGE}
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/opt/null-island/bin:$PATH
-RUN groupadd --system --gid 10001 null-island \
- && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
+RUN groupadd --gid 10001 null-island \
+ && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
       --shell /usr/sbin/nologin null-island
 COPY --from=build /opt/null-island /opt/null-island
 COPY --from=build /app /app
