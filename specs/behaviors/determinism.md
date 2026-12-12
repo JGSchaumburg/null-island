@@ -28,7 +28,7 @@ The realtime service, the viewer (through the feeds), tests, and every future sc
 
 ### The baseline
 
-`baseline` is the schedule exactly as published: every vehicle departs and arrives on its scheduled second, every trip runs, nothing is added. It ignores the seed: any seed gives the same state.
+`baseline` is the schedule exactly as published: every vehicle departs and arrives on its scheduled second, every trip runs, nothing is added. It ignores the seed: any seed gives the same state. Its pinned seed is `0`, so a request without a seed is the same request as one with `seed=0`.
 
 ### Scenarios
 

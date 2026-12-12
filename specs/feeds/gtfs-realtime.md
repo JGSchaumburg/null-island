@@ -12,25 +12,29 @@ The realtime service, the viewer, tests, and every consumer of the `/gtfs-rt/` e
 
 ### Common to all three feeds
 
-- Encoded with the official `gtfs-realtime.proto`, version 2.0.
+- Encoded with the official `gtfs-realtime.proto`, version 2.0, through MobilityData's compiled bindings (the `gtfs-realtime-bindings` Python package), with protobuf's deterministic serialization.
 - `header.gtfs_realtime_version` is `2.0`, `header.incrementality` is `FULL_DATASET`, `header.timestamp` is `t`.
 - Every `timestamp` inside the feed is also `t`.
 - `t` is the effective time: the requested time rounded down to a whole multiple of the **update step**, 5 seconds. A feed therefore changes at most once per 5 simulated seconds, like a real feed that updates on a cadence.
 - Ids in the feed are the GTFS ids from [gtfs-schedule.md](gtfs-schedule.md). `start_date` is the service date, `YYYYMMDD`. `start_time` is the trip's first departure, `HH:MM:SS`.
-- Entities are sorted by entity id.
+- Entities are sorted by entity id, compared as UTF-8 bytes.
 
 ### Vehicles in service
 
-Each block ([service.md](../world/service.md#vehicle-blocks)) is one vehicle. Its `vehicle.id` is the block id and its `vehicle.label` is `<ref> #<n>`, for example `7 #3`.
+Each block ([service.md](../world/service.md#vehicle-blocks)) is one vehicle. Its `vehicle.id` is the block id and its `vehicle.label` is `<ref> #<n>`, where `<ref>` is the line's or route's `ref` and `<n>` the block number, for example `7 #3`.
 
-A vehicle is in service at `t` from `pull_out_s` before the first departure of its block until the last arrival of its block. While in service it is always on exactly one trip:
+Times in a block count from midnight of its service date. At `t` the service checks every service date whose service runs that day by the calendar and whose blocks can still be on the road, so a trip after 24:00 is found on the previous date.
 
-- its current trip, if `t` is between that trip's first departure and last arrival,
+A vehicle is in service at `t` from `pull_out_s` before the first departure of its block, inclusive, until the last arrival of its block, exclusive. While in service it is always on exactly one trip:
+
+- its current trip, if the trip is in progress: `d_1 <= t < a_n`,
 - otherwise its next trip in the block, waiting at that trip's first stop.
+
+So at the moment a vehicle reaches the last stop of a trip it is already on its next trip, waiting at the same place, and after its block's last arrival it is gone. A wait between trips can be long (more than two hours at night in the seed); the vehicle stays in service and waits at the terminal.
 
 ### Position along a trip
 
-For the vehicle's trip, with stops `i = 1..n`, arrival `a_i`, departure `d_i` and distance along the shape `s_i` (from `shape_dist_traveled`):
+For the vehicle's trip, with stops `i = 1..n`, arrival `a_i`, departure `d_i` and distance along the shape `s_i` (the stop's `shape_dist_traveled` as written in `stop_times.txt`, one decimal, so anyone with the schedule feed gets the same numbers):
 
 | When | Status | Stop | Distance along shape | Speed |
 |---|---|---|---|---|
@@ -40,7 +44,7 @@ For the vehicle's trip, with stops `i = 1..n`, arrival `a_i`, departure `d_i` an
 
 Motion between stops is at constant speed. There is no acceleration curve.
 
-The position is the point at that distance along the trip's shape, interpolated linearly within the shape segment that contains it, using [the distance rule](../world/format.md#the-distance-rule). Bearing is the direction of that shape segment in degrees clockwise from north. At a stop, bearing is that of the segment leaving the stop, or for the last stop, the segment arriving at it.
+The position is the point at that distance along the trip's shape, interpolated linearly within the shape segment that contains it, using [the distance rule](../world/format.md#the-distance-rule) on the shape's points. A distance past either end of the shape is held at that end. Bearing is the direction of that shape segment in degrees clockwise from north. At a shape point, the segment leaving it counts, so at a stop bearing is that of the segment leaving the stop, and at the end of the shape it is that of the last segment.
 
 ### VehiclePositions
 
@@ -54,7 +58,7 @@ One entity per vehicle in service, entity id = vehicle id, with:
 
 ### TripUpdates
 
-One entity per trip that is in progress at `t` or whose first departure is after `t` and no more than 3,600 seconds after it. Entity id is `<trip_id>@<start_date>`. Each has:
+One entity per trip that is in progress at `t`, that a vehicle in service is waiting to start, or whose first departure is after `t` and no more than 3,600 seconds after it. So every vehicle's trip has a TripUpdate, however long it waits. Entity id is `<trip_id>@<start_date>`. Each has:
 
 - `trip` as in VehiclePositions, and `vehicle` with the block's `id` and `label`
 - `timestamp` = `t`, `delay` = 0

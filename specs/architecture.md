@@ -24,10 +24,14 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `tools/gtfs-validator/` | Source | The script that runs the pinned GTFS validator on a built zip, the gate it applies to the report, and the allowlist of accepted notice codes, `allowed-notices.txt` ([feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate)). |
 | `tools/check_links.py` | Source | Checks that every relative link in the repo's Markdown files resolves. |
 | `.github/workflows/` | Source | The CI workflow, `ci.yml` ([Continuous integration](#continuous-integration)). |
+| `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model and `t`; and the HTTP service over it, run by `null-island serve`. |
+| `Dockerfile` | Source | The service image ([Container and hosting](#container-and-hosting)). |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `dist/` | Generated | Build outputs. Ignored by git, never committed. |
 
 Directories for build, service and viewer code are chosen by the plans that create them and recorded here when they land. Build code goes in the `null_island` package, and each build step is a subcommand of `null-island`, as `null-island validate` is.
+
+The service runs the build in memory when it starts: it reads the world, validates it, builds the schedule model and the GTFS zip, and serves those. It writes nothing to disk, and the zip it serves is byte for byte the one `null-island gtfs` writes. Startup takes a few seconds; nothing else is needed but the repo.
 
 ## Source and generated
 
@@ -41,7 +45,8 @@ Directories for build, service and viewer code are chosen by the plans that crea
 |---|---|---|
 | Build and realtime service | Python 3.12 or later | The sketch tooling is Python with shapely. One language for build and service lets both share one schedule model. |
 | World records | [gitsheets](https://github.com/JarvusInnovations/gitsheets): the `gitsheets` Python package for reading, validating and writing in tooling and the build; the `gitsheets` and `gitsheets-axi` command lines (`npx -y gitsheets`) for people and agents | Canonical, schema-checked records, one per file, in plain git. The Python package and the command line run the same engine and write the same bytes. The Python package version is pinned where tooling installs it. |
-| GTFS Realtime encoding | The official `gtfs-realtime.proto`, compiled bindings | The feed must be what any client expects. |
+| GTFS Realtime encoding | The official `gtfs-realtime.proto`, compiled bindings: MobilityData's `gtfs-realtime-bindings` Python package, pinned | The feed must be what any client expects. |
+| HTTP service | Starlette on uvicorn, pinned | A small, well-known ASGI stack with a test client, and nothing the service does not use. |
 | Map viewer | MapLibre GL JS in a static page, with a vehicle layer chosen by the [motion prototype](../plans/motion-prototype.md) (deck.gl is the candidate) | Vector rendering of our own data, no third-party basemap. |
 | Schedule validation | MobilityData's canonical GTFS validator, pinned version | The common bar every consumer trusts. |
 | CI | GitHub Actions | The repo lives on GitHub. |
@@ -73,7 +78,7 @@ On push to `main`, CI also publishes the container image tagged with the commit 
 
 The service must need nothing beyond a container runtime and plain HTTP:
 
-- One image, one process, listening for plain HTTP on the port in the `PORT` environment variable, default `8080`. TLS is terminated outside it.
+- One image, one process, listening for plain HTTP on the port in the `PORT` environment variable, default `8080`. TLS is terminated outside it. Outside a container, `null-island serve` listens on `127.0.0.1` unless `--host` says otherwise; the image passes `--host 0.0.0.0`.
 - No required environment variables, volumes, databases, queues or network calls. Everything it serves is in the image.
 - Runs as a non-root user and works with a read-only root filesystem.
 - `GET /healthz` answers 200 when the process can serve.
