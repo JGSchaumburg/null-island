@@ -1,0 +1,5 @@
+# Notice codes the validator gate accepts at severity ERROR, one per line, each with its reason and the
+# date it was accepted. Any other ERROR fails the gate. Adding a code is its own pull request and the
+# project owner's decision. See specs/feeds/gtfs-schedule.md, "Points near 0, 0".
+
+point_near_origin  # Null Island is at 0, 0 on purpose; the rule flags every point within 1 degree of it. Accepted 2026-12-12.

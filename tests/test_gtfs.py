@@ -520,13 +520,14 @@ def test_changing_one_headway_changes_only_that_service_and_mode(w, built):
 
 @pytest.mark.skipif("not config.getoption('--gtfs-validator')",
                     reason="runs the pinned GTFS validator; pass --gtfs-validator (needs Docker or GTFS_VALIDATOR_JAR)")
-def test_pinned_validator_reports_no_errors_but_point_near_origin(tmp_path, built):
+def test_pinned_validator_passes_the_gate(tmp_path, built):
     import json
     zip_path = tmp_path / "schedule.zip"
     zip_path.write_bytes(built["zip"])
     out = tmp_path / "validator"
-    subprocess.run([str(REPO / "tools/gtfs-validator/run.sh"), str(zip_path), str(out)], cwd=REPO)
+    run = subprocess.run([str(REPO / "tools/gtfs-validator/run.sh"), str(zip_path), str(out)], cwd=REPO)
+    assert run.returncode == 0
     report = json.loads((out / "report.json").read_text())
     errors = {n["code"] for n in report["notices"] if n["severity"] == "ERROR"}
-    # point_near_origin is open question 1 in specs/feeds/gtfs-schedule.md, not yet allowed or fixed.
+    # point_near_origin is accepted by name: specs/feeds/gtfs-schedule.md, Points near 0, 0.
     assert errors <= {"point_near_origin"}, errors

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Null Island is a small fictional island city. Its transit agency is SimTA, the Sim Transit Authority. City Hall stands at latitude 0, longitude 0 (WGS84).
+Null Island is a small fictional island city. Its transit agency is SimTA, the Sim Transit Authority. City Hall stands at latitude 0, longitude 0 (WGS84). The place being Null Island outranks a clean report from any tool: when a check flags a point for being near 0, 0, the project accepts that notice by name and the island does not move.
 
 The project publishes realistic GTFS Schedule and GTFS Realtime feeds for SimTA, always on, and a display-only map of the city. Transit data tools can be developed, tested and demonstrated against it. The system is small enough to hold in your head and to match every row of data to something on the map. It is big enough to be a real feed.
 

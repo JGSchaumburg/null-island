@@ -61,7 +61,9 @@ The layout is specified in [specs/world/format.md](specs/world/format.md). The c
     .venv/bin/null-island validate
     .venv/bin/pytest
 
-**Build the GTFS Schedule feed.** This checks the world first, then writes `dist/gtfs/schedule.zip`, the same bytes every time for the same world. `tools/gtfs-validator/run.sh` runs the pinned MobilityData validator on it (with Docker, or with the validator's jar and Java). The feed is generated output and is never committed. See [specs/feeds/gtfs-schedule.md](specs/feeds/gtfs-schedule.md).
+CI runs these and the other checks in [specs/architecture.md](specs/architecture.md#continuous-integration) on every pull request ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+**Build the GTFS Schedule feed.** This checks the world first, then writes `dist/gtfs/schedule.zip`, the same bytes every time for the same world. `tools/gtfs-validator/run.sh` runs the pinned MobilityData validator on it (with Docker, or with the validator's jar and Java) and applies the gate: no errors except the one notice accepted by name in [`tools/gtfs-validator/allowed-notices.txt`](tools/gtfs-validator/allowed-notices.txt), because the island is at 0, 0 on purpose. The feed is generated output and is never committed. See [specs/feeds/gtfs-schedule.md](specs/feeds/gtfs-schedule.md).
 
     .venv/bin/null-island gtfs
     tools/gtfs-validator/run.sh

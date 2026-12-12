@@ -1,0 +1,187 @@
+# The checks in specs/architecture.md#continuous-integration. Each job is one group of checks; the jobs
+# run in parallel, so a pull request shows every failure at once. No secrets, no publishing.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The gitsheets command line released with the pinned Python package (gitsheets==0.9.0). Not named
+  # GITSHEETS_*: the command line reads every such variable as an option.
+  PINNED_GITSHEETS_CLI: 2.15.0
+  NODE_VERSION: "22"
+
+jobs:
+  world:
+    # Checks 1 and 2 (null-island validate), 5 (pytest) and the half of 7 that says the tests and the
+    # validator leave the checkout unchanged. On the oldest and newest Python pyproject.toml allows.
+    name: World and tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e '.[dev]'
+      - name: Validate the world
+        run: null-island validate
+      - name: Run the tests
+        run: pytest
+      - name: Check the checkout is unchanged
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  records:
+    # Check 1 again, with the gitsheets command line: every record file is canonical and passes its
+    # sheet's schema.
+    name: Records (gitsheets check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npm-gitsheets-${{ env.PINNED_GITSHEETS_CLI }}
+      - name: Install gitsheets
+        run: npm install --global "gitsheets@$PINNED_GITSHEETS_CLI"
+      - name: Check every record
+        run: |
+          status=0
+          for config in .gitsheets/*.toml; do
+            sheet=$(basename "$config" .toml)
+            root=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["gitsheet"]["root"])' "$config")
+            count=$(find "$root" -type f | wc -l)
+            # One gitsheets check per file, eight at a time; a failing file is named in an error line.
+            if find "$root" -type f -print0 | sort -z | xargs -0 -r -n 1 -P 8 sh -c '
+                out=$(gitsheets check "$0" "$1" 2>&1) && exit 0
+                echo "::error file=$1::$1: $(echo "$out" | tr -s "\n" " ")"
+                exit 1' "$sheet"; then
+              echo "$sheet: $count records pass"
+            else
+              echo "$sheet: FAIL"
+              status=1
+            fi
+          done
+          exit $status
+
+  gtfs:
+    # Check 3 (two builds, same bytes) and check 4 (the validator gate). The zip and the validator's
+    # reports are kept as a run artifact whatever the outcome.
+    name: GTFS Schedule (build twice, validator gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e .
+      - name: Build in the checkout
+        run: null-island gtfs
+      - name: Build again from a clean export at another path, and compare
+        run: |
+          second="$RUNNER_TEMP/second-build"
+          mkdir -p "$second"
+          git archive HEAD | tar -x -C "$second"
+          null-island gtfs --root "$second" --out "$second/schedule.zip"
+          cmp dist/gtfs/schedule.zip "$second/schedule.zip"
+          sha256sum dist/gtfs/schedule.zip "$second/schedule.zip"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Read the pinned validator version
+        id: pin
+        run: |
+          version=$(sed -n 's/^VERSION=//p' tools/gtfs-validator/run.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "jar=$HOME/.cache/gtfs-validator/gtfs-validator-$version-cli.jar" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/gtfs-validator
+          key: gtfs-validator-${{ steps.pin.outputs.version }}
+      - name: Download the validator jar
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+          JAR: ${{ steps.pin.outputs.jar }}
+        run: |
+          if [ ! -f "$JAR" ]; then
+            mkdir -p "$(dirname "$JAR")"
+            curl -fsSL -o "$JAR" \
+              "https://github.com/MobilityData/gtfs-validator/releases/download/v$VERSION/gtfs-validator-$VERSION-cli.jar"
+          fi
+      - name: Run the validator and the gate
+        env:
+          GTFS_VALIDATOR_JAR: ${{ steps.pin.outputs.jar }}
+        run: tools/gtfs-validator/run.sh dist/gtfs/schedule.zip dist/gtfs/validator
+      - name: Keep the feed and the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gtfs-schedule
+          path: |
+            dist/gtfs/schedule.zip
+            dist/gtfs/validator/report.json
+            dist/gtfs/validator/report.html
+            dist/gtfs/validator/system_errors.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  docs:
+    # Check 8 (links, the plans graph) and the half of 7 that says no generated file is committed.
+    name: Docs, plans and generated files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Relative links resolve
+        run: python3 tools/check_links.py
+      - name: The plans graph parses
+        run: |
+          .agents/skills/specops/scripts/specops next
+          .agents/skills/specops/scripts/specops dag
+      - name: No generated file is committed
+        run: |
+          generated=$(git ls-files | grep -E '^(dist|build)/|(^|/)__pycache__/|\.pyc$|\.egg-info/|\.zip$' || true)
+          if [ -n "$generated" ]; then
+            echo "::error::generated files are committed (specs/architecture.md, check 7):"
+            echo "$generated"
+            exit 1
+          fi
+          echo "no generated files committed"

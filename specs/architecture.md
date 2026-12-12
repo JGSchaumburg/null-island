@@ -21,7 +21,9 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `docs/` | Source | Documentation and images. The sketch images are rendered from `world/` but committed as documentation. |
 | `pyproject.toml`, `src/null_island/` | Source | The `null_island` Python package: the world reader and the world validator, and the build as later plans add it. It installs the `null-island` command. |
 | `tests/` | Source | Tests for the package, run with pytest. They run offline and never change the committed world. |
-| `tools/gtfs-validator/` | Source | The script that runs the pinned GTFS validator on a built zip ([feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate)). |
+| `tools/gtfs-validator/` | Source | The script that runs the pinned GTFS validator on a built zip, the gate it applies to the report, and the allowlist of accepted notice codes, `allowed-notices.txt` ([feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate)). |
+| `tools/check_links.py` | Source | Checks that every relative link in the repo's Markdown files resolves. |
+| `.github/workflows/` | Source | The CI workflow, `ci.yml` ([Continuous integration](#continuous-integration)). |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `dist/` | Generated | Build outputs. Ignored by git, never committed. |
 
@@ -49,14 +51,21 @@ Directories for build, service and viewer code are chosen by the plans that crea
 
 Every pull request and every push to `main` runs these checks. Any failure fails the run.
 
-1. World GeoJSON files and records are in canonical form and records pass their schemas ([world/format.md](world/format.md)).
-2. World files pass every rule in [world/validation.md](world/validation.md).
-3. The build runs twice from a clean checkout and the outputs are byte-identical.
-4. The GTFS Schedule zip passes the validator gate in [feeds/gtfs-schedule.md](feeds/gtfs-schedule.md). The validator report is kept as a run artifact.
-5. Unit tests pass, including the vehicle state rules in [feeds/gtfs-realtime.md](feeds/gtfs-realtime.md) and the parameter rules in [api/endpoints.md](api/endpoints.md).
+1. World GeoJSON files and records are in canonical form and records pass their schemas ([world/format.md](world/format.md)). `null-island validate` checks this (rules F1, R2 and R3), and `gitsheets check` checks every record file again with the gitsheets command line, at the version released with the pinned Python package.
+2. World files pass every rule in [world/validation.md](world/validation.md): `null-island validate`.
+3. The build runs twice, once in the checkout and once in a clean export of the same commit at another path, and the two zips are byte-identical.
+4. The GTFS Schedule zip passes the validator gate in [feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate): the pinned validator runs from its release jar, checked against its SHA-256, and the gate allows only the notice codes in `tools/gtfs-validator/allowed-notices.txt`. The zip and the validator's JSON and HTML reports are kept as run artifacts.
+5. Unit tests pass on the oldest and the newest Python version the package supports, including the vehicle state rules in [feeds/gtfs-realtime.md](feeds/gtfs-realtime.md) and the parameter rules in [api/endpoints.md](api/endpoints.md).
 6. The container image builds, starts, and answers every endpoint in [api/endpoints.md](api/endpoints.md) with status 200 for a fixed `at`.
-7. No generated file is committed outside `docs/images/`.
-8. Every relative link in Markdown files resolves, and `specops dag` parses the plans.
+7. No generated file is committed outside `docs/images/`: nothing tracked under `dist/` or `build/`, no Python caches or package metadata. Running the build and the tests leaves the checkout unchanged.
+8. Every relative link in Markdown files resolves, to a file and to a heading when it names one, outside the vendored skills in `.agents/`; and `specops next` and `specops dag` parse the plans.
+
+The checks run as separate jobs in one workflow, `.github/workflows/ci.yml`, so a pull request shows every failure at once. The workflow follows these rules:
+
+- Only GitHub-hosted runners. No secrets.
+- Read-only permissions (`contents: read`) by default. A job that needs more grants it to itself only.
+- Every third-party action is pinned to a full commit SHA, with its version in a comment. Tool versions are pinned too.
+- A new push to a pull request cancels the run still going for it.
 
 On push to `main`, CI also publishes the container image tagged with the commit SHA and `main`.
 
