@@ -1,0 +1,313 @@
+"""Each rule in specs/world/validation.md fires on a world broken in exactly that way, and only it fires."""
+import pytest
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
+
+from conftest import ALIGNMENTS, MAP
+from null_island import validate
+
+BREAKS = {}
+
+
+def breaks(code):
+    def register(fn):
+        BREAKS.setdefault(code, []).append(fn)
+        return fn
+    return register
+
+
+def r5(x):
+    return round(x, 5)
+
+
+# ---------------------------------------------------------------- Form
+
+
+@breaks("F1")
+def map_not_one_feature_per_line(w):
+    text = w.path(MAP).read_text(encoding="utf-8")
+    w.path(MAP).write_text(text.replace("},\n{", "},{", 1), encoding="utf-8")
+
+
+@breaks("F1")
+def alignments_without_final_newline(w):
+    text = w.path(ALIGNMENTS).read_text(encoding="utf-8")
+    w.path(ALIGNMENTS).write_text(text.rstrip("\n"), encoding="utf-8")
+
+
+@breaks("F2")
+def properties_id_differs(w):
+    w.edit_feature(MAP, "park/datum-park", lambda f: f["properties"].update(id="park/other"))
+
+
+@breaks("F2")
+def unknown_kind(w):
+    def rename(f):
+        f["id"] = f["properties"]["id"] = "garden/datum-park"
+    w.edit_feature(MAP, "park/datum-park", rename)
+
+
+@breaks("F3")
+def duplicate_map_id(w):
+    w.add_feature(MAP, w.feature(MAP, "park/datum-park"))
+
+
+@breaks("F4")
+def feature_without_name(w):
+    w.edit_feature(MAP, "park/datum-park", lambda f: f["properties"].pop("name"))
+
+
+@breaks("F5")
+def road_with_wrong_highway(w):
+    w.edit_feature(MAP, "road/radius-road", lambda f: f["properties"].update(highway="motorway"))
+
+
+@breaks("F5")
+def rail_station_with_subway_tags(w):
+    w.edit_record("world/transit/stations/bridgehead.toml", lambda r: r["tags"].update(station="subway"))
+
+
+@breaks("F6")
+def map_point_out_of_range(w):
+    w.edit_feature(MAP, "place/gulf-of-origin", lambda f: f["geometry"].update(coordinates=[0.12, -0.04132]))
+
+
+@breaks("F6")
+def stop_with_six_decimals(w):
+    w.edit_record("world/transit/stops/bus-0001.toml", lambda r: r.update(lon=0.022011))
+
+
+@breaks("F7")
+def polygon_clockwise(w):
+    w.edit_feature(MAP, "park/datum-park", lambda f: f["geometry"]["coordinates"][0].reverse())
+
+
+# ---------------------------------------------------------------- Records
+
+
+@breaks("R1")
+def template_field_not_required(w):
+    p = w.path(".gitsheets/route-stops.toml")
+    text = p.read_text(encoding="utf-8")
+    assert "required = ['route', 'sequence', 'stop']" in text
+    p.write_text(text.replace("required = ['route', 'sequence', 'stop']", "required = ['route', 'stop']"),
+                 encoding="utf-8")
+
+
+@breaks("R2")
+def record_not_canonical(w):
+    p = w.path("world/transit/stops/bus-0001.toml")
+    p.write_text("# a comment\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+@breaks("R3")
+def record_fails_schema(w):
+    w.edit_record("world/transit/lines/rail-r1.toml", lambda r: r.update(colour="red"))
+
+
+@breaks("R4")
+def record_at_wrong_path(w):
+    w.path("world/transit/stops/bus-0001.toml").rename(w.path("world/transit/stops/bus-0999.toml"))
+
+
+@breaks("R5")
+def stray_file_under_sheet(w):
+    w.path("world/transit/stops/notes.txt").write_text("not a record\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- Map
+
+
+@breaks("M1")
+def city_hall_moved(w):
+    w.edit_feature(MAP, "poi/city-hall", lambda f: f["geometry"].update(coordinates=[0.00001, 0]))
+
+
+@breaks("M2")
+def island_without_coastline(w):
+    w.remove_feature(MAP, "coastline/epsilon-isle")
+
+
+@breaks("M3")
+def district_missing(w):
+    w.remove_feature(MAP, "district/origin")
+
+
+@breaks("M3")
+def districts_overlap(w):
+    f = w.feature(MAP, "district/origin")
+    f["id"] = f["properties"]["id"] = "district/origin-two"
+    w.add_feature(MAP, f)
+
+
+@breaks("M4")
+def park_in_the_sea(w):
+    def move(f):
+        f["geometry"]["coordinates"] = [[[x, r5(y - 0.06)] for x, y in ring] for ring in f["geometry"]["coordinates"]]
+    w.edit_feature(MAP, "park/datum-park", move)
+
+
+@breaks("M5")
+def bridge_on_dry_land(w):
+    f = w.feature(MAP, "bridge/epsilon-bridge")
+    f["id"] = f["properties"]["id"] = "bridge/dry-bridge"
+    f["properties"]["name"] = "Dry Bridge"
+    f["geometry"]["coordinates"] = [[0.001, 0.003], [0.002, 0.003]]
+    w.add_feature(MAP, f)
+
+
+@breaks("M5")
+def bridge_carries_nothing(w):
+    f = w.feature(MAP, "bridge/epsilon-bridge")
+    f["id"] = f["properties"]["id"] = "bridge/second-bridge"
+    f["properties"].update(name="Second Bridge", carries="line/rail-r9")
+    w.add_feature(MAP, f)
+
+
+@breaks("M6")
+def building_on_a_road(w):
+    x, y = w.feature(MAP, "road/radius-road")["geometry"]["coordinates"][0]
+    d = 0.00005
+    ring = [[r5(x - d), r5(y - d)], [r5(x + d), r5(y - d)], [r5(x + d), r5(y + d)], [r5(x - d), r5(y + d)],
+            [r5(x - d), r5(y - d)]]
+    w.add_feature(MAP, {"type": "Feature", "id": "building/on-the-road",
+                        "properties": {"id": "building/on-the-road", "name": "On The Road", "building": "yes",
+                                       "height": "10"},
+                        "geometry": {"type": "Polygon", "coordinates": [ring]}})
+
+
+# ---------------------------------------------------------------- Network
+
+
+@breaks("N1")
+def station_over_water(w):
+    """A new rail station on the bridge, halfway across the water, in its place in the line."""
+    rows = w.records("world/transit/line-stations/rail-r2")
+    stations = {r["station"]: w.record(f"world/transit/stations/{r['station']}.toml") for _, r in rows}
+    line = LineString(w.feature(ALIGNMENTS, "line/rail-r2")["geometry"]["coordinates"])
+    land = unary_union([Polygon(w.feature(MAP, f"island/{i}")["geometry"]["coordinates"][0])
+                        for i in ("null-island", "epsilon-isle")])
+    mid = line.difference(land).interpolate(0.5, normalized=True)
+    lon, lat = r5(mid.x), r5(mid.y)
+    at = line.project(Point(lon, lat))
+    after = next(r for _, r in rows
+                 if line.project(Point(stations[r["station"]]["lon"], stations[r["station"]]["lat"])) > at)
+    w.write_record("world/transit/stations/sound-view.toml",
+                   {"id": "sound-view", "name": "Sound View", "mode": "rail", "lat": lat, "lon": lon,
+                    "tags": {"railway": "station", "public_transport": "station", "train": "yes"}})
+    w.write_record(f"world/transit/line-stations/rail-r2/{after['sequence'] - 5:03d}.toml",
+                   {"line": "rail-r2", "sequence": after["sequence"] - 5, "station": "sound-view"})
+
+
+@breaks("N2")
+def alignment_spike_into_the_sea(w):
+    def spike(f):
+        c = f["geometry"]["coordinates"]
+        i = max(range(1, len(c) - 1), key=lambda k: c[k][0] ** 2 + c[k][1] ** 2)
+        out = [r5(c[i][0] * 1.3), r5(c[i][1] * 1.3)]
+        f["geometry"]["coordinates"] = c[:i + 1] + [out, c[i]] + c[i + 1:]
+    w.edit_feature(ALIGNMENTS, "route/bus-2", spike)
+
+
+@breaks("N3")
+def stop_list_names_missing_line(w):
+    w.write_record("world/transit/line-stations/subway-x/010.toml",
+                   {"line": "subway-x", "sequence": 10, "station": "city-hall"})
+
+
+@breaks("N4")
+def stops_out_of_order(w):
+    a, b = "world/transit/line-stations/subway-c/020.toml", "world/transit/line-stations/subway-c/030.toml"
+    ra, rb = w.record(a), w.record(b)
+    ra["station"], rb["station"] = rb["station"], ra["station"]
+    w.write_record(a, ra)
+    w.write_record(b, rb)
+
+
+@breaks("N5")
+def station_not_served(w):
+    rows = w.records("world/transit/line-stations/subway-c")
+    rel, _ = rows[1]
+    w.remove(rel)
+
+
+@breaks("N6")
+def line_id_does_not_match_ref(w):
+    w.edit_record("world/transit/lines/rail-r2.toml", lambda r: r.update(ref="R3"))
+
+
+@breaks("N7")
+def route_ref_wrong(w):
+    w.edit_record("world/transit/stops/bus-0001.toml", lambda r: r["tags"].update(route_ref="1;4"))
+
+
+@breaks("N8")
+def duplicate_station_name(w):
+    w.edit_record("world/transit/stations/longitude.toml", lambda r: r.update(name="Easting"))
+
+
+@breaks("N8")
+def interchange_too_far(w):
+    w.edit_record("world/transit/stations/peak-hour.toml", lambda r: r.update(name="Longitude"))
+
+
+@breaks("N9")
+def duplicate_stop_name(w):
+    name = w.record("world/transit/stops/bus-0001.toml")["name"]
+    w.edit_record("world/transit/stops/bus-0002.toml", lambda r: r.update(name=name))
+
+
+@breaks("N10")
+def route_without_alignment(w):
+    w.remove_feature(ALIGNMENTS, "route/bus-6")
+
+
+@breaks("N11")
+def run_time_on_last_stop(w):
+    rel, _ = w.records("world/transit/route-stops/bus-2")[-1]
+    w.edit_record(rel, lambda r: r.update(run_time_s=60))
+
+
+# ---------------------------------------------------------------- Service
+
+
+@breaks("S1")
+def override_for_missing_route(w):
+    w.edit_record("world/service/headways/weekday/am-peak.toml", lambda r: r["overrides"].update({"bus-9": 5}))
+
+
+@breaks("S2")
+def rail_never_runs(w):
+    for rel, r in w.records("world/service/headways"):
+        r.pop("rail", None)
+        w.write_record(rel, r)
+
+
+@breaks("S3")
+def periods_overlap(w):
+    w.edit_record("world/service/periods/night.toml", lambda r: r.update(start="21:00:00"))
+
+
+@breaks("S4")
+def sunday_not_served(w):
+    w.edit_record("world/service/services/weekend.toml", lambda r: r.update(sunday=False))
+
+
+@breaks("S5")
+def bus_route_type_wrong(w):
+    w.edit_record("world/service/modes/bus.toml", lambda r: r.update(route_type=2))
+
+
+CASES = [(code, fn) for code, fns in BREAKS.items() for fn in fns]
+
+
+@pytest.mark.parametrize("code,brk", CASES, ids=[f"{c}-{fn.__name__}" for c, fn in CASES])
+def test_rule_fires_alone(w, code, brk):
+    brk(w)
+    problems = w.problems()
+    assert {p.code for p in problems} == {code}, "\n".join(map(str, problems))
+
+
+def test_every_rule_has_a_break():
+    assert set(BREAKS) == set(validate.RULES)
+    assert len(validate.RULES) == 34

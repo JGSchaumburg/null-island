@@ -1,4 +1,0 @@
-gitsheets==0.9.0
-matplotlib>=3.8
-pillow>=10
-shapely>=2

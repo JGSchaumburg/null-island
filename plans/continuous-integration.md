@@ -26,8 +26,9 @@ Out:
 ## Approach
 
 1. One workflow, one job per check group: world (form and validation), build (twice, compare), GTFS validator (pinned version, Java), docs (links, `specops dag`).
-2. Pin every action and tool version.
-3. Fail on the first error in each job but run all jobs, so one pull request shows every failure at once.
+2. The world job installs the package with `pip install -e '.[dev]'` and runs `null-island validate` and `pytest` (deferred from [`seed-world`](seed-world.md)).
+3. Pin every action and tool version.
+4. Fail on the first error in each job but run all jobs, so one pull request shows every failure at once.
 
 ## Validation
 
@@ -36,6 +37,7 @@ Out:
 - [ ] A pull request that moves a bus stop into the sea fails with rule N1 and the stop id.
 - [ ] A pull request that commits a file under `dist/` fails.
 - [ ] A clean pull request passes every job.
+- [ ] The world job runs `null-island validate` and `pytest` (deferred from [`seed-world`](seed-world.md)).
 - [ ] The validator report is downloadable from the run.
 
 ## Risks / unknowns

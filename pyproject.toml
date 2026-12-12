@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "null-island"
+version = "0.1.0"
+description = "The world of Null Island and SimTA: reader, validator and build"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "gitsheets==0.9.0",
+    "shapely>=2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+render = ["matplotlib>=3.8", "pillow>=10"]
+
+[project.scripts]
+null-island = "null_island.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

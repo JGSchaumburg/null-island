@@ -54,13 +54,14 @@ The layout is specified in [specs/world/format.md](specs/world/format.md). The c
       --message "feat(world): run weekday peak buses every 12 minutes"
     git checkout HEAD -- world/
 
-**Run the checks** before you push. They read the working tree, so they see uncommitted edits too:
+**Run the checks** before you push. The validator checks every rule in [specs/world/validation.md](specs/world/validation.md). It reads the working tree, so it sees uncommitted edits too. It prints one line per problem, with the rule code and the id or path, and exits 1 on any:
 
     python3 -m venv .venv
-    .venv/bin/pip install -r tools/sketch/requirements.txt
-    .venv/bin/python tools/sketch/verify.py
+    .venv/bin/pip install -e '.[dev]'
+    .venv/bin/null-island validate
+    .venv/bin/pytest
 
-If you moved something on the map, redraw the images with `.venv/bin/python tools/sketch/render.py` and commit them. See [tools/sketch](tools/sketch/README.md).
+If you moved something on the map, redraw the images and commit them. That needs the `render` extra: `.venv/bin/pip install -e '.[render]'`, then `.venv/bin/python tools/sketch/render.py`. See [tools/sketch](tools/sketch/README.md).
 
 ## How this repo works
 

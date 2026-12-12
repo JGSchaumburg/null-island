@@ -35,7 +35,7 @@ A world GeoJSON file is a valid RFC 7946 FeatureCollection laid out so that a ch
 - Numbers are written in plain decimal, never with an exponent, with no trailing zeros after the decimal point and no `-0`. Whole numbers have no decimal point.
 - No foreign members at the collection level. The collection has no `name`, `crs` or `bbox`.
 
-A file is canonical exactly when reading it and writing it back with these rules gives the same bytes. The validator checks this. `tools/sketch/world_io.py` writes this form.
+A file is canonical exactly when reading it and writing it back with these rules gives the same bytes. The validator checks this. The `null_island.geojson` module writes this form. It does not round: rounding to 5 decimals is the editor's job, and the validator checks it ([F6](validation.md#form)).
 
 ### Records
 
