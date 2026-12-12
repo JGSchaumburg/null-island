@@ -1,0 +1,118 @@
+# Designing common kinds of factor
+
+For each kind of disruption an analyst is likely to ask for: the transit questions to ask, how it maps onto keyed draws, the hard part, what the feeds should report, and what the framework cannot do yet. Read the first section first: it decides whether a factor can be built now or needs framework work first.
+
+## Contents
+
+- What the framework supports today
+- Signal or congestion delays
+- Vehicle breakdowns and trip cancellations
+- Bunching and headway interaction
+- Detours and stop closures, with service alerts
+- Operator shortage and missed pull-outs
+- Weather days
+- Writing up a framework change
+
+## What the framework supports today
+
+A factor today is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-factor-may-touch)): extra seconds of **dwell** at each stop of one trip on one service date. The framework turns that into lateness that carries along the trip and through layovers, keeps vehicles in the feed while they are late, and writes predictions.
+
+| Need | Today | What it would take |
+|---|---|---|
+| Extra time stopped at a stop | Yes | Nothing |
+| Shorter dwells, down to zero | Yes, but never leaving before the scheduled departure | Nothing |
+| Extra running time between stops | No. Adding it as dwell would show the vehicle `STOPPED_AT` while it should be crawling `IN_TRANSIT_TO` | A running-time hook beside `extra`, and the position table on actual running times |
+| Running early | No. Every stop is a timepoint; no departure before schedule | A spec decision on timepoints, then a change to `Model.runs` |
+| A vehicle's state depending on another vehicle | No. Every block is computed alone | A shared, bounded rule over vehicles on a line, with its own spec (determinism.md, "Cause and effect between factors") |
+| `SKIPPED` stops | No. Every stop update is `SCHEDULED` | Stop-level status in the run, and TripUpdates writing it |
+| `CANCELED` trips | No. Every trip runs | Trip-level status, vehicles leaving the feed, the next trip of the block |
+| Service alerts | No. The Alerts feed is always empty | An alerts model: entities with cause, effect, active period, informed entities, text; its own spec |
+| Detour shapes, new stops, added trips | No. Ids must all be in the schedule | Spec work on `ADDED` trips and shapes in GTFS Realtime; likely world data |
+| Depots, deadheads, pull-outs from a garage | No. There are no depots yet | World data (an operational extension in principles.md) |
+| Different behaviour by time of day | Yes, from the trip's scheduled times (`x.arr`, `x.dep`) | Nothing |
+| Per line, route or stop | Yes, from `x.trip.route_id` and `x.trip.stop_times` | Nothing; cite the list in the spec |
+| A disruption lasting across midnight into the next service day | No. Nothing carries across service dates | Would break the bounded look-back; usually redesign instead |
+
+If the analyst's factor needs a "No" row, see [Writing up a framework change](#writing-up-a-framework-change).
+
+## Signal or congestion delays
+
+**Ask:** Which lines and which segments? Rail and subway only, or bus corridors too? Peak only? How many seconds per segment, typically and at worst? Is it a background slowdown (every train loses a bit) or an incident (one signal failure, then everyone waits)? Do trains behind queue up?
+
+**Keyed draws:** for a background slowdown, one draw per trip, service date and segment: key `(trip id, service date, stop sequence of the segment's start)`, drawn from a skewed distribution scaled by period. For an incident on a segment, draw per segment and time window, not per trip: key `(segment id, service date, window index)` with a `"onset"` and a `"length"` kind, so every train through that segment in that window sees the same incident.
+
+**The hard part:** the delay is running time, not dwell. And an incident is shared by every vehicle through the segment, so the trains behind must queue: that is vehicle interaction, and the look-back must stay bounded (an incident window keyed by service date and index is bounded; "the train ahead's lateness" is not, unless capped).
+
+**Feeds:** `delay` and predicted times in TripUpdates; vehicles crawl in VehiclePositions. For an incident, an alert with cause `TECHNICAL_PROBLEM` and effect `SIGNIFICANT_DELAYS` on the affected routes.
+
+**Not supported yet:** running-time hook; shared incidents across vehicles; alerts. A per-trip background slowdown that the analyst agrees can be held at stations (as extra dwell at the station before the slow segment) is buildable today, and some real systems do hold trains at stations for signals. Say this trade-off out loud.
+
+## Vehicle breakdowns and trip cancellations
+
+**Ask:** Which modes? How often, per vehicle per day or per thousand trips? Where does it happen: anywhere, mid-trip? What happens next: the vehicle sits for N minutes and goes on, or leaves service? Is the trip cancelled, the rest of the block, or covered by a spare? Does dispatch run a replacement?
+
+**Keyed draws:** whether a block has a breakdown: Bernoulli on key `(block id, service date)`. Where and how long: uniforms 1 to 3 of the same key, or a `"where"` and `"length"` kind. Per trip instead: `(trip id, service date)`.
+
+**The hard part:** a breakdown that only stops the vehicle for a while is extra dwell at one stop, buildable now. Leaving service means the block's later trips are cancelled or covered, which needs trip status. The vehicle behind on the same line may be blocked (subway, rail) or pass (bus): interaction.
+
+**Feeds:** the trip `delay` grows while it sits; if cancelled, `schedule_relationship: CANCELED` on the TripUpdate and the vehicle leaves VehiclePositions. An alert with cause `TECHNICAL_PROBLEM`, effect `SIGNIFICANT_DELAYS` or `REDUCED_SERVICE`.
+
+**Not supported yet:** cancellations, alerts, spares, blocking the line.
+
+## Bunching and headway interaction
+
+**Ask:** Which routes? How does it start (one late bus picks up more riders)? How strong is the effect: seconds of extra dwell per minute of headway gap? Does the bus behind catch up and run empty? Does dispatch hold buses to even headways, and where?
+
+**Keyed draws:** none new, often. Bunching is a rule on top of existing draws: a bus's dwell grows with the gap ahead of it. The draws stay dwell scatter's; the rule reads other vehicles' timelines.
+
+**The hard part:** this is pure vehicle interaction. A bus's dwell depends on the bus ahead, which depends on the one ahead of that, back to the start of service. To keep random access, the rule must be bounded: for example, only the vehicle immediately ahead on the same route and direction, on the same service date, with a cap on how much the gap can add. Prove the bound in the spec. dwell-scatter.md lists this as a future factor.
+
+**Feeds:** delays in TripUpdates; vehicles close together in VehiclePositions; no alert.
+
+**Not supported yet:** reading another block's timeline. Needs a framework plan with its own spec on the order of computation and the bound.
+
+## Detours and stop closures, with service alerts
+
+**Ask:** Which route, which stops are closed, between which dates and hours? Is it planned (construction) or sudden (an incident)? Does the bus take another path, and is it longer? Are there temporary stops? What does the rider-facing alert say?
+
+**Keyed draws:** a planned detour is not random: it is a dated rule, and may fit better as a dated entry with settings than as a draw. A random closure: Bernoulli on `(route id, service date, period)` or `(stop id, service date)`.
+
+**The hard part:** skipped stops change predictions and positions. A different path means a new shape, which GTFS Realtime can carry only through newer, less supported fields; temporary stops are new stop ids, which the "every id is in the schedule" rule forbids today. Planned detours may belong in the world (a world change) rather than in a factor.
+
+**Feeds:** `SKIPPED` on the closed stops' StopTimeUpdates; an alert with cause `CONSTRUCTION` or `ACCIDENT`, effect `DETOUR` or `STOP_MOVED`, informed entities on the route and stops, an active period, header and description text.
+
+**Not supported yet:** `SKIPPED`, alerts, detour shapes, temporary stops.
+
+## Operator shortage and missed pull-outs
+
+**Ask:** Which modes and depots? How many runs go out short on a bad day: a share of blocks, a number? Which ones are dropped first (the first trip of the day, peak trippers)? Is it announced?
+
+**Keyed draws:** per block and service date: Bernoulli on `(block id, service date)` for "this run does not go out", maybe with a `"which trips"` kind.
+
+**The hard part:** a block that does not pull out means all its trips are cancelled, and the vehicle never appears. Real agencies have depots and deadheads; this world has none yet.
+
+**Feeds:** `CANCELED` TripUpdates for the block's trips; no vehicle in VehiclePositions; an alert with cause `STRIKE` or `OTHER_CAUSE`, effect `REDUCED_SERVICE`.
+
+**Not supported yet:** cancellations, alerts, depots.
+
+## Weather days
+
+**Ask:** What kind of weather: snow, heavy rain, heat? How often per season, and which days? Which modes suffer most (buses in snow, rail in heat)? Everything slower by a share, or specific problems (switch failures, a closed bridge)? Do agencies run a reduced schedule? Is there an alert?
+
+**Keyed draws:** whether a service date is a weather day: Bernoulli on `(service date)` alone, with a per-season rate. Severity from uniform 1 of the same key. Then per-trip effects keyed as usual, scaled by the day's severity.
+
+**The hard part:** a whole-day effect is easy to key and keeps random access. Most of the effect is slower running, which needs the running-time hook. A reduced schedule is a different timetable, which the schedule feed cannot show (a world change, or cancellations).
+
+**Feeds:** delays; an alert with cause `WEATHER` and effect `SIGNIFICANT_DELAYS` or `REDUCED_SERVICE` over the day.
+
+**Not supported yet:** running time, alerts, reduced service. A "slow boarding in bad weather" variant (longer dwells on weather days) is buildable today.
+
+## Writing up a framework change
+
+When a factor needs a "No" row from the first table:
+
+1. Name the missing capability in transit terms for the analyst, and what the factor can or cannot do without it.
+2. Write `plans/<capability>.md` (`status: planned`), listing the specs it changes (usually `specs/feeds/gtfs-realtime.md`, `specs/behaviors/determinism.md`, and a new shared spec), the approach, and validation that includes every determinism guarantee, the bounded look-back, `baseline` unchanged and frozen history.
+3. Make the factor's plan depend on it.
+4. Prefer the smallest capability that serves this factor and the next likely ones. For example, a running-time hook (`extra_running(x, date, seed, settings)` with its own cap) serves signal delays and weather; trip status serves breakdowns and shortages.
+5. Hand the decision on building it to the analyst and a maintainer. Do not reshape `realtime.py` quietly inside a factor's pull request.
