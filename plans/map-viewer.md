@@ -32,9 +32,10 @@ Out:
 1. Settle how buildings are made (the open question in [base-map.md](../specs/world/base-map.md#open-questions)) and add them to the world with validator rules M4 and M6 passing.
 2. Write the MapLibre style from the world files' tags.
 3. Load the schedule zip in the browser for shapes and trips, and poll VehiclePositions in protobuf.
-4. Animate with the chosen layer and the "one update behind" rule.
+4. Animate with the chosen layer and the "one update behind" rule. The [motion prototype](motion-prototype.md) settled the layer: a deck.gl `IconLayer` interleaved in MapLibre (`MapboxOverlay`, `interleaved: true`), placed below the buildings, with positions interpolated along the shape on the CPU each frame and only the position and angle attributes updated ([map-viewer.md](../specs/screens/map-viewer.md#vehicle-layer)). Its projection, interpolation and motion check in [`prototypes/motion/motion.js`](../prototypes/motion/motion.js) can be carried over. Serve deck.gl from the service, as MapLibre is.
 5. Pass `at`, `speed`, `scenario` and `seed` through to the feed, with `from` set at page load. The service answers `400` for `from` without `speed`, so send `from` only with `speed`.
 6. Add the `/` and `/viewer/` routes to `src/null_island/service.py`, which answers 404 there until then (deferred from [`realtime-service`](realtime-service.md)).
+7. Before the viewer is built out, run the prototype's one-button benchmark on a named mid-range laptop and phone, record the results in its [device results](../prototypes/motion/README.md#device-results), and amend the performance target in the spec in its own commit if 60 frames per second at 500 vehicles is not met (deferred from [`motion-prototype`](motion-prototype.md)).
 
 ## Validation
 
@@ -46,6 +47,7 @@ Out:
 - [ ] The viewer offers no control that changes the world.
 - [ ] `null-island serve` serves the viewer at `/` and its assets under `/viewer/` (deferred from [`realtime-service`](realtime-service.md)).
 - [ ] Downtown buildings exist in `world/map.geojson` and pass validation.
+- [ ] The motion prototype's benchmark is recorded for a named laptop and a named phone, and the spec's performance target is amended first if 60 frames per second at 500 vehicles is not met on either (deferred from [`motion-prototype`](motion-prototype.md)).
 
 ## Risks / unknowns
 

@@ -1,8 +1,9 @@
 ---
-status: planned
+status: done
 depends: [seed-world]
 specs:
   - specs/screens/map-viewer.md
+pr: 14
 ---
 
 # Plan: Motion prototype
@@ -35,8 +36,8 @@ Out:
 ## Validation
 
 - [ ] Frame rates measured and recorded for 100, 300 and 500 vehicles, for each layer, on a named laptop and a named phone.
-- [ ] The motion rule holds: no vehicle is drawn off its line or ahead of its latest synthetic update.
-- [ ] A vehicle layer is chosen, with the reason recorded.
+- [x] The motion rule holds: no vehicle is drawn off its line or ahead of its latest synthetic update.
+- [x] A vehicle layer is chosen, with the reason recorded.
 - [ ] If 60 frames per second at 500 vehicles is not met on either device, the spec is amended in its own commit before the viewer plan starts.
 
 ## Risks / unknowns
@@ -46,4 +47,15 @@ Out:
 
 ## Notes
 
+- The prototype is in [`prototypes/motion/`](../prototypes/motion/README.md). Neither this plan nor the architecture spec named a directory; `prototypes/` is now recorded in [architecture.md](../specs/architecture.md#repo-layout).
+- **Measured only headless, on a server with no GPU.** WebGL was SwiftShader (software). The first criterion stays unchecked: no named laptop or phone was measured. The fourth stays unchecked too: whether 60 frames per second at 500 vehicles holds on a device is unknown, so there is nothing yet to amend. Both move to [`map-viewer`](map-viewer.md).
+- Results, 60 s per cell at pitch 50, are in the [prototype README](../prototypes/motion/README.md#headless-results). With the target look every layer ran at 1 to 3 fps at every N: the map's software drawing was the cost. With a plain 640 x 400 look, deck.gl icons and MapLibre symbols matched up to 500 vehicles (18.8 and 19.2 fps at 500) and the deck.gl TripsLayer was slowest (7.4 fps). deck.gl icons used about 3 ms of main thread per frame against 5 to 9 ms for MapLibre symbols, whose position updates fell behind its frame rate from 1000 vehicles.
+- **Chosen layer: deck.gl `IconLayer` interleaved in MapLibre, interpolated on the CPU each frame.** Reason: the same frame rate as MapLibre symbols where they could be told apart, half the main-thread time, and new positions in every frame. Recorded in [map-viewer.md](../specs/screens/map-viewer.md#vehicle-layer).
+- The plan asked for 100, 300 and 500 vehicles. The headless run covered 50, 100, 200, 300, 500, 1000 and 2000. The device button runs 100, 300 and 500 for 9 s each, not 60 s, so a person gets a table in under two minutes; `bench.py --preset full` keeps the 60 s runs.
+- The plan reports median and 5th percentile fps; the result JSON has both, plus mean, worst one-second window, frame time percentiles and dropped frames.
+- Pins: MapLibre GL JS 5.24.1 and deck.gl 9.4.2 from jsDelivr with integrity hashes. MapLibre 6 ships only as ES modules with a separate worker file that a page cannot load across origins without extra setup, so the prototype stayed on 5.x. Playwright 1.66.0 for the headless scripts.
+- The server was shared and busy (load average about 16 on 8 cores) during the runs, so single cells are noisy.
+
 ## Follow-ups
+
+- Deferred to [`map-viewer`](map-viewer.md): measure the prototype on a named mid-range laptop and phone with the one-button run, and amend the performance target in [map-viewer.md](../specs/screens/map-viewer.md#performance-target) if 60 fps at 500 vehicles is not met.
