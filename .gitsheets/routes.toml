@@ -1,0 +1,40 @@
+# Bus routes. One record per route. GTFS: routes.txt.
+# The route's alignment is the feature with id route/<id> in world/alignments.geojson.
+# Spec: specs/world/transit-network.md
+[gitsheet]
+root = 'world/transit/routes'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'ref', 'name', 'colour', 'tags']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^bus-[a-z0-9]+$'
+
+[gitsheet.schema.properties.ref]
+type = 'string'
+pattern = '^[0-9A-Z]+$'
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.colour]
+type = 'string'
+pattern = '^#[0-9a-f]{6}$'
+
+[gitsheet.schema.properties.tags]
+type = 'object'
+required = ['type', 'route']
+additionalProperties = false
+
+[gitsheet.schema.properties.tags.properties.type]
+type = 'string'
+enum = ['route']
+
+[gitsheet.schema.properties.tags.properties.route]
+type = 'string'
+enum = ['bus']

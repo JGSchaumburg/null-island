@@ -1,0 +1,49 @@
+# Bus stops. One record per stop. GTFS: stops.txt.
+# Spec: specs/world/transit-network.md
+[gitsheet]
+root = 'world/transit/stops'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name', 'lat', 'lon', 'tags']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^bus-[0-9]{4}$'
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.lat]
+type = 'number'
+minimum = -0.1
+maximum = 0.1
+
+[gitsheet.schema.properties.lon]
+type = 'number'
+minimum = -0.1
+maximum = 0.1
+
+[gitsheet.schema.properties.tags]
+type = 'object'
+required = ['highway', 'public_transport', 'bus', 'route_ref']
+additionalProperties = false
+
+[gitsheet.schema.properties.tags.properties.highway]
+type = 'string'
+enum = ['bus_stop']
+
+[gitsheet.schema.properties.tags.properties.public_transport]
+type = 'string'
+enum = ['platform']
+
+[gitsheet.schema.properties.tags.properties.bus]
+type = 'string'
+enum = ['yes']
+
+[gitsheet.schema.properties.tags.properties.route_ref]
+type = 'string'
+pattern = '^[0-9A-Za-z]+(;[0-9A-Za-z]+)*$'

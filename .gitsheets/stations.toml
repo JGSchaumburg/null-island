@@ -1,0 +1,58 @@
+# Subway and rail stations. One record per station. GTFS: stops.txt
+# (a parent station, plus one platform per line that serves it).
+# Spec: specs/world/transit-network.md
+[gitsheet]
+root = 'world/transit/stations'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name', 'mode', 'lat', 'lon', 'tags']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z0-9][a-z0-9-]*$'
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.mode]
+type = 'string'
+enum = ['subway', 'rail']
+
+[gitsheet.schema.properties.lat]
+type = 'number'
+minimum = -0.1
+maximum = 0.1
+
+[gitsheet.schema.properties.lon]
+type = 'number'
+minimum = -0.1
+maximum = 0.1
+
+[gitsheet.schema.properties.tags]
+type = 'object'
+required = ['railway', 'public_transport']
+additionalProperties = false
+
+[gitsheet.schema.properties.tags.properties.railway]
+type = 'string'
+enum = ['station']
+
+[gitsheet.schema.properties.tags.properties.public_transport]
+type = 'string'
+enum = ['station']
+
+[gitsheet.schema.properties.tags.properties.station]
+type = 'string'
+enum = ['subway']
+
+[gitsheet.schema.properties.tags.properties.subway]
+type = 'string'
+enum = ['yes']
+
+[gitsheet.schema.properties.tags.properties.train]
+type = 'string'
+enum = ['yes']
