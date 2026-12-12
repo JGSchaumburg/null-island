@@ -26,7 +26,7 @@ Out:
 
 ## Approach
 
-1. Load `world/map.geojson` and `world/transit.geojson` directly. No server beyond a static file server.
+1. Load `world/map.geojson` and `world/alignments.geojson` directly. No server beyond a static file server.
 2. Generate synthetic vehicles in the browser: N vehicles spread along the lines, each moving at a constant speed, with a fake feed update every 5 seconds that the animation trails by one update.
 3. Build the vehicle layer twice: deck.gl overlaid on MapLibre, and MapLibre symbol or circle layers updated per frame.
 4. Measure frame times over 60 seconds with the camera tilted to 50 degrees and slowly rotating. Report median and 5th percentile frames per second.

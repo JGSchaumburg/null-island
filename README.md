@@ -31,9 +31,36 @@ About 90 route km. Local time is UTC.
 
 The full statements are in [specs/principles.md](specs/principles.md).
 
-## How to regenerate the sketch
+## Editing the world
 
-With Python 3 and `shapely`, `matplotlib` and `pillow` installed, run `python tools/sketch/generate.py` then `python tools/sketch/verify.py`. See [tools/sketch](tools/sketch/README.md).
+The world is in [`world/`](world/). The base map is [`world/map.geojson`](world/map.geojson) and the path of each line and route is [`world/alignments.geojson`](world/alignments.geojson). Everything else about the transit system is [gitsheets](https://github.com/JarvusInnovations/gitsheets) records, one small TOML file each, declared by the sheet configs in [`.gitsheets/`](.gitsheets/):
+
+| What | Where |
+|---|---|
+| Stations, bus stops | `world/transit/stations/<id>.toml`, `world/transit/stops/bus-NNNN.toml` |
+| Subway and rail lines, bus routes | `world/transit/lines/<id>.toml`, `world/transit/routes/bus-N.toml` |
+| The stops of a line or route, in order | `world/transit/line-stations/<line>/<sequence>.toml`, `world/transit/route-stops/<route>/<sequence>.toml` |
+| Service days, periods, mode speeds, headways | `world/service/services/`, `periods/`, `modes/`, `headways/<service>/<period>.toml` |
+
+The layout is specified in [specs/world/format.md](specs/world/format.md). The commands below need Node.js for `npx`.
+
+**Move a stop by hand.** Edit `lat` and `lon` in `world/transit/stops/bus-0042.toml`, then let gitsheets check it and put it in canonical form, and commit it as usual:
+
+    npx -y gitsheets check stops world/transit/stops/bus-0042.toml --fix
+
+**Change a headway through gitsheets.** This validates the record, writes it and commits it on your branch in one step. gitsheets writes the commit, not your files, so refresh them afterwards:
+
+    npx -y gitsheets upsert headways '{"service":"weekday","period":"am-peak","bus":12}' --patch \
+      --message "feat(world): run weekday peak buses every 12 minutes"
+    git checkout HEAD -- world/
+
+**Run the checks** before you push. They read the working tree, so they see uncommitted edits too:
+
+    python3 -m venv .venv
+    .venv/bin/pip install -r tools/sketch/requirements.txt
+    .venv/bin/python tools/sketch/verify.py
+
+If you moved something on the map, redraw the images with `.venv/bin/python tools/sketch/render.py` and commit them. See [tools/sketch](tools/sketch/README.md).
 
 ## How this repo works
 

@@ -31,7 +31,8 @@ Out:
 
 ## Validation
 
-- [ ] A pull request that breaks canonical form fails the world job.
+- [ ] A pull request that breaks canonical form, in a GeoJSON file or a record, fails the world job.
+- [ ] A pull request with a record that fails its sheet's schema fails the world job with rule R3 and the record path.
 - [ ] A pull request that moves a bus stop into the sea fails with rule N1 and the stop id.
 - [ ] A pull request that commits a file under `dist/` fails.
 - [ ] A clean pull request passes every job.

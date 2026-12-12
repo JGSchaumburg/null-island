@@ -56,7 +56,7 @@ Every sheet's schema sets `additionalProperties = false`: a field not listed her
 | Field | Type | Required | Rule | GTFS |
 |---|---|---|---|---|
 | `id` | string | yes | `<mode>-<ref in lowercase>`, for example `subway-v`, `rail-r1` | `route_id` = `line/<id>` |
-| `mode` | string | yes | `subway` or `rail` | `route_type` from the mode ([service.md](service.md#modes)) |
+| `mode` | string | yes | `subway` or `rail` | `route_type` from the mode ([service.md](service.md#fields)) |
 | `ref` | string | yes | `^[0-9A-Z]+$`, unique within the mode | `route_short_name` |
 | `name` | string | yes | not empty | `route_long_name` |
 | `colour` | string | yes | `#` and six lowercase hex digits | `route_color` |

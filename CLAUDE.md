@@ -22,5 +22,14 @@ Query the DAG: `.agents/skills/specops/scripts/specops next` and
 
 ## World files
 
-`world/*.geojson` must stay in canonical form (`specs/world/format.md`). Edit them with a
-tool that writes that form, then run `tools/sketch/verify.py` until the real validator lands.
+The base map and alignments (`world/*.geojson`) must stay in canonical form
+(`specs/world/format.md`); edit them with a tool that writes that form
+(`tools/sketch/world_io.py`). Transit and service data are gitsheets records under
+`world/transit/` and `world/service/`, declared in `.gitsheets/`.
+
+- Before editing transit or service records, read the **gitsheets** skill
+  (`.agents/skills/gitsheets/`): never hand-serialize TOML, batch bulk writes into one
+  commit, and run `gitsheets check <sheet> <file> --fix` after editing a record file.
+- Records stay on the code branch (`specs/world/format.md`, How records are written).
+  After a gitsheets write, run `git checkout HEAD -- world/`.
+- Run `tools/sketch/verify.py` after any world change until the real validator lands.
