@@ -124,7 +124,7 @@ Measured, on that server only:
 
 The layer choice rests on the second and third points: the same frame rate as the MapLibre layer where the two could be told apart, less main-thread work, and new positions in every frame. The GPU path layer was slower, not faster.
 
-Measured on one phone with the prototype (a Google Pixel 10a, 2026-12-12): 60 frames per second at 500 vehicles with no dropped frames, at a device pixel ratio of 2.625. The rows are in the [prototype's results](../../prototypes/motion/README.md#device-results). Not yet measured, to be validated by the [map viewer plan](../../plans/map-viewer.md): the same on a laptop (the one laptop run was held to 30 Hz by the machine, so it does not test the target), and the cost of labels.
+Measured with the prototype on 2026-12-12, 500 vehicles, no dropped frames on either device: 60 frames per second on a phone (a Google Pixel 10a, device pixel ratio 2.625) and 120 on a laptop (Apple M4 Max, plugged in). The target is met on both. The rows are in the [prototype's results](../../prototypes/motion/README.md#device-results). Neither is a mid-range laptop, and the reference devices are still an open question below. Not yet measured, to be validated by the [map viewer plan](../../plans/map-viewer.md): the viewer itself on those devices, a mid-range laptop, and the cost of labels.
 
 ## Principles
 

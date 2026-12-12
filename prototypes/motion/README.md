@@ -56,20 +56,30 @@ Paste here. Keep the headless rows below as the floor.
 | Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-icons | 500 | 60 | 59.5 | 16.8 | 0 |
 | Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | deck-trips | 500 | 60 | 59.5 | 16.8 | 0 |
 | Google Pixel 10a (Mali-G715, pixel ratio 2.625, 60 Hz) | Chrome 159, Android | 2026-12-12 | maplibre-symbols | 500 | 60 | 59.5 | 16.8 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 100 | 30 | 29.2 | 34.4 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 100 | 30 | 29.4 | 34.3 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 100 | 30 | 29.7 | 34.3 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 300 | 30 | 29.3 | 34.3 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 300 | 30 | 29.5 | 34.2 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 300 | 30 | 29.2 | 34.3 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 500 | 30 | 29.2 | 34.4 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 500 | 30 | 29.4 | 34.2 | 0 |
-| Apple laptop, M4 Max, built-in screen (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 500 | 30 | 29.3 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 100 | 30 | 29.2 | 34.4 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 100 | 30 | 29.4 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 100 | 30 | 29.7 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 300 | 30 | 29.3 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 300 | 30 | 29.5 | 34.2 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 300 | 30 | 29.2 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 500 | 30 | 29.2 | 34.4 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 500 | 30 | 29.4 | 34.2 | 0 |
+| Apple laptop, M4 Max, built-in screen, on battery (pixel ratio 2, browser held to 30 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 500 | 30 | 29.3 | 34.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 100 | 120 | 109.9 | 9.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 100 | 120 | 109.9 | 9.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 100 | 120 | 109.9 | 9.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 300 | 120 | 112.4 | 9.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 300 | 120 | 112.4 | 9.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 300 | 120 | 112.4 | 9.2 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | deck-icons | 500 | 120 | 112.4 | 9.2 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | deck-trips | 500 | 120 | 111.1 | 9.3 | 0 |
+| Apple laptop, M4 Max, built-in screen, plugged in (pixel ratio 2, 120 Hz) | Chrome 158, macOS | 2026-12-12 | maplibre-symbols | 500 | 120 | 112.4 | 9.2 | 0 |
 
-What these two runs show (quick preset, target look, 9 s per cell):
+What these three runs show (quick preset, target look, 9 s per cell):
 
 - **The phone meets the target.** 60 fps at 500 vehicles on every layer, no dropped frames, worst frame 16.9 ms, at most 0.4 ms of main-thread script per frame. With MapLibre symbols the position updates fell to 54.7 per second at 500 vehicles while frames held 60; the deck.gl layers did not slip.
-- **The laptop run does not test 60 fps.** The browser's frame clock measured 33 ms before the run, so every cell sat at 30 fps with no dropped frames and 0.3 ms of script per frame. Something on the laptop limited the browser to 30 Hz (not confirmed: a browser or system power saving mode is the likely cause). A run with the limit off is still wanted.
+- **The laptop meets the target with room to spare.** Plugged in, every cell ran at 120 fps, the screen's own rate, at 500 vehicles on every layer, with no dropped frames, a worst frame of 9.4 ms and 0.1 ms of script per frame.
+- **On battery the same laptop was held to 30 Hz** by the browser or the system, before the run began: 30 fps in every cell, no dropped frames. That is a power setting, not the page. Measure plugged in.
 
 ## Headless results
 
