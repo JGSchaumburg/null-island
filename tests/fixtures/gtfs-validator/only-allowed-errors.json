@@ -1,0 +1,34 @@
+{
+  "summary": {
+    "validatorVersion": "9.0.1",
+    "countryCode": "ZZ"
+  },
+  "notices": [
+    {
+      "code": "point_near_origin",
+      "severity": "ERROR",
+      "totalNotices": 300,
+      "sampleNotices": [
+        {
+          "filename": "stops.txt",
+          "csvRowNumber": 2,
+          "entityId": "station/almanac",
+          "latFieldName": "stop_lat",
+          "latFieldValue": 0.02156,
+          "lonFieldName": "stop_lon",
+          "lonFieldValue": 0.0
+        }
+      ]
+    },
+    {
+      "code": "service_extends_far_in_the_future",
+      "severity": "INFO",
+      "totalNotices": 2,
+      "sampleNotices": [
+        {
+          "serviceId": "weekday"
+        }
+      ]
+    }
+  ]
+}
