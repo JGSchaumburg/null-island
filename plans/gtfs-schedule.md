@@ -28,7 +28,7 @@ Out:
 
 ## Approach
 
-1. Read the world through one reader of the GeoJSON files and the gitsheets records (the `gitsheets` Python package), shared with the validator.
+1. Read the world through `null_island.world`, the reader the validator uses (built by [`seed-world`](seed-world.md)). Add the build as a `null-island` subcommand in the `null_island` package ([architecture.md](../specs/architecture.md#repo-layout)).
 2. Build one schedule model (trips, stop times, blocks) from the world. The realtime service will import the same model.
 3. Write each GTFS file from the model with the CSV and zip rules from the spec.
 4. Run the pinned validator on the zip and read its report.
