@@ -46,6 +46,7 @@ Out:
 - [ ] Measured frame rate at the seed's peak vehicle count on the reference laptop and phone is recorded, against the target in the spec.
 - [ ] The viewer offers no control that changes the world.
 - [ ] `null-island serve` serves the viewer at `/` and its assets under `/viewer/` (deferred from [`realtime-service`](realtime-service.md)).
+- [ ] `specs/screens/map-viewer.md` passes `profile`, not `scenario`, and says whether the viewer keeps a profile in the `null-island-profile` cookie (deferred from [`profiles-and-seeds`](profiles-and-seeds.md)).
 - [ ] Downtown buildings exist in `world/map.geojson` and pass validation.
 - [ ] The motion prototype's benchmark is recorded for a named laptop and a named phone, and the spec's performance target is amended first if 60 frames per second at 500 vehicles is not met on either (deferred from [`motion-prototype`](motion-prototype.md)).
 
