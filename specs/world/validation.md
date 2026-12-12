@@ -4,6 +4,8 @@
 
 Every change to the world must pass every rule below. The validator checks them all, reports every failure with the world id or record path, and exits non-zero on any failure. CI runs it on every pull request.
 
+The validator is the `null-island validate` command ([architecture.md](../architecture.md#repo-layout)). It reads the files in the working tree, not a commit, so it sees uncommitted edits too. It prints one line per failure, `<code> <world id or record path>: <what is wrong>`, then a summary line, and exits 1 if any rule fails and 0 if none does.
+
 ## Applies To
 
 `world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/` and `world/service/`.
@@ -19,7 +21,7 @@ Each rule has a stable code so reports and tests can name it.
 | F1 | Each GeoJSON world file is in canonical form ([format.md](format.md#canonical-geojson-form)). |
 | F2 | Every GeoJSON id matches `<kind>/<slug>` with a known kind and a valid slug, and equals `properties.id`. |
 | F3 | World ids are unique across all world files and sheets. |
-| F4 | Every feature, and every station, stop, line and route record, has a non-empty `name`. |
+| F4 | Every base map feature, and every station, stop, line and route record, has a non-empty `name`. Alignment features carry only an id ([transit-network.md](transit-network.md#alignments)) and have no name. |
 | F5 | Every feature's geometry type and tags match its kind's row in [base-map.md](base-map.md) or [transit-network.md](transit-network.md#alignments), and it has no tags the spec does not list. Every station's and line's `tags` match its mode exactly ([transit-network.md](transit-network.md#osm-tags)). |
 | F6 | Coordinates have at most 5 decimals and lie within -0.1 to 0.1. |
 | F7 | Polygons are valid, closed, and follow the right-hand rule. |
@@ -28,7 +30,7 @@ Each rule has a stable code so reports and tests can name it.
 
 | Code | Rule |
 |---|---|
-| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets) and [service.md](service.md#sheets) exists and gitsheets opens it. |
+| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets) and [service.md](service.md#sheets) exists and gitsheets opens it: it parses, gives `root`, `path` and `schema`, the path template and the schema compile, and every field the template uses is required by the schema. |
 | R2 | Every record file is canonical: gitsheets serializes the parsed record to the same bytes. |
 | R3 | Every record passes its sheet's schema. |
 | R4 | Every record sits at the path its sheet's template renders from it. |
@@ -43,7 +45,7 @@ Each rule has a stable code so reports and tests can name it.
 | M1 | `poi/city-hall` and `station/city-hall` are at exactly 0, 0. |
 | M2 | Each island has a coastline equal to its exterior ring. |
 | M3 | Districts on an island do not overlap by more than 1 m², and with lakes they cover the island except for at most 100 m² in all. The allowance absorbs slivers from rounding coordinates to 5 decimals. |
-| M4 | Roads, parks, districts and buildings lie on land. |
+| M4 | Roads, parks, districts and buildings lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
 | M5 | Each bridge crosses water and its `carries` names an existing alignment. |
 | M6 | Buildings do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under buildings. |
 
@@ -85,5 +87,5 @@ Counts of stations, stops and lines describe the seed. The validator may report 
 
 ## Open questions
 
-1. The tolerances (3 m for stops on alignments, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers) are first guesses from the seed and may need tuning.
+1. The tolerances (3 m for stops on alignments, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land) are first guesses from the seed and may need tuning.
 2. Whether a minimum spacing between bus stops on a route should be a rule.

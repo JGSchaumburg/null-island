@@ -19,10 +19,12 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `specs/` | Source | What should be true |
 | `plans/` | Source | Work in flight |
 | `docs/` | Source | Documentation and images. The sketch images are rendered from `world/` but committed as documentation. |
-| `tools/sketch/` | Source, temporary | Sketch tooling that made the seed world. Replaced by the build. |
+| `pyproject.toml`, `src/null_island/` | Source | The `null_island` Python package: the world reader and the world validator, and the build as later plans add it. It installs the `null-island` command. |
+| `tests/` | Source | Tests for the package, run with pytest. They run offline and never change the committed world. |
+| `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `dist/` | Generated | Build outputs. Ignored by git, never committed. |
 
-Directories for build, service and viewer code are chosen by the plans that create them and recorded here when they land.
+Directories for build, service and viewer code are chosen by the plans that create them and recorded here when they land. Build code goes in the `null_island` package, and each build step is a subcommand of `null-island`, as `null-island validate` is.
 
 ## Source and generated
 
