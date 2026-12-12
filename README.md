@@ -24,8 +24,8 @@ About 90 route km. Local time is UTC.
 
 - **One world for everyone.** The island is a static map, designed and extended by pull request.
 - **One source of truth.** The base map and the transit system are defined as data in this repo. Feeds and maps are generated from it, never edited by hand.
-- **Deterministic.** The state of the system at any moment is a function of time, scenario and seed, so any moment can be reproduced.
-- **Perfect first.** The system starts out running exactly on schedule. Disruptions are layered on as named, seeded scenarios.
+- **Deterministic.** The state of the system at any moment is a function of time, profile and seed, so any moment can be reproduced. Random draws are keyed by what they are about, never taken from a stream.
+- **Perfect first.** The system starts out running exactly on schedule, the `baseline` profile. Disruptions are layered on as seeded factors, chosen by profile.
 - **OpenStreetMap vocabulary.** Map features are tagged the way OSM tags them, so an OSM export is possible later. Nothing from here is ever uploaded to OpenStreetMap.
 - **Display only.** The map shows the city. Nobody plays it.
 
@@ -72,6 +72,8 @@ CI runs these and the other checks in [specs/architecture.md](specs/architecture
 
     .venv/bin/null-island serve
     curl 'http://127.0.0.1:8080/gtfs-rt/vehicle-positions?at=2027-03-01T07:30:00Z&format=json'
+
+Add `profile=baseline`, or put `/p/baseline` in front of the path, to name the profile; until the first disruption factor is built, `baseline` is the only one and the default. Response headers say which profile and seed answered.
 
 If you moved something on the map, redraw the images and commit them. That needs the `render` extra: `.venv/bin/pip install -e '.[render]'`, then `.venv/bin/python tools/sketch/render.py`. See [tools/sketch](tools/sketch/README.md).
 
