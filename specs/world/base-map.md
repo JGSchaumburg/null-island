@@ -19,8 +19,8 @@ The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/ske
 | `island` | Polygon | `place=island` | | 2 |
 | `coastline` | LineString | `natural=coastline` | | 2 |
 | `district` | Polygon | `place=suburb`, `landuse=residential` or `commercial` or `industrial` | `label_point` | 9 |
-| `water` | Polygon | `natural=water`, `water=lake` or `strait` | `label_point` | 2 |
-| `park` | Polygon | `leisure=park` | | 4 |
+| `water` | Polygon | `natural=water`, `water=lake` or `strait` | `label_point` | 3 |
+| `park` | Polygon | `leisure=park` | | 5 |
 | `place` | Point | `place=sea` | | 1 |
 | `poi` | Point | `amenity=townhall`, `townhall:type=city` | | 1 |
 | `road` | LineString | `highway=primary`, `secondary` or `residential` | | 46 |
@@ -51,6 +51,20 @@ An OSM export drops these three.
 ### The seed
 
 The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has no buildings yet. Until it has some, the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
+
+Grid streets are numbered out from Meridian Avenue and Equator Street, except where a street carries a name instead. A renamed street keeps its id.
+
+### Named places
+
+| Name | Id | Where | About |
+|---|---|---|---|
+| Jarvus Square | `park/jarvus-square` | The block northeast of City Hall | The civic square, named for Jarvus, who keep the island's maps. |
+| Continuous GTFS Way | `road/grid-y+1` | The first street north of Equator Street, along the square's north side | Named for keeping the timetables current. |
+| John Levin Boulevard | `road/grid-x+1` | The first avenue east of Meridian Avenue, along the square's east side | A boulevard named in honor of John Levin. |
+| Soo Street | `road/grid-y-1` | The first street south of Equator Street | A downtown street. |
+| Transit Lake | `water/transit-lake` | Transfer Hill, inside the district | The island's second lake, after Zero Lake. |
+
+No stop, station, line, route or headsign takes its name from these, so they change no name in any feed.
 
 ## Principles
 
