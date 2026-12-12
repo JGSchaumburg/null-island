@@ -133,10 +133,13 @@ def expected(feed, t):
                     trips.add((tid, date))
             if not first - pull_out <= s < last:
                 continue
-            tid = next(x for x in tids if times(feed, x)[0][-1] > s)
-            trips.add((tid, date))
+            k = next(n for n, x in enumerate(tids) if times(feed, x)[0][-1] > s)
+            tid = tids[k]
             a, d, dist = times(feed, tid)
             if s < d[0]:
+                gap = d[0] - times(feed, tids[k - 1])[0][-1] if k else math.inf
+                if s < d[0] - pull_out and gap > 1200:
+                    continue                      # parked between runs
                 vehicles[block_id] = (tid, date, STOPPED_AT, 0, dist[0], 0.0)
                 continue
             i = max(k for k in range(len(a)) if a[k] <= s)
@@ -211,7 +214,8 @@ def test_vehicle_positions_follow_the_schedule(model, feed, iso):
 def test_trip_updates_follow_the_schedule(model, feed, iso):
     t = ts(iso)
     msg = decode(realtime.feed(model, "trip-updates", t))
-    _, want = expected(feed, t)
+    vehicles, want = expected(feed, t)
+    on = {(tid, d.strftime("%Y%m%d")): block for block, (tid, d, *_) in vehicles.items()}
     got = {e.id: e.trip_update for e in msg.entity}
     assert set(got) == {f"{tid}@{d.strftime('%Y%m%d')}" for tid, d in want}
     for eid, tu in got.items():
@@ -222,7 +226,10 @@ def test_trip_updates_follow_the_schedule(model, feed, iso):
         assert runs_on(feed, trip["service_id"], datetime.datetime.strptime(ymd, "%Y%m%d").date())
         assert (tu.trip.trip_id, tu.trip.route_id, tu.trip.start_date, tu.trip.start_time) == (
             tid, trip["route_id"], ymd, rows[0]["departure_time"])
-        assert tu.vehicle.id == trip["block_id"]
+        if (tid, ymd) in on:
+            assert tu.vehicle.id == trip["block_id"] == on[(tid, ymd)]
+        else:
+            assert not tu.HasField("vehicle"), "a trip whose vehicle is not on it has no vehicle descriptor"
         assert tu.timestamp == t and tu.delay == 0 and tu.HasField("delay")
         left = [r for r in rows if midnight + schedule.secs(r["departure_time"]) > t]
         assert [u.stop_sequence for u in tu.stop_time_update] == [int(r["stop_sequence"]) for r in left]
@@ -244,6 +251,7 @@ def test_vehicles_and_trip_updates_agree(model, iso):
         key = (e.vehicle.trip.trip_id, e.vehicle.trip.start_date)
         assert key in updates, "every vehicle's trip has a TripUpdate"
         assert updates[key].vehicle.id == e.vehicle.vehicle.id
+        assert updates[key].vehicle.label == e.vehicle.vehicle.label
     vehicles = {(e.vehicle.trip.trip_id, e.vehicle.trip.start_date) for e in vp.entity}
     for key, u in updates.items():
         first = u.stop_time_update[0]
@@ -327,11 +335,66 @@ def test_position_table_rows(model, block_id):
     v = model.vehicle_at(b, DATE, x.arr[-1] - 1)
     assert (v.status, v.stop) == (IN_TRANSIT_TO, len(x.arr) - 1)
     v = model.vehicle_at(b, DATE, x.arr[-1])
+    assert b.trips[1].departure - x.arr[-1] <= realtime.MAX_TURNAROUND
     assert v.trip.trip.trip_id == b.trips[1].trip_id and (v.status, v.stop) == (STOPPED_AT, 0)
     # After the block's last arrival: out of service.
     assert b.end == b.trips[-1].arrival
     v = model.vehicle_at(b, DATE, b.end - 1)
     assert v.trip.trip.trip_id == b.trips[-1].trip_id and v.status == IN_TRANSIT_TO
+
+
+def gaps(model, service="weekday"):
+    """(block, index of the trip after the gap, gap seconds) for every wait between trips."""
+    for b in model.blocks[service]:
+        for k in range(1, len(b.trips)):
+            yield b, k, b.trips[k].departure - b.trips[k - 1].arrival
+
+
+def test_short_turnarounds_stay_in_the_feed(model):
+    short = [(b, k, g) for b, k, g in gaps(model) if g <= realtime.MAX_TURNAROUND]
+    assert len(short) > 100
+    for b, k, g in short:
+        for s in range(b.trips[k - 1].arrival, b.trips[k].departure):
+            v = model.vehicle_at(b, DATE, s)
+            assert v.in_service and v.activity == realtime.TURNAROUND and v.trip.trip.trip_id == b.trips[k].trip_id and v.status == STOPPED_AT
+
+
+def test_long_gaps_park_the_vehicle(model):
+    long = [(b, k, g) for b, k, g in gaps(model) if g > realtime.MAX_TURNAROUND]
+    assert long
+    for b, k, g in long:
+        before, dep = b.trips[k - 1].arrival, b.trips[k].departure
+        assert model.vehicle_at(b, DATE, before).activity == realtime.PARKED or dep - before <= b.pull_out
+        parked = model.vehicle_at(b, DATE, dep - b.pull_out - 1)
+        assert (parked.activity, parked.in_service) == (realtime.PARKED, False) or g <= b.pull_out
+        assert parked.trip.trip.trip_id == b.trips[k].trip_id, "the model still knows where a parked vehicle is"
+        v = model.vehicle_at(b, DATE, dep - b.pull_out)
+        assert v.activity == realtime.PULLING_OUT and v.trip.trip.trip_id == b.trips[k].trip_id and (v.status, v.stop, v.speed) == (STOPPED_AT, 0, 0.0)
+
+
+def test_the_feed_filters_the_state(model):
+    """The state keeps every vehicle of the day, parked ones included; only the serializers hide them."""
+    t = ts("2027-03-01T12:00:00")
+    st = model.state(t)
+    parked = [v for v in st.vehicles if not v.in_service]
+    assert parked and all(v.activity == realtime.PARKED for v in parked)
+    ids = {e.id for e in decode(realtime.feed(model, "vehicle-positions", t)).entity}
+    assert ids == {v.block.block_id for v in st.vehicles if v.in_service}
+    for p in st.trips:
+        if p.vehicle is not None and not p.vehicle.in_service:
+            entity = next(e for e in decode(realtime.feed(model, "trip-updates", t)).entity
+                          if e.id == realtime.trip_entity_id(p))
+            assert not entity.trip_update.HasField("vehicle")
+            break
+
+
+def test_not_in_service_before_the_first_trip_or_after_the_last(model):
+    for b in model.blocks["weekday"]:
+        assert model.vehicle_at(b, DATE, b.start - 1).activity == realtime.OUT_OF_SERVICE
+        assert model.vehicle_at(b, DATE, b.start).activity == realtime.PULLING_OUT
+        assert model.vehicle_at(b, DATE, b.end - 1).activity == realtime.ON_TRIP
+        assert model.vehicle_at(b, DATE, b.end).activity == realtime.OUT_OF_SERVICE
+        assert not model.vehicle_at(b, DATE, b.end).in_service
 
 
 @pytest.mark.parametrize("route_id", ["route/bus-7", "line/subway-c", "line/rail-r2", "route/bus-1"])
@@ -374,6 +437,9 @@ def test_blocks_move_continuously(model):
         prev = None
         for s in range(b.start, b.end, 5):
             v = model.vehicle_at(b, DATE, s)
+            if not v.in_service:
+                prev = None                      # parked between runs: out of the feed
+                continue
             if prev is not None:
                 jump = math.hypot((v.lon - prev.lon) * M, (v.lat - prev.lat) * M)
                 assert jump <= fastest * 5 * 1.5 + 0.5, (b.block_id, s)

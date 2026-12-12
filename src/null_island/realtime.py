@@ -22,6 +22,16 @@ from . import schedule
 
 STEP = 5                  # the update step, in seconds (specs/feeds/gtfs-realtime.md#common-to-all-three-feeds)
 WINDOW = 3600             # TripUpdates reports trips that start no more than this many seconds after t
+MAX_TURNAROUND = 1200     # max_turnaround_s: a longer wait between trips is a vehicle parked, out of the feed
+
+# What a block's vehicle is doing at a moment. The model keeps all of them; only the GTFS Realtime
+# serializers decide which are public (IN_SERVICE), so other outputs can later report the rest.
+ON_TRIP = "on_trip"                 # running a trip: d_1 <= t < a_n
+TURNAROUND = "turnaround"           # waiting at a terminal for its next trip, after a short gap
+PULLING_OUT = "pulling_out"         # waiting at a trip's first stop, within pull_out_s of its departure
+PARKED = "parked"                   # waiting for its next trip, after a long gap, before the pull-out
+OUT_OF_SERVICE = "out_of_service"   # before its block's pull-out or after its last arrival
+IN_SERVICE = (ON_TRIP, TURNAROUND, PULLING_OUT)
 DAY = 86400
 SCENARIOS = {"baseline": 0}   # scenario name -> pinned seed (specs/behaviors/determinism.md#the-baseline)
 SEED_MAX = 2**32 - 1
@@ -51,6 +61,7 @@ class Block:
     deps: tuple           # first departure of each trip
     start: int            # first departure minus the mode's pull_out_s, seconds after service midnight
     end: int              # last arrival
+    pull_out: int         # the mode's pull_out_s
 
 
 @dataclass(frozen=True)
@@ -65,16 +76,23 @@ class TripTimes:
 
 @dataclass(frozen=True)
 class Vehicle:
+    """A block's vehicle at a moment. Out of service, it has no trip and no position."""
     block: Block
-    trip: TripTimes
     date: int             # service date, proleptic ordinal
-    stop: int             # index of the stop in current_stop_sequence (0-based)
-    status: int           # STOPPED_AT or IN_TRANSIT_TO
-    dist: float           # metres along the shape
-    lat: float
-    lon: float
-    bearing: float
-    speed: float
+    activity: str         # ON_TRIP, TURNAROUND, PULLING_OUT, PARKED or OUT_OF_SERVICE
+    trip: TripTimes = None
+    stop: int = None      # index of the stop in current_stop_sequence (0-based)
+    status: int = None    # STOPPED_AT or IN_TRANSIT_TO
+    dist: float = None    # metres along the shape
+    lat: float = None
+    lon: float = None
+    bearing: float = None
+    speed: float = None
+
+    @property
+    def in_service(self):
+        """Whether the vehicle is in service, and so in the GTFS Realtime feed (specs/feeds/gtfs-realtime.md)."""
+        return self.activity in IN_SERVICE
 
 
 @dataclass(frozen=True)
@@ -82,12 +100,13 @@ class Prediction:
     trip: TripTimes
     date: int
     first: int            # index of the first stop not yet departed
+    vehicle: Vehicle = None   # the block's vehicle, when it is on this trip (in service or parked)
 
 
 @dataclass(frozen=True)
 class State:
     t: int
-    vehicles: tuple       # Vehicle, sorted by entity id
+    vehicles: tuple       # Vehicle of every block between its pull-out and its last arrival, any activity, by id
     trips: tuple          # Prediction, sorted by entity id
 
 
@@ -124,7 +143,7 @@ class Model:
             n = block_id.rsplit("/", 1)[1]
             pull_out = s.modes[route.mode]["pull_out_s"]
             block = Block(block_id, f"{route.record['ref']} #{n}", tuple(trips),
-                          tuple(t.departure for t in trips), trips[0].departure - pull_out, trips[-1].arrival)
+                          tuple(t.departure for t in trips), trips[0].departure - pull_out, trips[-1].arrival, pull_out)
             self.blocks.setdefault(trips[0].service_id, []).append(block)
             lo, hi = min(lo, block.start), max(hi, block.end)
             for t in trips:
@@ -174,13 +193,13 @@ class Model:
         if t % STEP:
             raise ValueError(f"t={t} is not a multiple of the update step")
         # baseline ignores the seed.
-        vehicles, trips = [], {}
+        vehicles, trips, on = [], {}, {}
         for date, s, sid in self.dates(t):
             for block in self.blocks.get(sid, ()):
                 if block.start <= s < block.end:
                     v = self.vehicle_at(block, date, s)
                     vehicles.append(v)
-                    trips[(v.trip.trip.trip_id, date)] = v.trip
+                    on[(v.trip.trip.trip_id, date)] = v
             deps = self.deps.get(sid, [])
             tts = self.times.get(sid, [])
             i = bisect.bisect_left(deps, s - self.longest)
@@ -191,19 +210,28 @@ class Model:
         preds = []
         for (trip_id, date), x in trips.items():
             s = t - day_midnight(date)
-            preds.append(Prediction(x, date, bisect.bisect_right(x.dep, s)))
+            preds.append(Prediction(x, date, bisect.bisect_right(x.dep, s), on.get((trip_id, date))))
         vehicles.sort(key=lambda v: v.block.block_id.encode())
         preds.sort(key=lambda p: trip_entity_id(p).encode())
         return State(t, tuple(vehicles), tuple(preds))
 
     def vehicle_at(self, block, date, s):
-        """A vehicle in service at s seconds after its service date's midnight (specs/feeds/gtfs-realtime.md)."""
+        """What a block's vehicle is doing at s seconds after its service date's midnight, whether or not
+        it is in service (specs/feeds/gtfs-realtime.md#vehicles-in-service)."""
+        if not block.start <= s < block.end:
+            return Vehicle(block, date, OUT_OF_SERVICE)
         # Its trip: the first whose last arrival is after s. Either in progress or the next one, waiting.
         k = 0
         while block.trips[k].arrival <= s:
             k += 1
         x = self.trip_times[block.trips[k].trip_id]
         if s < x.dep[0]:
+            if k and x.dep[0] - block.trips[k - 1].arrival <= MAX_TURNAROUND:
+                activity = TURNAROUND
+            elif x.dep[0] - block.pull_out <= s:
+                activity = PULLING_OUT
+            else:
+                activity = PARKED
             i, status, dist, speed = 0, STOPPED_AT, x.dist[0], 0.0
         else:
             i = bisect.bisect_right(x.arr, s) - 1      # the last stop arrived at
@@ -214,8 +242,9 @@ class Model:
                 speed = (x.dist[i + 1] - x.dist[i]) / span
                 dist = x.dist[i] + (x.dist[i + 1] - x.dist[i]) * (s - x.dep[i]) / span
                 i, status = i + 1, IN_TRANSIT_TO
+            activity = ON_TRIP
         lon, lat, bearing = point_along(x.trip.pattern, dist)
-        return Vehicle(block, x, date, i, status, dist, lat, lon, bearing, speed)
+        return Vehicle(block, date, activity, x, i, status, dist, lat, lon, bearing, speed)
 
 
 def point_along(pattern, dist):
@@ -274,6 +303,8 @@ def vehicle_positions(model, st):
     msg = rt.FeedMessage()
     _header(msg, st.t)
     for v in st.vehicles:
+        if not v.in_service:
+            continue                     # the feed is public service only; the state keeps the rest
         e = msg.entity.add()
         e.id = v.block.block_id
         vp = e.vehicle
@@ -299,7 +330,8 @@ def trip_updates(model, st):
         e.id = trip_entity_id(p)
         tu = e.trip_update
         _trip(tu.trip, x, p.date)
-        _vehicle_desc(tu.vehicle, x.block)
+        if p.vehicle is not None and p.vehicle.in_service:
+            _vehicle_desc(tu.vehicle, x.block)
         tu.timestamp = st.t
         tu.delay = 0
         midnight = day_midnight(p.date)
