@@ -11,10 +11,16 @@
 // Settings from the URL
 
 const QS = new URLSearchParams(location.search);
-// Feed parameters taken from the page's URL and passed to the feed, in this order. A later profile,
-// scenario or seed choice adds its name here (specs/screens/map-viewer.md#route).
-const PASS_THROUGH = ['at', 'speed'];
+// Feed parameters taken from the page's URL and passed to the feed (specs/screens/map-viewer.md#route).
+const PASS_THROUGH = ['at', 'speed', 'profile', 'seed'];
+// Parameters the time form keeps when it changes the time.
+const KEEP = ['profile', 'seed'];
+// Under /p/<profile>/ the page reads the feeds under the same prefix, so it shows that profile. On /
+// the null-island-profile cookie, if the browser has one, or the default chooses. The viewer never
+// sets the cookie.
+const PREFIX = (location.pathname.match(/^\/p\/[^/]+/) || [''])[0];
 const LOADED_AT = new Date();
+const HAD_HASH = Boolean(location.hash);   // read before MapLibre writes the camera into it
 const STEP_S = 5;                    // the feed's update step, specs/feeds/gtfs-realtime.md
 const M_PER_DEG = 111320;            // the distance rule, specs/world/format.md
 const PITCH = 50;                    // the default pitch
@@ -328,14 +334,17 @@ async function loadDecoder() {
 }
 
 async function readFeed() {
-  const r = await fetch(`/gtfs-rt/vehicle-positions?${feedQuery()}`, { cache: 'no-store' });
+  const r = await fetch(`${PREFIX}/gtfs-rt/vehicle-positions?${feedQuery()}`, { cache: 'no-store' });
   if (!r.ok) {
     let message = `the feed answered ${r.status}`;
     try { const body = await r.json(); if (body.message) message = `The feed says: ${body.message}`; } catch (e) { /* not JSON */ }
     throw new Error(message);
   }
   const msg = FeedMessage.decode(new Uint8Array(await r.arrayBuffer()));
-  return FeedMessage.toObject(msg, { longs: Number, enums: String, defaults: false });
+  const feed = FeedMessage.toObject(msg, { longs: Number, enums: String, defaults: false });
+  // What produced the response (specs/api/endpoints.md#what-produced-the-response).
+  feed.producedBy = { profile: r.headers.get('Null-Island-Profile'), seed: r.headers.get('Null-Island-Seed') };
+  return feed;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -586,9 +595,14 @@ function setupTimeForm(state) {
     e.preventDefault();
     const q = new URLSearchParams({ at: `${$('time-date').value}T${$('time-time').value}:00Z` });
     if ($('time-speed').value !== '0') q.set('speed', $('time-speed').value);
+    for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
     location.assign(`${location.pathname}?${q}${location.hash}`);
   };
-  $('time-now').onclick = () => location.assign(`${location.pathname}${location.hash}`);
+  $('time-now').onclick = () => {
+    const q = new URLSearchParams();
+    for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
+    location.assign(`${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
+  };
 }
 
 function setupLegend(schedule) {
@@ -624,8 +638,8 @@ function vehicleDetails(v, schedule) {
   const stop = schedule.stops.get(vp.stopId);
   const stopName = stop ? stop.name : vp.stopId;
   const label = (vp.vehicle && vp.vehicle.label) || v.id;
-  return `<h2>${r ? `<span class="badge" style="background:${esc(r.colour)}">${esc(r.ref)}</span>` : ''}${esc(label)}</h2>`
-    + `<div>${r ? `${esc(MODE_NAMES[r.mode])} ${esc(r.ref)} ${esc(r.name)}` : ''}</div>`
+  return `<h2>${esc(label)}</h2>`
+    + (r ? `<div><span class="badge" style="background:${esc(r.colour)}">${esc(r.ref)}</span>${esc(MODE_NAMES[r.mode])}, ${esc(r.name)}</div>` : '')
     + (v.trip.headsign ? `<div>To ${esc(v.trip.headsign)}</div>` : '')
     + (stopName ? `<div>${esc(STATUS_TEXT[vp.currentStatus] || 'Next')} ${esc(stopName)}</div>` : '')
     + `<div class="muted">vehicle ${esc(v.id)}<br>trip ${esc(v.trip.id)}</div>`;
@@ -668,11 +682,11 @@ function setupDetails(state) {
 // The page
 
 function defaultCamera(map) {
-  if (location.hash) return;
   // The whole island, tilted. On a wide screen the panel sits on the left, so leave room for it.
   const wide = innerWidth >= 900;
-  map.fitBounds([[-0.053, -0.05], [0.055, 0.052]], { padding: { top: 40, bottom: 40, left: wide ? 300 : 12, right: wide ? 60 : 12 }, animate: false });
-  map.jumpTo({ pitch: PITCH, bearing: 0, zoom: map.getZoom() + 0.55 });
+  map.fitBounds([[-0.053, -0.05], [0.055, 0.052]], { padding: { top: wide ? 40 : 150, bottom: 40, left: wide ? 300 : 12, right: wide ? 60 : 12 }, animate: false });
+  // Tilting shrinks the far half and grows the near one; a tall screen has room to come closer.
+  map.jumpTo({ pitch: PITCH, bearing: 0, zoom: map.getZoom() + (innerWidth > innerHeight ? 0.15 : 0.3) });
 }
 
 async function poll(state) {
@@ -687,8 +701,11 @@ async function poll(state) {
     const s = $('status');
     s.classList.remove('error');
     const n = state.fleet.list.length;
-    s.textContent = n ? `${n} vehicle${n === 1 ? '' : 's'} in service · ${speedText()}`
-      : `No vehicles in service at this time · ${speedText()}`;
+    const p = feed.producedBy;
+    const produced = p.profile ? ` · profile ${p.profile}, seed ${p.seed}` : '';
+    window.__viewer.producedBy = p;
+    s.textContent = (n ? `${n} vehicle${n === 1 ? '' : 's'} in service` : 'No vehicles in service at this time')
+      + ` · ${speedText()}${produced}`;
     if (state.fleet.skipped) fail(`${state.fleet.skipped} vehicles name a trip the schedule does not have`);
   } catch (e) {
     fail(String(e.message || e));
@@ -749,8 +766,8 @@ async function main() {
     maxBounds: [[-0.2, -0.2], [0.2, 0.2]], minZoom: 10,
   });
   state.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
-  defaultCamera(state.map);
   await new Promise((resolve) => state.map.once('load', resolve));
+  if (!HAD_HASH) defaultCamera(state.map);
   state.fleet = new Fleet(state.schedule);
   state.vehicles = new VehicleLayer(state.map, state.fleet);
   setupDetails(state);
