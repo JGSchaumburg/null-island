@@ -23,6 +23,7 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `tests/` | Source | Tests for the package, run with pytest. They run offline and never change the committed world. |
 | `tools/gtfs-validator/` | Source | The script that runs the pinned GTFS validator on a built zip, the gate it applies to the report, and the allowlist of accepted notice codes, `allowed-notices.txt` ([feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate)). |
 | `tools/check_links.py` | Source | Checks that every relative link in the repo's Markdown files resolves. |
+| `tools/factor_stats.py` | Source | Prints a full service day's lateness by mode under a profile, against another, from the same actual timeline the realtime feeds report. For reviewing a disruption factor. |
 | `.github/workflows/` | Source | The CI workflow, `ci.yml` ([Continuous integration](#continuous-integration)). |
 | `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model, `t`, the profile and the seed; and the HTTP service over it, run by `null-island serve`. |
 | `src/null_island/profiles.py`, `src/null_island/keyed_random.py` | Source | Profile strings: grammar, canonical form and the registry of factors ([determinism](behaviors/determinism.md#profiles)); and the reference for keyed random draws ([determinism](behaviors/determinism.md#randomness-is-keyed-never-sequential)). |
