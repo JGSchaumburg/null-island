@@ -1,8 +1,7 @@
-"""Render the seed world files to sketch-map.png and sketch-map-downtown.png (matplotlib + shapely only).
+"""Render the world to sketch-map.png and sketch-map-downtown.png (matplotlib + shapely only).
 
 Sketch tooling: the map viewer in specs/screens/map-viewer.md replaces it.
 """
-import json
 import os
 
 import matplotlib
@@ -27,11 +26,7 @@ def km_geom(f):
     return shapely.transform(shape(f["geometry"]), lambda a: a * KM)
 
 
-def load(paths, title, downtown_km):
-    feats = []
-    for path in paths:
-        with open(path) as fh:
-            feats += json.load(fh)["features"]
+def load(feats, title, downtown_km):
     for f in feats:
         f["_g"] = km_geom(f)
     return {"type": "FeatureCollection", "properties": {"title": title, "downtown_km": downtown_km},
@@ -39,7 +34,8 @@ def load(paths, title, downtown_km):
 
 
 def kind(f):
-    return f["id"].split("/")[0]
+    k = f["id"].split("/")[0]
+    return "line" if k == "route" else k  # lines and bus routes are drawn by the same code
 
 
 def polys(g):
@@ -330,8 +326,8 @@ def draw(fc, out_png, extent, width_in, downtown=False):
     plt.close(fig)
 
 
-def render_option(paths, out_dir, title, downtown_km):
-    fc = load(paths, title, downtown_km)
+def render_option(features, out_dir, title, downtown_km):
+    fc = load(features, title, downtown_km)
     xs, ys = [], []
     for f in fc["features"]:
         if kind(f) == "island":
