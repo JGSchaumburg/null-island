@@ -28,7 +28,8 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model, `t`, the profile and the seed; and the HTTP service over it, run by `null-island serve`. |
 | `src/null_island/profiles.py`, `src/null_island/keyed_random.py` | Source | Profile strings: grammar, canonical form and the registry of factors ([determinism](behaviors/determinism.md#profiles)); and the reference for keyed random draws ([determinism](behaviors/determinism.md#randomness-is-keyed-never-sequential)). |
 | `src/null_island/viewer/` | Source | The map viewer: the page, its script and style sheet, the manifest of pinned third-party files, the provisional buildings generator, and the routes the service adds for them ([map-viewer.md](screens/map-viewer.md#assets)). Installed with the package. |
-| `Dockerfile` | Source | The service image ([Container and hosting](#container-and-hosting)). |
+| `Dockerfile`, `.dockerignore` | Source | The service image ([Container and hosting](#container-and-hosting)). The build context holds only what the image needs: the package, the world and the sheet configs. |
+| `tools/image/` | Source | `check.py` calls every endpoint of a running service and checks status, content type, the viewer's pinned files and the pinned `baseline` digest. CI runs it against the image ([check 6](#continuous-integration)). Standard library only, so it also runs inside the image. |
 | `tools/viewer/` | Source | `screenshots.py` draws the map viewer images in `docs/images/` from the running service. |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `prototypes/` | Source, temporary | Throwaway pages that answer one question with a measurement. `prototypes/motion/` is the [motion prototype](../plans/motion-prototype.md). Never served by the service or shipped. |
@@ -66,7 +67,9 @@ Every pull request and every push to `main` runs these checks. Any failure fails
 3. The build runs twice, once in the checkout and once in a clean export of the same commit at another path, and the two zips are byte-identical.
 4. The GTFS Schedule zip passes the validator gate in [feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate): the pinned validator runs from its release jar, checked against its SHA-256, and the gate allows only the notice codes in `tools/gtfs-validator/allowed-notices.txt`. The zip and the validator's JSON and HTML reports are kept as run artifacts.
 5. Unit tests pass on the oldest and the newest Python version the package supports, including the vehicle state rules in [feeds/gtfs-realtime.md](feeds/gtfs-realtime.md) and the parameter rules in [api/endpoints.md](api/endpoints.md).
-6. The container image builds, starts, and answers every endpoint in [api/endpoints.md](api/endpoints.md) with status 200 for a fixed `at`.
+6. The container image builds from the repo's `Dockerfile` and runs the way [Container and hosting](#container-and-hosting) says it must, checked in two runs of the built image:
+   - **As documented.** `docker run --read-only -p 8080:8080 <image>`: read-only root filesystem, no environment variables, no volume, no tmpfs, a port mapping only. From the runner, every endpoint in [api/endpoints.md](api/endpoints.md) answers status 200 with its content type for a fixed `at`: the three feeds, also as JSON and with `from` and `speed`; `/p/baseline/` and `/p/realistic/` in front of each profiled path; `/gtfs/schedule.zip`, `/world/map.geojson`, `/world/alignments.geojson`; `/version`; `/healthz`; the viewer page at `/` and under the prefix; `/viewer/viewer.js`, `/viewer/viewer.css`, `/viewer/buildings.geojson`; and every file in the viewer's manifest under `/viewer/vendor/`. The `baseline` VehiclePositions bytes match the pinned digest of check 10. The process runs as a user other than root, the image's configured user is not root, and the log has no line about missing viewer files.
+   - **With no network.** The same image with `--network none` and `PORT` set to another port, read-only, checked by the same script from a second container that shares only the first one's loopback interface. The service answers everything above on that port, so it needs no network at run time and honors `PORT`.
 7. No generated file is committed outside `docs/images/`: nothing tracked under `dist/` or `build/`, no Python caches or package metadata. Running the build and the tests leaves the checkout unchanged.
 8. Every relative link in Markdown files resolves, to a file and to a heading when it names one, outside the vendored skills in `.agents/`; and `specops next` and `specops dag` parse the plans.
 9. The map viewer loads in headless Chromium from the real service with its pinned files, with no console errors and no request to another host; it draws as many vehicles as the feed has at a fixed weekday 08:00, moves them between updates when the clock runs faster, and draws none at 03:00. Playwright and its Chromium are pinned, and the check is its own job.
@@ -74,12 +77,12 @@ Every pull request and every push to `main` runs these checks. Any failure fails
 
 The checks run as separate jobs in one workflow, `.github/workflows/ci.yml`, so a pull request shows every failure at once. The workflow follows these rules:
 
-- Only GitHub-hosted runners. No secrets.
+- Only GitHub-hosted runners. No secrets beyond the automatic `GITHUB_TOKEN`, which only the publish job uses to write.
 - Read-only permissions (`contents: read`) by default. A job that needs more grants it to itself only.
 - Every third-party action is pinned to a full commit SHA, with its version in a comment. Tool versions are pinned too.
 - A new push to a pull request cancels the run still going for it.
 
-On push to `main`, CI also publishes the container image tagged with the commit SHA and `main`.
+On push to `main`, CI also publishes the container image, in its own job that runs only then and only after every check has passed. It pushes the image that check 6 built and tested, unchanged, not a rebuild. It is the only job with `packages: write`. Pull requests build and test the image but never push it.
 
 ## Container and hosting
 
@@ -87,10 +90,17 @@ The service must need nothing beyond a container runtime and plain HTTP:
 
 - One image, one process, listening for plain HTTP on the port in the `PORT` environment variable, default `8080`. TLS is terminated outside it. Outside a container, `null-island serve` listens on `127.0.0.1` unless `--host` says otherwise; the image passes `--host 0.0.0.0`.
 - No required environment variables, volumes, databases, queues or network calls. Everything it serves is in the image: the image build runs `null-island viewer-assets`, so the viewer's pinned third-party files are fetched once, when the image is built, and never at run time.
-- Runs as a non-root user and works with a read-only root filesystem.
+- Runs as a non-root user and works with a read-only root filesystem, with no tmpfs and no volume. Nothing is written at run time: the service builds the schedule and the GTFS zip in memory, the viewer's files are in the image, and Python's bytecode is compiled when the image is built.
 - `GET /healthz` answers 200 when the process can serve.
 - Any number of replicas give identical answers to identical requests.
 - Logs one line per request to standard output.
+
+The image is published to the GitHub Container Registry as `ghcr.io/jarvusinnovations/null-island`, public, for `linux/amd64`, with two tags:
+
+- the full 40-character commit SHA of the `main` commit it was built from, which never moves;
+- `main`, which moves to the newest published `main` commit.
+
+The image's base is pinned by digest. It carries the OCI labels `org.opencontainers.image.source` (this repo), `licenses` (`Apache-2.0`), `revision` (the commit SHA) and `description`. It has no `HEALTHCHECK`: whatever runs it probes `/healthz`.
 
 The maintainer runs the always-on instance in a Kubernetes cluster it operates. Nothing in this repo may depend on that cluster: no cluster-specific manifests, annotations, secrets or service names are required to run the image. Deployment manifests for a particular cluster live outside this repo.
 
