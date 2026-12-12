@@ -287,7 +287,7 @@ class Service:
         return JSONResponse({"feed_version": self.feed_version, "service_version": self.service_version,
                              "profile": profile.canonical, "profile_source": source, "seed": seed,
                              "default_profile": profiles.DEFAULT, "profiles": sorted(profiles.NAMED),
-                             "factors": sorted(profiles.FACTORS)},
+                             "factors": sorted(profiles.FACTORS), "named_profiles": profiles.definitions()},
                             headers=produced_by(profile, source, seed))
 
     async def healthz_handler(self, request):
