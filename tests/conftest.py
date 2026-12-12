@@ -84,6 +84,11 @@ class WorldCopy:
         os.remove(self.path(rel))
 
 
+def pytest_addoption(parser):
+    parser.addoption("--gtfs-validator", action="store_true",
+                     help="also run the pinned GTFS validator on the built feed (needs Docker or GTFS_VALIDATOR_JAR)")
+
+
 @pytest.fixture
 def w(tmp_path):
     root = tmp_path / "repo"
