@@ -19,7 +19,7 @@ from google.transit import gtfs_realtime_pb2 as rt
 from starlette.testclient import TestClient
 
 from conftest import REPO
-from null_island import gtfs, realtime, service, world
+from null_island import gtfs, profiles, realtime, service, world
 
 AT = "2027-03-01T07:30:00Z"
 AT_S = calendar.timegm((2027, 3, 1, 7, 30, 0))
@@ -109,7 +109,8 @@ def test_files_are_the_build_byte_for_byte(client):
 def test_version(client, svc):
     body = client.get("/version").json()
     assert body == {"feed_version": gtfs.feed_version(REPO), "service_version": svc.service_version,
-                    "scenarios": ["baseline"]}
+                    "profile": "baseline", "profile_source": "default", "seed": 0, "default_profile": "baseline",
+                    "profiles": ["baseline"], "factors": []}
 
 
 def test_not_found_and_method_not_allowed(client):
@@ -125,10 +126,153 @@ def test_not_found_and_method_not_allowed(client):
             assert r.headers["access-control-allow-origin"] == "*"
 
 
-def test_unknown_scenario(client):
-    r = client.get("/gtfs-rt/vehicle-positions", params={"scenario": "storm", "at": AT})
-    assert r.status_code == 404 and r.json()["error"] == "unknown_scenario"
+def test_unknown_profile(client):
+    r = client.get("/gtfs-rt/vehicle-positions", params={"profile": "storm", "at": AT})
+    assert r.status_code == 400
+    assert r.json() == {"error": "unknown_factor", "parameter": "profile", "source": "query", "name": "storm",
+                        "message": "no profile or factor named storm", "profiles": ["baseline"], "factors": []}
     assert r.headers["access-control-allow-origin"] == "*"
+
+
+# -- choosing the profile
+
+
+def cookie(value):
+    return {"Cookie": f"{service.COOKIE}={value}"}
+
+
+def test_profile_by_query_prefix_cookie_and_default(client):
+    plain = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
+    for path, kw, source in (
+        ("/gtfs-rt/vehicle-positions", {"params": {"at": AT, "profile": "baseline"}}, "query"),
+        ("/p/baseline/gtfs-rt/vehicle-positions", {"params": {"at": AT}}, "path"),
+        ("/gtfs-rt/vehicle-positions", {"params": {"at": AT}, "headers": cookie("baseline")}, "cookie"),
+        ("/gtfs-rt/vehicle-positions", {"params": {"at": AT}}, "default"),
+    ):
+        r = client.get(path, **kw)
+        assert r.status_code == 200 and r.content == plain.content, source
+        assert r.headers["null-island-profile"] == "baseline", source
+        assert r.headers["null-island-profile-source"] == source
+        assert r.headers["null-island-seed"] == "0"
+    r = client.get("/p/baseline/gtfs-rt/trip-updates", params={"at": AT, "seed": "17", "format": "json"})
+    assert r.headers["null-island-seed"] == "17" and r.headers["content-type"] == "application/json"
+    assert r.content == client.get("/gtfs-rt/trip-updates", params={"at": AT, "format": "json"}).content
+
+
+def test_every_profiled_path_under_the_prefix(client):
+    for path in (*RT, "/version"):
+        r = client.get("/p/baseline" + path, params={"at": AT})
+        assert r.status_code == 200, path
+        assert r.headers["null-island-profile-source"] == "path"
+        h = client.head("/p/baseline" + path, params={"at": AT})
+        assert h.status_code == 200 and h.headers["null-island-profile"] == "baseline"
+
+
+def test_files_under_the_prefix_are_the_same(client):
+    for path in ("/gtfs/schedule.zip", "/world/map.geojson", "/world/alignments.geojson"):
+        plain, prefixed = client.get(path), client.get("/p/baseline" + path)
+        assert prefixed.status_code == 200 and prefixed.content == plain.content, path
+        for h in ("etag", "cache-control", "content-type"):
+            assert prefixed.headers[h] == plain.headers[h], (path, h)
+        assert "null-island-profile" not in prefixed.headers and "vary" not in prefixed.headers
+        # The profile is checked there too, and otherwise ignored.
+        r = client.get("/p/storm" + path)
+        assert r.status_code == 400 and r.json()["error"] == "unknown_factor" and r.json()["source"] == "path"
+        bad(client.get("/p/Baseline" + path), "profile")
+        # No query parameter or cookie is read there.
+        assert client.get(path, params={"profile": "storm"}).status_code == 200
+        assert client.get(path, headers=cookie("storm")).status_code == 200
+    assert client.get("/p/baseline/world/other.geojson").status_code == 404
+
+
+def test_paths_not_under_the_prefix(client):
+    for path in ("/p/baseline/healthz", "/p/baseline/", "/p/baseline/nope", "/p/baseline", "/p//gtfs-rt/alerts",
+                 "/p/storm/nope"):
+        r = client.get(path)
+        assert r.status_code == 404 and r.json() == {"error": "not_found"}, path
+
+
+def test_prefix_and_query_together_are_a_400(client):
+    for value in ("baseline", "storm"):
+        r = client.get("/p/baseline/gtfs-rt/alerts", params={"at": AT, "profile": value})
+        bad(r, "profile")
+        assert r.json()["source"] == "path"
+    bad(client.get("/p/baseline/version", params={"profile": "baseline"}), "profile")
+
+
+def test_the_prefix_is_percent_decoded(client):
+    r = client.get("/p/storm%2Cbaseline/gtfs-rt/alerts", params={"at": AT})
+    assert r.status_code == 400 and r.json()["name"] == "storm"
+    assert client.get("/p/baselin%65/gtfs-rt/alerts", params={"at": AT}).headers["null-island-profile"] == "baseline"
+
+
+def test_profile_errors(client):
+    for value in ("", "Baseline", "baseline,storm", "baseline:seed=1", "a,,b", "x" * 257):
+        r = client.get("/gtfs-rt/alerts", params={"at": AT, "profile": value})
+        bad(r, "profile")
+        assert r.json()["source"] == "query"
+    bad(client.get("/gtfs-rt/alerts?profile=baseline&profile=baseline&at=" + AT), "profile")
+    r = client.get("/gtfs-rt/alerts", params={"at": AT, "profile": "dwell-scatter,signal-delays"})
+    assert r.status_code == 400 and r.json()["error"] == "unknown_factor" and r.json()["name"] == "dwell-scatter"
+
+
+def test_the_cookie_only_fills_a_gap(client):
+    # An explicit profile wins and the cookie is not even checked.
+    for path, params in (("/gtfs-rt/alerts", {"at": AT, "profile": "baseline"}),
+                         ("/p/baseline/gtfs-rt/alerts", {"at": AT})):
+        r = client.get(path, params=params, headers=cookie("storm"))
+        assert r.status_code == 200 and r.headers["null-island-profile-source"] in ("query", "path")
+    r = client.get("/gtfs-rt/alerts", params={"at": AT}, headers=cookie("storm"))
+    assert r.status_code == 400 and r.json()["source"] == "cookie" and r.json()["name"] == "storm"
+    bad(client.get("/gtfs-rt/alerts", params={"at": AT}, headers=cookie("Baseline")), "profile")
+    # The value is percent-decoded.
+    r = client.get("/gtfs-rt/alerts", params={"at": AT}, headers=cookie("storm%2Cbaseline"))
+    assert r.status_code == 400 and r.json()["name"] == "storm"
+    # Other cookies are not the profile.
+    r = client.get("/gtfs-rt/alerts", params={"at": AT}, headers={"Cookie": "other=storm"})
+    assert r.headers["null-island-profile-source"] == "default"
+
+
+def test_caching_by_where_the_profile_came_from(client, svc):
+    v = f"{svc.feed_version}-{svc.service_version}"
+    explicit = client.get("/p/baseline/gtfs-rt/vehicle-positions", params={"at": AT, "seed": "3"})
+    assert explicit.headers["cache-control"] == "public, max-age=86400" and "vary" not in explicit.headers
+    assert explicit.headers["etag"] == f'"{v}-vehicle-positions-baseline-3-pb-{AT_S}"'
+    query = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "profile": "baseline"})
+    assert query.headers["cache-control"] == "public, max-age=86400" and "vary" not in query.headers
+    default = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
+    assert default.headers["cache-control"] == "public, max-age=86400" and default.headers["vary"] == "Cookie"
+    assert default.headers["etag"] == f'"{v}-vehicle-positions-baseline-0-pb-{AT_S}"'
+    cooked = client.get("/gtfs-rt/vehicle-positions", params={"at": AT}, headers=cookie("baseline"))
+    assert cooked.headers["cache-control"] == "private, max-age=86400" and cooked.headers["vary"] == "Cookie"
+    assert cooked.headers["etag"] == default.headers["etag"]
+    svc.clock.ns = int((AT_S + 1.2) * 1e9)
+    now = client.get("/gtfs-rt/alerts", headers=cookie("baseline"))
+    assert now.headers["cache-control"] == "private, max-age=3" and "etag" not in now.headers
+
+
+def test_version_reports_the_profile(client):
+    body = client.get("/p/baseline/version", params={"seed": "9"}).json()
+    assert (body["profile"], body["profile_source"], body["seed"]) == ("baseline", "path", 9)
+    r = client.get("/version", headers=cookie("baseline"))
+    assert r.json()["profile_source"] == "cookie" and r.headers["vary"] == "Cookie"
+    assert r.headers["null-island-profile"] == "baseline" and r.headers["null-island-seed"] == "0"
+    r = client.get("/version", params={"profile": "baseline", "at": "ignored"})
+    assert r.json()["profile_source"] == "query" and "vary" not in r.headers and "cache-control" not in r.headers
+    bad(client.get("/version", params={"seed": "x"}), "seed")
+    assert client.get("/version", params={"profile": "storm"}).json()["error"] == "unknown_factor"
+
+
+def test_cors_exposes_what_produced_the_response(client):
+    for path in ("/gtfs-rt/alerts", "/version", "/healthz", "/nope"):
+        r = client.get(path)
+        assert r.headers["access-control-expose-headers"] == (
+            "ETag, Null-Island-Profile, Null-Island-Profile-Source, Null-Island-Seed"), path
+
+
+def test_scenario_is_not_a_parameter(client):
+    r = client.get("/gtfs-rt/vehicle-positions", params={"scenario": "storm", "at": AT})
+    assert r.status_code == 200 and r.headers["null-island-profile"] == "baseline"
 
 
 def test_json_format(client):
@@ -202,8 +346,10 @@ def test_repeated_and_unknown_parameters(client):
 def test_check_order(client):
     bad(client.get("/gtfs-rt/alerts", params={"at": "x", "seed": "x", "format": "x"}), "at")
     bad(client.get("/gtfs-rt/alerts", params={"seed": "x", "format": "x"}), "seed")
-    r = client.get("/gtfs-rt/alerts", params={"scenario": "storm", "seed": "x"})
-    assert r.status_code == 404
+    r = client.get("/gtfs-rt/alerts", params={"profile": "storm", "seed": "x"})
+    assert r.status_code == 400 and r.json()["error"] == "unknown_factor"
+    bad(client.get("/gtfs-rt/alerts", params={"at": "x", "profile": "storm"}), "at")
+    bad(client.get("/gtfs-rt/alerts", params={"profile": "Baseline", "seed": "x"}), "profile")
 
 
 def test_calendar_range(client, svc):

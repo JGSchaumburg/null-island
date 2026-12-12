@@ -10,14 +10,14 @@ The project publishes realistic GTFS Schedule and GTFS Realtime feeds for SimTA,
 
 These are named so the design leaves room for them. Each is out of scope for the first specs and needs its own spec before it is built:
 
-- disruption scenarios (delays, cancellations, detours, service alerts)
+- disruption factors (delays, cancellations, detours, service alerts), chosen through [profiles](behaviors/determinism.md#profiles)
 - station pathways
 - fares
 - ridership and passenger events
 - demand-response service
 - an OpenStreetMap export
 - a ferry as a fourth mode
-- daylight-saving scenarios
+- daylight-saving time, which would change the schedule feed and so is a change to the world, never a profile
 - operational feeds (TODS, TIDES) with non-revenue movement and depots
 
 ## How to read the principles
@@ -34,11 +34,11 @@ The base map, the transit network and the service definition are data files in t
 
 ## Deterministic
 
-The state of the system is a pure function of time, scenario and seed, for a given build. Any moment can be reproduced exactly and asked for directly, at any speed, without replaying earlier moments. No output depends on wall-clock time except through the time it was asked for, and nothing depends on hidden state, request order or randomness without a seed. See [determinism](behaviors/determinism.md).
+The state of the system is a pure function of time, profile and seed, for a given build. Any moment can be reproduced exactly and asked for directly, at any speed, without replaying earlier moments. No output depends on wall-clock time except through the time it was asked for, and nothing depends on hidden state, request order or randomness without a seed. Every random number is computed from a key naming what it is about, never taken from a stream. See [determinism](behaviors/determinism.md).
 
 ## Perfect first
 
-The baseline runs exactly on schedule: every vehicle departs and arrives at its scheduled second. Disruptions come later as named scenarios driven by a pinned seed. Never add noise to the baseline to make it look real.
+The `baseline` profile runs exactly on schedule: every vehicle departs and arrives at its scheduled second. Disruptions come later as factors, enabled by profiles and driven by a pinned seed. Never add noise to the baseline to make it look real.
 
 ## OpenStreetMap vocabulary
 
@@ -46,8 +46,8 @@ Map features carry the tags OpenStreetMap uses for the same thing, so an OSM exp
 
 ## Display only
 
-The map shows the city and its vehicles. It offers no player interaction: nobody can place, move, delay or control anything in the world from a client. A viewer may move the camera and choose the time it looks at. That is all.
+The map shows the city and its vehicles. It offers no player interaction: nobody can place, move, delay or control anything in the world from a client. A viewer may move the camera and choose the time and the profile it looks at. That is all. A profile chooses how the one world's service is reported; it changes nothing in the world.
 
 ## Legible over realistic
 
-When realism and legibility conflict, legibility wins. A person should be able to look at any stop, trip or vehicle in the data and find it on the map, and predict the schedule from the service definition. Prefer round numbers, readable ids, regular headways and simple motion over detail that only makes the system harder to reason about. Realism enters through scenarios, not through the base.
+When realism and legibility conflict, legibility wins. A person should be able to look at any stop, trip or vehicle in the data and find it on the map, and predict the schedule from the service definition. Prefer round numbers, readable ids, regular headways and simple motion over detail that only makes the system harder to reason about. Realism enters through profiles, not through the base.

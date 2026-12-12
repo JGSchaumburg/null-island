@@ -23,7 +23,7 @@ from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
 from conftest import REPO
-from null_island import gtfs, realtime, schedule, world
+from null_island import gtfs, profiles, realtime, schedule, world
 
 M = 111_320
 STOPPED_AT = rt.VehiclePosition.STOPPED_AT
@@ -473,7 +473,8 @@ def test_the_seed_does_not_change_the_baseline(model):
     t = ts("2027-03-01T08:00:00")
     for name in realtime.FEEDS:
         assert realtime.feed(model, name, t, seed=0) == realtime.feed(model, name, t, seed=4294967295)
-    with pytest.raises(realtime.UnknownScenario):
+        assert realtime.feed(model, name, t, "baseline", 7) == realtime.feed(model, name, t, profiles.BASELINE)
+    with pytest.raises(profiles.UnknownName):
         model.state(t, "storm")
 
 

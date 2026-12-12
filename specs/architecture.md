@@ -24,7 +24,8 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `tools/gtfs-validator/` | Source | The script that runs the pinned GTFS validator on a built zip, the gate it applies to the report, and the allowlist of accepted notice codes, `allowed-notices.txt` ([feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate)). |
 | `tools/check_links.py` | Source | Checks that every relative link in the repo's Markdown files resolves. |
 | `.github/workflows/` | Source | The CI workflow, `ci.yml` ([Continuous integration](#continuous-integration)). |
-| `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model and `t`; and the HTTP service over it, run by `null-island serve`. |
+| `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model, `t`, the profile and the seed; and the HTTP service over it, run by `null-island serve`. |
+| `src/null_island/profiles.py`, `src/null_island/keyed_random.py` | Source | Profile strings: grammar, canonical form and the registry of factors ([determinism](behaviors/determinism.md#profiles)); and the reference for keyed random draws ([determinism](behaviors/determinism.md#randomness-is-keyed-never-sequential)). |
 | `Dockerfile` | Source | The service image ([Container and hosting](#container-and-hosting)). |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `prototypes/` | Source, temporary | Throwaway pages that answer one question with a measurement. `prototypes/motion/` is the [motion prototype](../plans/motion-prototype.md). Never served by the service or shipped. |

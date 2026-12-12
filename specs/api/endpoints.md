@@ -13,8 +13,19 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 | `/gtfs-rt/alerts` | `application/x-protobuf` | Alerts |
 | `/world/map.geojson` | `application/geo+json` | The base map file from the build, byte for byte |
 | `/world/alignments.geojson` | `application/geo+json` | The line and route alignments file from the build, byte for byte |
-| `/version` | `application/json` | `{"feed_version": string, "service_version": string, "scenarios": [string]}`. `service_version` is the version of the `null-island` package. |
+| `/version` | `application/json` | What would answer a realtime request with the same profile and seed ([below](#version)) |
 | `/healthz` | `text/plain` | `ok` |
+
+The three `/gtfs-rt/` paths and `/version` are the **profiled endpoints**: what they answer depends on the [profile](../behaviors/determinism.md#profiles) and the seed.
+
+### The profile prefix
+
+Every path in the table except `/`, `/viewer/` and `/healthz` is also served under a profile prefix, `/p/<profile>`, for example `/p/baseline/gtfs-rt/vehicle-positions`. The prefix gives every profile a base URL that a consumer can store and append paths to, for a consumer that keeps a bare URL and cannot add query parameters.
+
+- `<profile>` is one path segment, percent-decoded once, then read by the [profile grammar](../behaviors/determinism.md#grammar). `/p/dwell-scatter%2Csignal-delays/...` and `/p/dwell-scatter,signal-delays/...` are the same request.
+- Under the prefix, a profiled endpoint answers for that profile.
+- Under the prefix, `/gtfs/schedule.zip` and `/world/` answer exactly what they answer without it: the same bytes and the same headers, because no profile changes them. The profile is still checked, and a bad one is a `400`, so a stored base URL with a typo fails at once rather than pairing a good schedule with a realtime feed that fails.
+- A path under the prefix that is not in the table is a `404`.
 
 ## Request
 
@@ -31,8 +42,8 @@ The three `/gtfs-rt/` paths accept these query parameters. They decide the simul
 | `at` | ISO 8601 instant with `Z` or an offset (fractions of a second allowed), or whole Unix seconds | The simulated time at the real instant `from`. Without `speed`, the simulated time itself. |
 | `from` | Same forms as `at` | A real instant that anchors a sped-up clock. Required when `speed` is given. |
 | `speed` | Decimal, 0 to 1000 | Simulated seconds per real second. |
-| `scenario` | Name | Default `baseline`. |
-| `seed` | Integer, 0 to 4294967295 | Default: the scenario's pinned seed. |
+| `profile` | A profile string ([grammar](../behaviors/determinism.md#grammar)) | See [choosing the profile](#choosing-the-profile). |
+| `seed` | Integer, 0 to 4294967295 | Default: the profile's pinned seed. |
 
 With `now` the server's wall clock when the request arrives:
 
@@ -48,43 +59,94 @@ More rules:
 
 - `from` without `speed` is a `400`: it would have no effect, and a URL should not carry a parameter that does nothing.
 - A parameter given twice is a `400`. Unknown parameters are ignored.
-- Parameters are checked in the order `at`, `from`, `speed`, `scenario`, `seed`, `format`, then the calendar range, and the first failure is the one reported.
+- Parameters are checked in the order `at`, `from`, `speed`, `profile` (wherever it came from), `seed`, `format`, then the calendar range, and the first failure is the one reported.
 - The calendar range runs from 00:00:00Z on the feed's `feed_start_date` up to, not including, 00:00:00Z on the day after its `feed_end_date`. It applies to the simulated time after rounding, whichever parameters produced it; a time outside it is reported against `at`.
 
 A demo at ten times speed starting from 07:30 sets `from` to the real time the demo starts and keeps the same URL: `?at=2027-03-01T07:30:00Z&from=<start>&speed=10`. Every client with that URL sees the same moment, and any replica answers it.
+
+### Choosing the profile
+
+A profiled endpoint takes its profile from the first of these that the request has:
+
+1. **The query parameter**, `profile=`. Example: `/gtfs-rt/vehicle-positions?profile=baseline`.
+2. **The path prefix**, `/p/<profile>`. Example: `/p/baseline/gtfs-rt/vehicle-positions`.
+3. **The cookie** `null-island-profile`, whose value is the profile string percent-encoded (as JavaScript's `encodeURIComponent` writes it, so `,` is `%2C`). Example: `Cookie: null-island-profile=baseline`.
+4. Otherwise, the [default profile](../behaviors/determinism.md#profiles).
+
+The query parameter and the prefix are **explicit**: they are in the URL. A request that gives both is a `400`, even when they agree. A URL that names its profile twice is ambiguous to the person reading it, and, as with `from` without `speed`, a URL should not carry a part that does nothing.
+
+The cookie is read only when the URL names no profile, and never overrides it. It is meant for the map viewer in a browser, which can remember a profile for its own page without rewriting every URL. The service never sets a cookie. Since every response carries `Access-Control-Allow-Origin: *`, browsers send no cookie on cross-origin requests, so the cookie only reaches the service from pages it serves itself.
+
+The seed is taken only from the `seed` query parameter, or is the profile's pinned seed.
+
+`/gtfs/schedule.zip` and `/world/` take no parameters. A `profile` query parameter there is ignored like any unknown parameter, and the cookie is not read.
+
+### Version
+
+`/version` takes `profile` and `seed` as the realtime paths do (query, prefix or cookie for the profile), checked in that order, and ignores other parameters. Its body:
+
+| Field | Type | Value |
+|---|---|---|
+| `feed_version` | string | The schedule's `feed_version` |
+| `service_version` | string | The version of the `null-island` package |
+| `profile` | string | The resolved profile, in canonical form |
+| `profile_source` | string | `query`, `path`, `cookie` or `default` |
+| `seed` | integer | The resolved seed |
+| `default_profile` | string | The default profile |
+| `profiles` | [string] | The named profiles, sorted |
+| `factors` | [string] | The factors this build knows, sorted. Empty until the first is built. |
 
 ## Response
 
 - `200` with the body above.
 - `400` with `application/json` `{"error": "bad_parameter", "parameter": name, "message": text}` when a parameter is malformed or out of range, when `speed` is given without `from`, or when `at` falls outside the calendar range.
-- `404` with `{"error": "unknown_scenario", ...}` for an unknown scenario, and `{"error": "not_found"}` for an unknown path.
+- `400` with `{"error": "bad_parameter", "parameter": "profile", "source": source, "message": text}` when the profile breaks the [grammar](../behaviors/determinism.md#grammar) or its rules, or is given both in the query and in the path. `source` is `query`, `path` or `cookie`, whichever held the bad profile.
+- `400` with `{"error": "unknown_factor", "parameter": "profile", "source": source, "name": name, "message": text, "profiles": [string], "factors": [string]}` when the profile names something that is neither a named profile nor a known factor. `profiles` and `factors` list what this build knows, as in `/version`.
+- `404` with `{"error": "not_found"}` for an unknown path.
 - `405` with `{"error": "method_not_allowed"}` and `Allow: GET, HEAD` for any method other than `GET` and `HEAD`, on any path.
 
-Every response carries `Access-Control-Allow-Origin: *`.
+Every response carries `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers: ETag, Null-Island-Profile, Null-Island-Profile-Source, Null-Island-Seed`, so a page on another origin can read what produced a response.
+
+### What produced the response
+
+Every `200` from a profiled endpoint carries:
+
+| Header | Value |
+|---|---|
+| `Null-Island-Profile` | The resolved profile, in canonical form |
+| `Null-Island-Profile-Source` | `query`, `path`, `cookie` or `default` |
+| `Null-Island-Seed` | The resolved seed, in decimal |
+
+So any response can be reproduced from its URL and these headers, whatever chose the profile.
 
 ## Notes
 
 ### Caching
 
 - `/gtfs-rt/` responses whose time depends on `now` carry `Cache-Control: public, max-age=<s>`, where `<s>` is the whole number of real seconds until the next update step (the simulated seconds to it divided by the speed, which is 1 without `speed`), rounded down, at least 0.
-- `/gtfs-rt/` responses for a fixed `at` without `speed`, or with `speed=0`, never change for a build and carry `Cache-Control: public, max-age=86400` and an `ETag` made from the feed version, the parameters and `t`: `"<feed_version>-<service_version>-<feed>-<scenario>-<seed>-<format>-<t>"`, where `<feed>` is the last part of the path and `<format>` is `pb` or `json`. The service version is in it because a new build of the code with the same world can answer differently.
+- `/gtfs-rt/` responses for a fixed `at` without `speed`, or with `speed=0`, never change for a build and carry `Cache-Control: public, max-age=86400` and an `ETag` made from the feed version, the parameters and `t`: `"<feed_version>-<service_version>-<feed>-<profile>-<seed>-<format>-<t>"`, where `<feed>` is the last part of the path, `<profile>` the resolved profile in canonical form, `<seed>` the resolved seed and `<format>` `pb` or `json`. The service version is in it because a new build of the code with the same world can answer differently.
+- A response with an explicit profile (query or prefix) is cached by the rules above and nothing else: the prefix and the query parameter are part of the URL that caches key on.
+- A profiled response without an explicit profile could differ by the cookie, so it carries `Vary: Cookie`. When the cookie chose the profile, its `Cache-Control` is `private` in place of `public`, with the same `max-age`, so no shared cache keeps it. When no cookie was sent and the default profile answered, it stays `public`: a shared cache keys it on the absent cookie through `Vary`.
+- `/version` carries no `Cache-Control`, and carries `Vary: Cookie` when the URL names no profile.
 - `/gtfs/schedule.zip` and `/world/` files carry an `ETag` of the feed version and `Cache-Control: public, max-age=300`.
 
 ### Statelessness
 
-Any replica answers any request the same way. The service holds no sessions, writes nothing and calls nothing. Every request is computed from the build data in the image, the parameters and, when needed, `now`.
+Any replica answers any request the same way. The service holds no sessions, writes nothing and calls nothing. Every request is computed from the build data in the image, the URL, the profile cookie when the URL names no profile, and, when needed, `now`.
 
 ## Principles
 
 **Inherited**
-- [Deterministic](../principles.md#deterministic): the clock enters only as `now` in the table above; everything else is in the URL.
-- [Display only](../principles.md#display-only): nothing here changes the world. Choosing a time is the only control a client has.
+- [Deterministic](../principles.md#deterministic): the clock enters only as `now` in the table above; everything else is in the URL, or for the profile alone in the cookie, and the response headers say which.
+- [Display only](../principles.md#display-only): nothing here changes the world. Choosing a time and a profile is the only control a client has, and a profile changes only what the realtime feeds report.
 
 **Local**
-- **The URL is the session.** Everything that makes two clients see the same moment is in the query string. Never add server-side sessions or cookies to make a demo work.
+- **The URL is the session.** Everything that makes two clients see the same moment can be in the URL, and a URL that names its profile is answered the same with or without any cookie. The one cookie the service reads is a client's own remembered choice of profile, used only when the URL names none and always reported back in the headers. Never add server-side sessions, never set a cookie from the service, and never let a cookie override the URL.
 
 ## Open questions
 
 1. The upper bound of `speed`, and whether negative speeds (time running backward) are useful for demos.
 2. Whether the realtime paths should also accept the `.pb` suffix that some consumers expect.
 3. Whether `/world/` should serve the source files or a build product tuned for the viewer, if the viewer needs one.
+4. Whether `/p/<profile>/` should also serve the map viewer, so a viewer link can carry its profile in the path. The [map viewer spec](../screens/map-viewer.md) decides.
+5. Whether the cookie should also be able to carry a seed.

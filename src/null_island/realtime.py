@@ -1,8 +1,8 @@
 """The realtime state of SimTA at a moment, and the three GTFS Realtime feeds that report it.
 
 The rules are in specs/feeds/gtfs-realtime.md and specs/behaviors/determinism.md. The state is a pure
-function of the schedule model (null_island.schedule), the effective time `t`, the scenario and the
-seed. Nothing here reads the clock, does I/O or keeps state between calls: the same inputs give the
+function of the schedule model (null_island.schedule), the effective time `t`, the profile
+(null_island.profiles) and the seed. Nothing here reads the clock, does I/O or keeps state between calls: the same inputs give the
 same bytes, in any order, on any machine.
 
     from null_island import realtime, schedule, world
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
-from . import schedule
+from . import profiles, schedule
 
 STEP = 5                  # the update step, in seconds (specs/feeds/gtfs-realtime.md#common-to-all-three-feeds)
 WINDOW = 3600             # TripUpdates reports trips that start no more than this many seconds after t
@@ -33,8 +33,7 @@ PARKED = "parked"                   # waiting for its next trip, after a long ga
 OUT_OF_SERVICE = "out_of_service"   # before its block's pull-out or after its last arrival
 IN_SERVICE = (ON_TRIP, TURNAROUND, PULLING_OUT)
 DAY = 86400
-SCENARIOS = {"baseline": 0}   # scenario name -> pinned seed (specs/behaviors/determinism.md#the-baseline)
-SEED_MAX = 2**32 - 1
+SEED_MAX = profiles.SEED_MAX
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 EPOCH = datetime.date(1970, 1, 1).toordinal()
 
@@ -110,10 +109,6 @@ class State:
     trips: tuple          # Prediction, sorted by entity id
 
 
-class UnknownScenario(ValueError):
-    pass
-
-
 def _published(d):
     """Metres with one decimal, as stop_times.txt writes them, back as a number."""
     return float(f"{d:.1f}")
@@ -186,13 +181,17 @@ class Model:
 
     # -- the state
 
-    def state(self, t, scenario="baseline", seed=None):
-        """The state of SimTA at the effective time t (specs/behaviors/determinism.md)."""
-        if scenario not in SCENARIOS:
-            raise UnknownScenario(scenario)
+    def state(self, t, profile="baseline", seed=None):
+        """The state of SimTA at the effective time t (specs/behaviors/determinism.md).
+
+        profile is a profiles.Profile or a profile string. Only profiles with no factors exist yet; they
+        make no draws and so ignore the seed."""
+        if isinstance(profile, str):
+            profile = profiles.parse(profile)
+        if profile.factors:
+            raise NotImplementedError(f"no disruption factor is built yet: {profile.canonical}")
         if t % STEP:
             raise ValueError(f"t={t} is not a multiple of the update step")
-        # baseline ignores the seed.
         vehicles, trips, on = [], {}, {}
         for date, s, sid in self.dates(t):
             for block in self.blocks.get(sid, ()):
@@ -363,6 +362,6 @@ def encode(msg, fmt="pb"):
     return msg.SerializeToString(deterministic=True)
 
 
-def feed(model, name, t, scenario="baseline", seed=None, fmt="pb"):
+def feed(model, name, t, profile="baseline", seed=None, fmt="pb"):
     """The bytes of one feed at effective time t: the pure function the service calls."""
-    return encode(FEEDS[name](model, model.state(t, scenario, seed)), fmt)
+    return encode(FEEDS[name](model, model.state(t, profile, seed)), fmt)

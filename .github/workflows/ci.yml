@@ -193,6 +193,24 @@ jobs:
             echo "$code $path"
             case "$code" in 200*) ;; *) echo "::error::$path answered $code"; status=1 ;; esac
           done
+          # The profile by path prefix, query and cookie: the same bytes, and headers that say what produced them.
+          base="http://127.0.0.1:8080"
+          curl -fs -D "$RUNNER_TEMP/h-path" -o "$RUNNER_TEMP/b-path" "$base/p/baseline/gtfs-rt/vehicle-positions?at=$at" || status=1
+          curl -fs -D "$RUNNER_TEMP/h-query" -o "$RUNNER_TEMP/b-query" "$base/gtfs-rt/vehicle-positions?at=$at&profile=baseline" || status=1
+          curl -fs -D "$RUNNER_TEMP/h-cookie" -o "$RUNNER_TEMP/b-cookie" -b "null-island-profile=baseline" "$base/gtfs-rt/vehicle-positions?at=$at" || status=1
+          cat "$RUNNER_TEMP/h-path"
+          for source in path query cookie; do
+            h="$RUNNER_TEMP/h-$source"
+            cmp -s "$RUNNER_TEMP/b-$source" "$RUNNER_TEMP/b-path" || { echo "::error::profile by $source gave other bytes"; status=1; }
+            grep -qi '^null-island-profile: baseline' "$h" || { echo "::error::no Null-Island-Profile by $source"; status=1; }
+            grep -qi "^null-island-profile-source: $source" "$h" || { echo "::error::wrong Null-Island-Profile-Source by $source"; status=1; }
+            grep -qi '^null-island-seed: 0' "$h" || { echo "::error::no Null-Island-Seed by $source"; status=1; }
+          done
+          grep -qi '^cache-control: private' "$RUNNER_TEMP/h-cookie" && grep -qi '^vary: cookie' "$RUNNER_TEMP/h-cookie" \
+            || { echo "::error::a cookie response must be private and vary by cookie"; status=1; }
+          curl -fs "$base/p/baseline/version" | grep -q '"profile_source":"path"' || { echo "::error::/p/baseline/version"; status=1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$base/p/baseline/gtfs-rt/alerts?at=$at&profile=baseline")
+          [ "$code" = 400 ] || { echo "::error::prefix and query together answered $code"; status=1; }
           cat "$RUNNER_TEMP/serve.log"
           exit $status
       - name: Decode the feeds with the JavaScript bindings
