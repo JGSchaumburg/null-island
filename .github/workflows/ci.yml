@@ -187,6 +187,7 @@ jobs:
           now=$(date +%s)
           status=0
           for path in /healthz /version /gtfs/schedule.zip /world/map.geojson /world/alignments.geojson \
+              / /viewer/viewer.js /viewer/buildings.geojson \
               "/gtfs-rt/vehicle-positions?at=$at" "/gtfs-rt/trip-updates?at=$at" "/gtfs-rt/alerts?at=$at" \
               "/gtfs-rt/vehicle-positions?at=$at&format=json" "/gtfs-rt/vehicle-positions?at=$at&from=$now&speed=10"; do
             code=$(curl -s -o "$RUNNER_TEMP/body" -w '%{http_code} %{content_type} %{size_download}' "http://127.0.0.1:8080$path")
@@ -215,6 +216,30 @@ jobs:
           exit $status
       - name: Decode the feeds with the JavaScript bindings
         run: pytest tests/test_realtime.py --gtfs-rt-js -k another_library
+
+  viewer:
+    # Check 9: the map viewer in headless Chromium against the real service, with the pinned viewer
+    # files. Playwright is pinned by the browser extra and installs the Chromium build it was released with.
+    name: Map viewer (headless browser)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: python -m pip install -e '.[dev,browser]'
+      - name: Install Chromium for Playwright
+        run: python -m playwright install --with-deps chromium
+      - name: Fetch and check the viewer's pinned files
+        run: null-island viewer-assets
+      - name: Run the headless check
+        run: pytest tests/test_viewer_browser.py --viewer -s
 
   docs:
     # Check 8 (links, the plans graph) and the half of 7 that says no generated file is committed.
