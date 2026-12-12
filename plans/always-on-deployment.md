@@ -27,7 +27,7 @@ Out:
 
 ## Approach
 
-1. Add image publishing to the CI workflow on `main`.
+1. Add image publishing to the CI workflow, `.github/workflows/ci.yml`, as a job that runs only on push to `main` and grants itself `packages: write`. The workflow keeps `permissions: contents: read` at the top and pins every action to a commit SHA (deferred from [`continuous-integration`](continuous-integration.md)).
 2. Add a CI smoke test that starts the image read-only and calls every endpoint with a fixed `at`.
 3. Document `docker run` with only a port mapping.
 
@@ -37,6 +37,7 @@ Out:
 - [ ] `docker run --read-only -p 8080:8080 <image>` serves every endpoint with status 200 and no other flags.
 - [ ] The image runs as a non-root user.
 - [ ] Nothing in the repo names a particular cluster, namespace or host.
+- [ ] The publish job runs only on push to `main`, is the only job with `packages: write`, and uses only SHA-pinned actions (deferred from [`continuous-integration`](continuous-integration.md)).
 - [ ] The maintainer's always-on instance answers `/healthz` and `/gtfs-rt/vehicle-positions` at a public URL, recorded in Notes.
 
 ## Risks / unknowns
