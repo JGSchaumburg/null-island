@@ -37,7 +37,7 @@ One button, under two minutes, the same table the headless run makes.
 1. On the laptop: `python3 prototypes/motion/serve.py --host 0.0.0.0`. It serves the repo on your network, so do this on a network you trust.
 2. Open the page in the browser you want to measure, full screen or a normal window. For a phone, join the same network and open `http://<laptop address>:8000/prototypes/motion/`. Plug in both devices and close other tabs.
 3. Press **Run benchmark**. It runs the three layers at 100, 300 and 500 vehicles, 9 seconds each after 1.5 seconds of warm-up, over the same scripted camera path: a circle around downtown at pitch 50 that zooms from 13.3 to 15.8 and back and turns 150 degrees. Do not touch the screen while it runs.
-4. When it says Done, press **Copy result JSON**, or read the table. Paste the table below with the device name, browser and date, and the JSON if you can.
+4. When it says Done, press **Download result JSON** or **Copy result JSON**, or read the table. Paste the table below with the device name, browser and date, and the JSON if you can.
 
 What the columns mean: **mean fps** is frames over seconds. **5th pct fps** is the frame rate of the slowest 5 percent of frames (1000 divided by the 95th percentile frame time). **p99 ms** and **max ms** are frame times. **Dropped** counts frame slots missed against the display's own refresh, measured before the run. The JSON adds the median, the worst one-second window, the main-thread time per frame and, for `maplibre-symbols`, how many position updates per second reached the screen.
 

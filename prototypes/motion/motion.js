@@ -700,6 +700,7 @@ async function runBenchmark(presetName) {
   state.bench = presetName;
   $('run').disabled = true;
   $('copy').disabled = true;
+  $('download').disabled = true;
   $('results').innerHTML = '';
   const refreshMs = await estimateRefresh();
   const result = {
@@ -756,9 +757,10 @@ async function runBenchmark(presetName) {
   result.done = true;
   result.finishedAt = new Date().toISOString();
   renderResults(result);
-  $('status').textContent = `Done: ${total} runs. Copy the JSON or the table.`;
+  $('status').textContent = `Done: ${total} runs. Download or copy the JSON, or copy the table.`;
   $('run').disabled = false;
   $('copy').disabled = false;
+  $('download').disabled = false;
   state.bench = null;
   startScene(CFG.approach, CFG.n);
 }
@@ -792,6 +794,19 @@ function fillControls() {
     location.search = q.toString();
   };
   $('run').onclick = () => runBenchmark('quick').catch(benchFailed);
+  // A file download works on any address, plain http included.
+  $('download').onclick = () => {
+    const text = JSON.stringify(window.__benchResult, null, 1);
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `null-island-motion-benchmark-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('status').textContent = 'Downloaded.';
+  };
   // The clipboard API exists only on https and localhost. Anywhere else (a phone
   // opening the page by a plain http address) select the JSON so it can be copied by hand.
   $('copy').onclick = () => {
