@@ -31,7 +31,7 @@ Out:
 
 ## Approach
 
-1. Write the state function as a pure module: input the schedule model and `t`, output vehicles and trip predictions. No clock and no I/O inside it.
+1. Write the state function as a pure module: input the schedule model (`null_island.schedule`, built by [`gtfs-schedule`](gtfs-schedule.md): trips, stop times and block ids) and `t`, output vehicles and trip predictions. No clock and no I/O inside it.
 2. Index trips by service date and time so any `t` is answered without scanning the whole day.
 3. Encode with compiled bindings of the official proto. Sort entities by id.
 4. Put a thin HTTP layer on top that turns parameters into `t`, calls the function, and sets headers.
@@ -45,6 +45,7 @@ Out:
 - [ ] Every vehicle in VehiclePositions has a trip in TripUpdates, and every trip in progress has a vehicle.
 - [ ] Each parameter rule in [endpoints.md](../specs/api/endpoints.md#time-parameters) has a test, including `speed` without `from` giving 400.
 - [ ] Alerts is a valid empty FeedMessage.
+- [ ] The service reads trips and blocks from `null_island.schedule`, the model the GTFS build writes, and does not derive them again (deferred from [`gtfs-schedule`](gtfs-schedule.md)).
 - [ ] The feeds decode with a standard GTFS Realtime library other than the one used to write them.
 - [ ] The image runs with a read-only root filesystem and no environment variables, and `/healthz` answers 200.
 

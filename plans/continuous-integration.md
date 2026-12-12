@@ -28,7 +28,8 @@ Out:
 1. One workflow, one job per check group: world (form and validation), build (twice, compare), GTFS validator (pinned version, Java), docs (links, `specops dag`).
 2. The world job installs the package with `pip install -e '.[dev]'` and runs `null-island validate` and `pytest` (deferred from [`seed-world`](seed-world.md)).
 3. Pin every action and tool version.
-4. Fail on the first error in each job but run all jobs, so one pull request shows every failure at once.
+4. The GTFS validator job builds with `null-island gtfs` and runs `tools/gtfs-validator/run.sh`, which holds the pinned version and runs the validator's container image. Its exit code is the gate, once open question 1 in [gtfs-schedule.md](../specs/feeds/gtfs-schedule.md#open-questions) settles how `point_near_origin` is treated (deferred from [`gtfs-schedule`](gtfs-schedule.md)).
+5. Fail on the first error in each job but run all jobs, so one pull request shows every failure at once.
 
 ## Validation
 
@@ -39,6 +40,7 @@ Out:
 - [ ] A clean pull request passes every job.
 - [ ] The world job runs `null-island validate` and `pytest` (deferred from [`seed-world`](seed-world.md)).
 - [ ] The validator report is downloadable from the run.
+- [ ] The GTFS validator job runs `tools/gtfs-validator/run.sh` on the built zip and fails on any ERROR the spec does not allow (deferred from [`gtfs-schedule`](gtfs-schedule.md)).
 
 ## Risks / unknowns
 
