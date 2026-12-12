@@ -10,6 +10,10 @@ The build, CI, the realtime service (which reads the same trips), the viewer (wh
 
 ## Details
 
+### The build
+
+`null-island gtfs` builds the feed. It reads the working tree like `null-island validate`, runs every rule in [validation.md](../world/validation.md) first and writes nothing if any fails, then writes the zip to `dist/gtfs/schedule.zip` under the repo root (`--out` names another path). The zip's path in `dist/` matches the path it is served at ([endpoints](../api/endpoints.md)).
+
 ### Files
 
 | File | Rows come from |
@@ -24,6 +28,21 @@ The build, CI, the realtime service (which reads the same trips), the viewer (wh
 | `feed_info.txt` | One row, see below |
 
 No other files in the baseline. Not included yet: `frequencies.txt` (trips are listed one by one), `transfers.txt`, `pathways.txt`, `levels.txt`, fares, `calendar_dates.txt`.
+
+### Columns
+
+Each file has exactly these columns, in this order. A field with no value is empty.
+
+| File | Columns |
+|---|---|
+| `agency.txt` | `agency_id`, `agency_name`, `agency_url`, `agency_timezone`, `agency_lang` |
+| `stops.txt` | `stop_id`, `stop_name`, `stop_lat`, `stop_lon`, `location_type`, `parent_station`, `platform_code` |
+| `routes.txt` | `route_id`, `agency_id`, `route_short_name`, `route_long_name`, `route_type`, `route_color`, `route_text_color` |
+| `trips.txt` | `route_id`, `service_id`, `trip_id`, `trip_headsign`, `direction_id`, `block_id`, `shape_id` |
+| `stop_times.txt` | `trip_id`, `arrival_time`, `departure_time`, `stop_id`, `stop_sequence`, `shape_dist_traveled`, `timepoint` |
+| `calendar.txt` | `service_id`, `monday`, `tuesday`, `wednesday`, `thursday`, `friday`, `saturday`, `sunday`, `start_date`, `end_date` |
+| `shapes.txt` | `shape_id`, `shape_pt_lat`, `shape_pt_lon`, `shape_pt_sequence`, `shape_dist_traveled` |
+| `feed_info.txt` | `feed_publisher_name`, `feed_publisher_url`, `feed_lang`, `feed_start_date`, `feed_end_date`, `feed_version`, `feed_contact_url` |
 
 ### agency.txt
 
@@ -66,11 +85,13 @@ No other files in the baseline. Not included yet: `frequencies.txt` (trips are l
 
 ### stop_times.txt
 
-`arrival_time` and `departure_time` from [service.md](../world/service.md#stop-times), `HH:MM:SS`, hours may pass 24. `stop_id` is the platform for stations and the stop for buses. `stop_sequence` counts from 1. `shape_dist_traveled` in metres with one decimal, by [the distance rule](../world/format.md#the-distance-rule). `timepoint=1` on every row.
+`arrival_time` and `departure_time` from [service.md](../world/service.md#stop-times), `HH:MM:SS`, hours may pass 24. `stop_id` is the platform for stations and the stop for buses. `stop_sequence` counts from 1. `shape_dist_traveled` is the stop's position along the trip's shape ([service.md](../world/service.md#stop-times)), in metres with one decimal, by [the distance rule](../world/format.md#the-distance-rule). In direction 1 it is the alignment's length minus the stop's direction 0 position. `timepoint=1` on every row.
 
 ### shapes.txt
 
-Direction 0 uses the alignment's coordinates in order. Direction 1 uses them reversed. `shape_pt_sequence` counts from 1. `shape_dist_traveled` in metres with one decimal.
+Direction 0 uses the alignment's coordinates in order. Direction 1 uses them reversed. `shape_pt_lat` and `shape_pt_lon` are written like stop coordinates. `shape_pt_sequence` counts from 1. `shape_dist_traveled` is the length of the shape up to the point, in metres with one decimal.
+
+"Metres with one decimal" is always written with exactly one digit after the point, `0.0` included, rounded from the exact value.
 
 ### calendar.txt
 
@@ -93,11 +114,11 @@ The feed version depends only on the source, so the same world always has the sa
 
 - CSV in UTF-8 without a byte order mark, LF line endings, header row first, fields quoted only when they contain a comma, quote or line break.
 - Rows sorted by the file's primary key: `stop_id`; `route_id`; `trip_id`; `trip_id` then `stop_sequence`; `service_id`; `shape_id` then `shape_pt_sequence`.
-- Zip entries in the file order of the table above, each with the timestamp 1980-01-01 00:00:00, no extra fields, deflate at a fixed level.
+- Zip entries in the file order of the table above, each with the timestamp 1980-01-01 00:00:00, no extra fields, no directory entries and no comment, made on Unix (`create_system` 3) with mode `0644`, deflate at level 9. The deflate bytes depend on the zlib implementation; the build is byte-identical wherever the same zlib is used.
 
 ### Validator gate
 
-- CI runs MobilityData's canonical GTFS validator, at a version pinned in the repo, on every build.
+- CI runs MobilityData's canonical GTFS validator, at a version pinned in the repo, on every build. The pin is `VERSION` in [`tools/gtfs-validator/run.sh`](../../tools/gtfs-validator/run.sh), which runs it on a built zip, either in the validator's container image or from its release jar.
 - The gate passes when the report has zero notices of severity ERROR.
 - Warnings and infos do not fail the gate. The full report is kept as a CI artifact, and the plan that first passes the gate records the notices it saw.
 - Raising the pinned validator version is its own pull request, so a new notice is never mixed with a world change.
@@ -111,7 +132,7 @@ The feed version depends only on the source, so the same world always has the sa
 
 ## Open questions
 
-1. Points at or near 0, 0 have historically been flagged by GTFS validators as likely errors. The project accepts that for now. When the gate first runs, record exactly what the validator reports for City Hall and nearby stops. If it reports them as errors, decide whether to allow exactly those notice codes through a committed allowlist with the reason, or to ask upstream for a way to mark a deliberate location.
+1. Points at or near 0, 0 are flagged by the validator as errors. **The gate passes except notice `point_near_origin`.** The first run (validator 9.0.1, the seed world, plan [`gtfs-schedule`](../../plans/gtfs-schedule.md)) reported 300 `point_near_origin` notices, severity ERROR: one for every row of `stops.txt` (147) and every row of `shapes.txt` (153). The rule flags any point within 1 degree of 0, 0 on both axes, so it covers the whole island, not just City Hall. It was the only ERROR; the only other notice was `service_extends_far_in_the_future` (INFO, 2). Still to decide: allow exactly `point_near_origin` through a committed allowlist with the reason, or ask upstream for a way to mark a deliberate location. Until then the gate is not green.
 2. Whether slashes in GTFS ids cause trouble for common consumers. They are valid GTFS; the question is whether to keep them as a deliberate test of consumers or to map them to another character.
 3. Whether interchanges should be linked in `transfers.txt` once the interchange question in [transit-network.md](../world/transit-network.md#open-questions) is settled.
 4. Whether `feed_version` should also carry a human-readable date or release number.

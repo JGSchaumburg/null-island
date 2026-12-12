@@ -61,6 +61,11 @@ The layout is specified in [specs/world/format.md](specs/world/format.md). The c
     .venv/bin/null-island validate
     .venv/bin/pytest
 
+**Build the GTFS Schedule feed.** This checks the world first, then writes `dist/gtfs/schedule.zip`, the same bytes every time for the same world. `tools/gtfs-validator/run.sh` runs the pinned MobilityData validator on it (with Docker, or with the validator's jar and Java). The feed is generated output and is never committed. See [specs/feeds/gtfs-schedule.md](specs/feeds/gtfs-schedule.md).
+
+    .venv/bin/null-island gtfs
+    tools/gtfs-validator/run.sh
+
 If you moved something on the map, redraw the images and commit them. That needs the `render` extra: `.venv/bin/pip install -e '.[render]'`, then `.venv/bin/python tools/sketch/render.py`. See [tools/sketch](tools/sketch/README.md).
 
 ## How this repo works

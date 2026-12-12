@@ -21,6 +21,7 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `docs/` | Source | Documentation and images. The sketch images are rendered from `world/` but committed as documentation. |
 | `pyproject.toml`, `src/null_island/` | Source | The `null_island` Python package: the world reader and the world validator, and the build as later plans add it. It installs the `null-island` command. |
 | `tests/` | Source | Tests for the package, run with pytest. They run offline and never change the committed world. |
+| `tools/gtfs-validator/` | Source | The script that runs the pinned GTFS validator on a built zip ([feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate)). |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `dist/` | Generated | Build outputs. Ignored by git, never committed. |
 
