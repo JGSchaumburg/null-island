@@ -2,12 +2,16 @@
 
     null-island validate [--root DIR]
     null-island gtfs [--root DIR] [--out FILE]
+    null-island serve [--root DIR] [--host HOST] [--port PORT]
 
 `validate` checks the world against every rule in specs/world/validation.md. It prints one line per
 failure, `<code> <world id or record path>: <what is wrong>`, then a summary. Exits 1 on any failure.
 
 `gtfs` validates the world, then writes the GTFS Schedule zip of specs/feeds/gtfs-schedule.md to
 dist/gtfs/schedule.zip under the repo root, or to --out. It writes nothing if the world fails.
+
+`serve` validates the world, builds the schedule in memory and serves the endpoints of
+specs/api/endpoints.md over plain HTTP on --port, or the PORT environment variable, default 8080.
 """
 import argparse
 import os
@@ -59,6 +63,26 @@ def cmd_gtfs(args):
     return 0
 
 
+def cmd_serve(args):
+    import time
+
+    import uvicorn
+
+    from . import service
+
+    began = time.perf_counter()
+    try:
+        app = service.create_app(args.root)
+    except (FileNotFoundError, RuntimeError) as e:
+        print(f"null-island: {e}", file=sys.stderr)
+        return 2
+    port = args.port if args.port is not None else int(os.environ.get("PORT", "8080"))
+    print(f"serve: built in {time.perf_counter() - began:.1f} s; listening on http://{args.host}:{port}",
+          file=sys.stderr, flush=True)
+    uvicorn.run(app, host=args.host, port=port, log_level="info", access_log=True, server_header=False)
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="null-island", description="Tools for the Null Island world.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -69,6 +93,11 @@ def main(argv=None):
     g.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
     g.add_argument("--out", help="where to write the zip (default: dist/gtfs/schedule.zip under the repo root)")
     g.set_defaults(func=cmd_gtfs)
+    r = sub.add_parser("serve", help="serve the feeds and the endpoints of specs/api/endpoints.md")
+    r.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
+    r.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)")
+    r.add_argument("--port", type=int, help="port to listen on (default: $PORT, else 8080)")
+    r.set_defaults(func=cmd_serve)
     args = parser.parse_args(argv)
     return args.func(args)
 
