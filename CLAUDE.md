@@ -20,6 +20,12 @@ before writing specs, planning, or building.
 Query the DAG: `.agents/skills/specops/scripts/specops next` and
 `.agents/skills/specops/scripts/specops dag`.
 
+## Disruption factors and profiles
+
+To add, change, tune or review a factor or a named profile, use the **null-island-factors**
+skill (`.agents/skills/null-island-factors/`). It is written for sessions with a transit analyst
+who does not write code: the conversation first, then the spec, the build and the checks.
+
 ## World files
 
 The base map and alignments (`world/*.geojson`) must stay in canonical form
