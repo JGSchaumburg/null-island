@@ -158,6 +158,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  realtime:
+    # Check 5's realtime half beyond pytest, and a service smoke test: the real command answers every
+    # endpoint in specs/api/endpoints.md with 200 for a fixed at, and the feeds decode with MobilityData's
+    # JavaScript bindings (protobuf.js), a second GTFS Realtime library.
+    name: Realtime service (smoke test, second decoder)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install
+        run: python -m pip install -e '.[dev]'
+      - name: Start the service and fetch every endpoint
+        run: |
+          null-island serve --port 8080 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 120); do curl -fs -o /dev/null http://127.0.0.1:8080/healthz && break; sleep 0.5; done
+          at=2027-03-01T08:00:00Z
+          now=$(date +%s)
+          status=0
+          for path in /healthz /version /gtfs/schedule.zip /world/map.geojson /world/alignments.geojson \
+              "/gtfs-rt/vehicle-positions?at=$at" "/gtfs-rt/trip-updates?at=$at" "/gtfs-rt/alerts?at=$at" \
+              "/gtfs-rt/vehicle-positions?at=$at&format=json" "/gtfs-rt/vehicle-positions?at=$at&from=$now&speed=10"; do
+            code=$(curl -s -o "$RUNNER_TEMP/body" -w '%{http_code} %{content_type} %{size_download}' "http://127.0.0.1:8080$path")
+            echo "$code $path"
+            case "$code" in 200*) ;; *) echo "::error::$path answered $code"; status=1 ;; esac
+          done
+          cat "$RUNNER_TEMP/serve.log"
+          exit $status
+      - name: Decode the feeds with the JavaScript bindings
+        run: pytest tests/test_realtime.py --gtfs-rt-js -k another_library
+
   docs:
     # Check 8 (links, the plans graph) and the half of 7 that says no generated file is committed.
     name: Docs, plans and generated files

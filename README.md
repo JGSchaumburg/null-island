@@ -68,6 +68,11 @@ CI runs these and the other checks in [specs/architecture.md](specs/architecture
     .venv/bin/null-island gtfs
     tools/gtfs-validator/run.sh
 
+**Run the realtime service.** This checks the world, builds the schedule in memory (a few seconds), then serves GTFS Realtime computed from the schedule and the clock, with the schedule zip and the world files, on port 8080. Add `?at=2027-03-01T07:30:00Z` to see any moment, or `&from=<now>&speed=10` to run it ten times faster. The endpoints are in [specs/api/endpoints.md](specs/api/endpoints.md).
+
+    .venv/bin/null-island serve
+    curl 'http://127.0.0.1:8080/gtfs-rt/vehicle-positions?at=2027-03-01T07:30:00Z&format=json'
+
 If you moved something on the map, redraw the images and commit them. That needs the `render` extra: `.venv/bin/pip install -e '.[render]'`, then `.venv/bin/python tools/sketch/render.py`. See [tools/sketch](tools/sketch/README.md).
 
 ## How this repo works

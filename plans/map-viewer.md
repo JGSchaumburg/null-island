@@ -33,7 +33,8 @@ Out:
 2. Write the MapLibre style from the world files' tags.
 3. Load the schedule zip in the browser for shapes and trips, and poll VehiclePositions in protobuf.
 4. Animate with the chosen layer and the "one update behind" rule.
-5. Pass `at`, `speed`, `scenario` and `seed` through to the feed, with `from` set at page load.
+5. Pass `at`, `speed`, `scenario` and `seed` through to the feed, with `from` set at page load. The service answers `400` for `from` without `speed`, so send `from` only with `speed`.
+6. Add the `/` and `/viewer/` routes to `src/null_island/service.py`, which answers 404 there until then (deferred from [`realtime-service`](realtime-service.md)).
 
 ## Validation
 
@@ -43,6 +44,7 @@ Out:
 - [ ] With `?speed=60`, vehicles move smoothly and never jump backward.
 - [ ] Measured frame rate at the seed's peak vehicle count on the reference laptop and phone is recorded, against the target in the spec.
 - [ ] The viewer offers no control that changes the world.
+- [ ] `null-island serve` serves the viewer at `/` and its assets under `/viewer/` (deferred from [`realtime-service`](realtime-service.md)).
 - [ ] Downtown buildings exist in `world/map.geojson` and pass validation.
 
 ## Risks / unknowns

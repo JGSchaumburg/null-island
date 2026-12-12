@@ -18,6 +18,7 @@ These are named so the design leaves room for them. Each is out of scope for the
 - an OpenStreetMap export
 - a ferry as a fourth mode
 - daylight-saving scenarios
+- operational feeds (TODS, TIDES) with non-revenue movement and depots
 
 ## How to read the principles
 

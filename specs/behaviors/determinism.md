@@ -10,7 +10,7 @@ For a given build, the state of SimTA is a pure function of three inputs:
 - `scenario` is the name of a scenario. The only scenario today is `baseline`.
 - `seed` is an unsigned 32-bit integer.
 
-The state at `t` is every vehicle in service, its trip, its position and its status, and every trip's predicted times. Every realtime output is computed from it, and nothing else.
+The state at `t` is every vehicle, what it is doing (in service or not), its trip, its position and its status, and every trip's predicted times. Every realtime output is computed from it, and nothing else.
 
 ## Applies To
 
@@ -28,7 +28,7 @@ The realtime service, the viewer (through the feeds), tests, and every future sc
 
 ### The baseline
 
-`baseline` is the schedule exactly as published: every vehicle departs and arrives on its scheduled second, every trip runs, nothing is added. It ignores the seed: any seed gives the same state.
+`baseline` is the schedule exactly as published: every vehicle departs and arrives on its scheduled second, every trip runs, nothing is added. It ignores the seed: any seed gives the same state. Its pinned seed is `0`, so a request without a seed is the same request as one with `seed=0`.
 
 ### Scenarios
 

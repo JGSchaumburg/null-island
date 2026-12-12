@@ -12,10 +12,14 @@ requires-python = ">=3.12"
 dependencies = [
     "gitsheets==0.9.0",
     "shapely>=2",
+    "gtfs-realtime-bindings==3.0.0",
+    "protobuf==7.37.0",
+    "starlette==1.10.0",
+    "uvicorn==0.56.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx2>=2.18"]
 render = ["matplotlib>=3.8", "pillow>=10"]
 
 [project.scripts]

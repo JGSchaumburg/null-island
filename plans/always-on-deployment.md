@@ -30,12 +30,14 @@ Out:
 1. Add image publishing to the CI workflow, `.github/workflows/ci.yml`, as a job that runs only on push to `main` and grants itself `packages: write`. The workflow keeps `permissions: contents: read` at the top and pins every action to a commit SHA (deferred from [`continuous-integration`](continuous-integration.md)).
 2. Add a CI smoke test that starts the image read-only and calls every endpoint with a fixed `at`.
 3. Document `docker run` with only a port mapping.
+4. Build the `Dockerfile` that [`realtime-service`](realtime-service.md) wrote but could not build: it was never run, so check it first.
 
 ## Validation
 
 - [ ] The image for a `main` commit is in the registry under its SHA.
 - [ ] `docker run --read-only -p 8080:8080 <image>` serves every endpoint with status 200 and no other flags.
 - [ ] The image runs as a non-root user.
+- [ ] The repo's `Dockerfile` builds, and the image runs with a read-only root filesystem and no environment variables, with `/healthz` answering 200 (deferred from [`realtime-service`](realtime-service.md)).
 - [ ] Nothing in the repo names a particular cluster, namespace or host.
 - [ ] The publish job runs only on push to `main`, is the only job with `packages: write`, and uses only SHA-pinned actions (deferred from [`continuous-integration`](continuous-integration.md)).
 - [ ] The maintainer's always-on instance answers `/healthz` and `/gtfs-rt/vehicle-positions` at a public URL, recorded in Notes.
