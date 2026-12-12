@@ -65,8 +65,27 @@ def uniforms(seed, factor, *parts):
     Word k is digest bytes 8k to 8k+7 read as an unsigned big-endian integer; its top 53 bits, divided
     by 2**53, are uniform k. Every value is a multiple of 2**-53, so it is exact in an IEEE 754 double.
     """
-    d = digest(seed, factor, *parts)
+    return _uniforms(digest(seed, factor, *parts))
+
+
+def _uniforms(d):
     return tuple((int.from_bytes(d[8 * k:8 * k + 8], "big") >> 11) / 2**53 for k in range(UNIFORMS))
+
+
+class Prefix:
+    """Many keys that share their leading fields, hashed once up to the shared part.
+
+    Prefix(seed, factor, *parts).uniforms(*more) == uniforms(seed, factor, *parts, *more). It only saves
+    hashing the shared bytes again; the numbers are the same.
+    """
+
+    def __init__(self, seed, factor, *parts):
+        self._hash = hashlib.sha256(key(seed, factor, *parts))
+
+    def uniforms(self, *more):
+        h = self._hash.copy()
+        h.update(b"".join(_field(f) for f in more))
+        return _uniforms(h.digest())
 
 
 def uniform(seed, factor, *parts):

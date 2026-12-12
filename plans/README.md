@@ -10,3 +10,5 @@ This file keeps no status table and no graph. Ask the plan files instead:
 
     .agents/skills/specops/scripts/specops next
     .agents/skills/specops/scripts/specops dag
+
+A plan that adds a factor to a named profile, changes a named profile's settings or takes a factor out of one gives the change a dated entry that starts no earlier than the day its pull request merges, and says so in Validation. Past moments keep their bytes ([history is frozen](../specs/behaviors/determinism.md#history-is-frozen)).

@@ -212,6 +212,19 @@ jobs:
           curl -fs "$base/p/baseline/version" | grep -q '"profile_source":"path"' || { echo "::error::/p/baseline/version"; status=1; }
           code=$(curl -s -o /dev/null -w '%{http_code}' "$base/p/baseline/gtfs-rt/alerts?at=$at&profile=baseline")
           [ "$code" = 400 ] || { echo "::error::prefix and query together answered $code"; status=1; }
+          # Two profiles: realistic (the default, dwell scatter) differs from baseline, and baseline's bytes
+          # are pinned (specs/behaviors/determinism.md#history-is-frozen; the same digest as
+          # tests/test_frozen_history.py).
+          pinned=c16d175c0626e0df7631e86927d7bafd157f5dc464a2c11ea35cd5693dcb2feb
+          curl -fs -D "$RUNNER_TEMP/h-default" -o "$RUNNER_TEMP/b-default" "$base/gtfs-rt/vehicle-positions?at=$at" || status=1
+          curl -fs -D "$RUNNER_TEMP/h-realistic" -o "$RUNNER_TEMP/b-realistic" "$base/p/realistic/gtfs-rt/vehicle-positions?at=$at" || status=1
+          cat "$RUNNER_TEMP/h-realistic"
+          grep -qi '^null-island-profile: realistic' "$RUNNER_TEMP/h-default" || { echo "::error::the default profile is not realistic"; status=1; }
+          cmp -s "$RUNNER_TEMP/b-default" "$RUNNER_TEMP/b-realistic" || { echo "::error::default and realistic differ"; status=1; }
+          cmp -s "$RUNNER_TEMP/b-realistic" "$RUNNER_TEMP/b-path" && { echo "::error::realistic is the same as baseline"; status=1; }
+          got=$(sha256sum "$RUNNER_TEMP/b-path" | cut -d' ' -f1)
+          echo "baseline vehicle-positions at $at: $got"
+          [ "$got" = "$pinned" ] || { echo "::error::baseline bytes changed: $got, pinned $pinned"; status=1; }
           cat "$RUNNER_TEMP/serve.log"
           exit $status
       - name: Decode the feeds with the JavaScript bindings

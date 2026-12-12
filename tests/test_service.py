@@ -109,8 +109,12 @@ def test_files_are_the_build_byte_for_byte(client):
 def test_version(client, svc):
     body = client.get("/version").json()
     assert body == {"feed_version": gtfs.feed_version(REPO), "service_version": svc.service_version,
-                    "profile": "baseline", "profile_source": "default", "seed": 0, "default_profile": "baseline",
-                    "profiles": ["baseline"], "factors": []}
+                    "profile": "realistic", "profile_source": "default", "seed": 0, "default_profile": "realistic",
+                    "profiles": ["baseline", "realistic"], "factors": ["dwell-scatter"],
+                    "named_profiles": {
+                        "baseline": {"pinned_seed": 0, "entries": []},
+                        "realistic": {"pinned_seed": 0, "entries": [
+                            {"factor": "dwell-scatter", "settings": {}, "start": "2026-12-13", "end": None}]}}}
 
 
 def test_not_found_and_method_not_allowed(client):
@@ -131,7 +135,8 @@ def test_unknown_profile(client):
     r = client.get("/gtfs-rt/vehicle-positions", params={"profile": "storm", "at": AT})
     assert r.status_code == 400
     assert r.json() == {"error": "unknown_factor", "parameter": "profile", "source": "query", "name": "storm",
-                        "message": "no profile or factor named storm", "profiles": ["baseline"], "factors": []}
+                        "message": "no profile or factor named storm", "profiles": ["baseline", "realistic"],
+                        "factors": ["dwell-scatter"]}
     assert r.headers["access-control-allow-origin"] == "*"
 
 
@@ -143,21 +148,26 @@ def cookie(value):
 
 
 def test_profile_by_query_prefix_cookie_and_default(client):
-    plain = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
+    plain = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "profile": "baseline"})
     for path, kw, source in (
         ("/gtfs-rt/vehicle-positions", {"params": {"at": AT, "profile": "baseline"}}, "query"),
         ("/p/baseline/gtfs-rt/vehicle-positions", {"params": {"at": AT}}, "path"),
         ("/gtfs-rt/vehicle-positions", {"params": {"at": AT}, "headers": cookie("baseline")}, "cookie"),
-        ("/gtfs-rt/vehicle-positions", {"params": {"at": AT}}, "default"),
     ):
         r = client.get(path, **kw)
         assert r.status_code == 200 and r.content == plain.content, source
         assert r.headers["null-island-profile"] == "baseline", source
         assert r.headers["null-island-profile-source"] == source
         assert r.headers["null-island-seed"] == "0"
+    # The default is realistic, which is not on schedule at AT.
+    r = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
+    assert r.headers["null-island-profile"] == "realistic" and r.headers["null-island-profile-source"] == "default"
+    assert r.content != plain.content
+    assert r.content == client.get("/p/realistic/gtfs-rt/vehicle-positions", params={"at": AT}).content
     r = client.get("/p/baseline/gtfs-rt/trip-updates", params={"at": AT, "seed": "17", "format": "json"})
     assert r.headers["null-island-seed"] == "17" and r.headers["content-type"] == "application/json"
-    assert r.content == client.get("/gtfs-rt/trip-updates", params={"at": AT, "format": "json"}).content
+    assert r.content == client.get("/gtfs-rt/trip-updates", params={"at": AT, "format": "json",
+                                                                  "profile": "baseline"}).content
 
 
 def test_every_profiled_path_under_the_prefix(client):
@@ -217,7 +227,12 @@ def test_profile_errors(client):
         assert r.json()["source"] == "query"
     bad(client.get("/gtfs-rt/alerts?profile=baseline&profile=baseline&at=" + AT), "profile")
     r = client.get("/gtfs-rt/alerts", params={"at": AT, "profile": "dwell-scatter,signal-delays"})
-    assert r.status_code == 400 and r.json()["error"] == "unknown_factor" and r.json()["name"] == "dwell-scatter"
+    assert r.status_code == 400 and r.json()["error"] == "unknown_factor" and r.json()["name"] == "signal-delays"
+    for value in ("dwell-scatter:scale=2.5", "dwell-scatter:scale=-1", "dwell-scatter:scale=x",
+                  "dwell-scatter:speed=1", "realistic:scale=1", "realistic,dwell-scatter"):
+        bad(client.get("/gtfs-rt/trip-updates", params={"at": AT, "profile": value}), "profile")
+    r = client.get("/gtfs-rt/trip-updates", params={"at": AT, "profile": "dwell-scatter:scale=2.0"})
+    assert r.status_code == 200 and r.headers["null-island-profile"] == "dwell-scatter:scale=2"
 
 
 def test_the_cookie_only_fills_a_gap(client):
@@ -246,8 +261,8 @@ def test_caching_by_where_the_profile_came_from(client, svc):
     assert query.headers["cache-control"] == "public, max-age=86400" and "vary" not in query.headers
     default = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
     assert default.headers["cache-control"] == "public, max-age=86400" and default.headers["vary"] == "Cookie"
-    assert default.headers["etag"] == f'"{v}-vehicle-positions-baseline-0-pb-{AT_S}"'
-    cooked = client.get("/gtfs-rt/vehicle-positions", params={"at": AT}, headers=cookie("baseline"))
+    assert default.headers["etag"] == f'"{v}-vehicle-positions-realistic-0-pb-{AT_S}"'
+    cooked = client.get("/gtfs-rt/vehicle-positions", params={"at": AT}, headers=cookie("realistic"))
     assert cooked.headers["cache-control"] == "private, max-age=86400" and cooked.headers["vary"] == "Cookie"
     assert cooked.headers["etag"] == default.headers["etag"]
     svc.clock.ns = int((AT_S + 1.2) * 1e9)
@@ -276,7 +291,7 @@ def test_cors_exposes_what_produced_the_response(client):
 
 def test_scenario_is_not_a_parameter(client):
     r = client.get("/gtfs-rt/vehicle-positions", params={"scenario": "storm", "at": AT})
-    assert r.status_code == 200 and r.headers["null-island-profile"] == "baseline"
+    assert r.status_code == 200 and r.headers["null-island-profile"] == "realistic"
 
 
 def test_json_format(client):
@@ -333,10 +348,14 @@ def test_speed_errors(client):
 
 
 def test_seed(client):
-    a = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
+    a = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "profile": "baseline"})
     for seed in ("0", "4294967295", "17"):
-        r = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "seed": seed})
+        r = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "seed": seed, "profile": "baseline"})
         assert r.content == a.content
+    # The default, realistic, draws: its pinned seed is 0, and another seed gives other bytes.
+    d = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
+    assert d.content == client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "seed": "0"}).content
+    assert d.content != client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "seed": "17"}).content
     for seed in ("-1", "4294967296", "x", "1.0", ""):
         bad(client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "seed": seed}), "seed")
 
@@ -373,9 +392,9 @@ def test_cache_headers(client, svc):
     fixed = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
     assert fixed.headers["cache-control"] == "public, max-age=86400"
     v = svc.feed_version
-    assert fixed.headers["etag"] == f'"{v}-{svc.service_version}-vehicle-positions-baseline-0-pb-{AT_S}"'
+    assert fixed.headers["etag"] == f'"{v}-{svc.service_version}-vehicle-positions-realistic-0-pb-{AT_S}"'
     js = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "format": "json", "seed": "9"})
-    assert js.headers["etag"] == f'"{v}-{svc.service_version}-vehicle-positions-baseline-9-json-{AT_S}"'
+    assert js.headers["etag"] == f'"{v}-{svc.service_version}-vehicle-positions-realistic-9-json-{AT_S}"'
     frozen = client.get("/gtfs-rt/alerts", params={"at": AT, "from": str(AT_S), "speed": "0"})
     assert frozen.headers["cache-control"] == "public, max-age=86400" and "etag" in frozen.headers
 
@@ -404,6 +423,8 @@ def test_the_response_is_the_pure_function(client, svc):
     for path in RT:
         name = path.rsplit("/", 1)[1]
         r = client.get(path, params={"at": AT})
+        assert r.content == realtime.feed(svc.model, name, AT_S, profiles.default())
+        r = client.get(path, params={"at": AT, "profile": "baseline"})
         assert r.content == realtime.feed(svc.model, name, AT_S)
 
 

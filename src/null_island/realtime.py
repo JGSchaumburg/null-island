@@ -1,13 +1,17 @@
 """The realtime state of SimTA at a moment, and the three GTFS Realtime feeds that report it.
 
-The rules are in specs/feeds/gtfs-realtime.md and specs/behaviors/determinism.md. The state is a pure
-function of the schedule model (null_island.schedule), the effective time `t`, the profile
-(null_island.profiles) and the seed. Nothing here reads the clock, does I/O or keeps state between calls: the same inputs give the
-same bytes, in any order, on any machine.
+The rules are in specs/feeds/gtfs-realtime.md and specs/behaviors/determinism.md, and each factor's
+own spec (specs/behaviors/dwell-scatter.md). The state is a pure function of the schedule model
+(null_island.schedule), the effective time `t`, the profile (null_island.profiles) and the seed. Nothing
+here reads the clock, does I/O or keeps state between calls: the same inputs give the same bytes, in any
+order, on any machine.
+
+A factor changes how long vehicles dwell. Model.runs walks a block's trips on a service date and gives
+each one as it actually runs (Run); the vehicle and the predictions at `t` are read from those runs.
 
     from null_island import realtime, schedule, world
     model = realtime.Model(schedule.build(world.load()))
-    st = model.state(1803972600)                     # 2027-03-01T07:30:00Z
+    st = model.state(1803886200)                     # 2027-03-01T07:30:00Z
     data = realtime.encode(realtime.vehicle_positions(model, st))
 """
 import bisect
@@ -71,6 +75,18 @@ class TripTimes:
     arr: tuple
     dep: tuple
     dist: tuple           # shape_dist_traveled of each stop, as written in stop_times.txt
+    mode: str = ""        # subway, rail or bus
+
+
+@dataclass(frozen=True)
+class Run:
+    """A trip as it actually runs on a service date under a profile (specs/behaviors/dwell-scatter.md).
+
+    Times are seconds after the service date's midnight. Under the baseline they are the schedule's."""
+    x: TripTimes
+    arr: tuple            # actual arrival at each stop; at the first stop, its departure
+    dep: tuple            # actual departure from each stop; at the last stop, its arrival
+    late: tuple           # dep minus scheduled departure at each stop; at the last, the arrival lateness
 
 
 @dataclass(frozen=True)
@@ -100,6 +116,66 @@ class Prediction:
     date: int
     first: int            # index of the first stop not yet departed
     vehicle: Vehicle = None   # the block's vehicle, when it is on this trip (in service or parked)
+    delay: int = 0        # the predicted delay of the stops not yet departed
+    arr: tuple = None     # predicted arrival at each stop, seconds after midnight (from `first` on)
+    dep: tuple = None     # predicted departure at each stop
+
+
+class Perturbation:
+    """The factors of a profile, ready to apply to trips: their dated entries, summed dwell deviations
+    and bounds. An entry applies to a trip when the trip's service date is in its [start, end)."""
+
+    def __init__(self, profile, seed, registry=None):
+        registry = profiles.FACTORS if registry is None else registry
+        self.parts = []
+        for e in profile.entries:
+            factor = registry.get(e.factor)
+            if factor is None or factor.impl is None:
+                raise NotImplementedError(f"the factor {e.factor} is not built")
+            self.parts.append((e, factor.impl, dict(e.settings), profile.factor_seed(e.factor, seed)))
+        self._active = {}
+        self._bounds = {}
+
+    def active(self, date):
+        """The parts that apply on a service date (ordinal), as a tuple of indices into parts."""
+        got = self._active.get(date)
+        if got is None:
+            ymd = datetime.date.fromordinal(date).isoformat()
+            got = self._active[date] = tuple(k for k, (e, *_) in enumerate(self.parts) if e.applies(ymd))
+        return got
+
+    def extra(self, x, date, active):
+        """Seconds added to each stop's dwell by the active factors together; date is YYYYMMDD."""
+        out = [0] * len(x.arr)
+        for k in active:
+            _, impl, settings, seed = self.parts[k]
+            for i, e in enumerate(impl.extra(x, date, seed, settings)):
+                out[i] += e
+        return out
+
+    def cap(self, x, active):
+        """The most the active factors together add to any one dwell of the trip."""
+        return sum(self.parts[k][1].cap(x, self.parts[k][2]) for k in active)
+
+    def bounds(self, model, block, active):
+        """(bound, resets) for a block under the active parts, every draw taken at its cap.
+
+        bound is the most its vehicle can be late arriving at the end of its last trip. resets are the
+        indices of the trips that certainly start on time whatever the draws: the first, and each one
+        whose turnaround is at least the most the trip before it can be late. A walk may start at any of
+        them with no lateness carried in, and gives the same times as a walk from the first trip."""
+        got = self._bounds.get((block.block_id, active))
+        if got is None:
+            b, prev, resets = 0, None, []
+            for k, trip in enumerate(block.trips):
+                x = model.trip_times[trip.trip_id]
+                carry = 0 if prev is None else max(0, b - (x.dep[0] - prev.arr[-1]))
+                if carry == 0:
+                    resets.append(k)
+                b = carry + self.cap(x, active) * (len(x.arr) - 2)
+                prev = x
+            got = self._bounds[(block.block_id, active)] = (b, tuple(resets))
+        return got
 
 
 @dataclass(frozen=True)
@@ -144,7 +220,7 @@ class Model:
             for t in trips:
                 self.times.setdefault(t.service_id, []).append(TripTimes(
                     t, block, tuple(st.arrival for st in t.stop_times), tuple(st.departure for st in t.stop_times),
-                    tuple(_published(st.dist) for st in t.stop_times)))
+                    tuple(_published(st.dist) for st in t.stop_times), route.mode))
                 self.longest = max(self.longest, t.arrival - t.departure)
         self.trip_times = {}
         for sid, tts in self.times.items():
@@ -170,11 +246,13 @@ class Model:
         iso = datetime.date.fromordinal(ordinal).isoformat()
         return [r["id"] for r in self.services if r[day] and r["start_date"] <= iso <= r["end_date"]]
 
-    def dates(self, t):
-        """(service date ordinal, seconds after its midnight, service id) for every service that may be running at t."""
+    def dates(self, t, back=None):
+        """(service date ordinal, seconds after its midnight, service id) for every service that may be running at t.
+
+        back is how many days before t's date to look; by default enough for the schedule's latest arrival."""
         today = t // DAY + EPOCH
         out = []
-        for ordinal in range(today - self.back, today + self.ahead + 1):
+        for ordinal in range(today - (self.back if back is None else back), today + self.ahead + 1):
             for sid in self.active(ordinal):
                 out.append((ordinal, t - day_midnight(ordinal), sid))
         return out
@@ -184,62 +262,154 @@ class Model:
     def state(self, t, profile="baseline", seed=None):
         """The state of SimTA at the effective time t (specs/behaviors/determinism.md).
 
-        profile is a profiles.Profile or a profile string. Only profiles with no factors exist yet; they
-        make no draws and so ignore the seed."""
+        profile is a profiles.Profile or a profile string; seed defaults to the profile's pinned seed.
+        A profile with no factors makes no draws and ignores the seed."""
         if isinstance(profile, str):
             profile = profiles.parse(profile)
-        if profile.factors:
-            raise NotImplementedError(f"no disruption factor is built yet: {profile.canonical}")
         if t % STEP:
             raise ValueError(f"t={t} is not a multiple of the update step")
-        vehicles, trips, on = [], {}, {}
-        for date, s, sid in self.dates(t):
+        seed = profile.pinned_seed if seed is None else seed
+        perturb = Perturbation(profile, seed) if profile.entries else None
+        back = None
+        if perturb is not None:
+            # Late vehicles can still be on the road after the schedule's last arrival.
+            every = tuple(range(len(perturb.parts)))
+            latest = max(b.end + perturb.bounds(self, b, every)[0] for bs in self.blocks.values() for b in bs)
+            back = max(self.back, latest // DAY)
+        vehicles, preds = [], []
+        for date, s, sid in self.dates(t, back):
+            # The factors whose entries apply on this service date; none is the schedule exactly.
+            on = (perturb, perturb.active(date)) if perturb is not None and perturb.active(date) else None
             for block in self.blocks.get(sid, ()):
-                if block.start <= s < block.end:
-                    v = self.vehicle_at(block, date, s)
+                if block.start > s + WINDOW:
+                    continue                     # no trip of it starts within the window, and it is not out yet
+                if block.end + (on[0].bounds(self, block, on[1])[0] if on else 0) <= s:
+                    continue                     # done for certain, without walking it
+                v, ps = self.block_at(block, date, s, on)
+                if v is not None:
                     vehicles.append(v)
-                    on[(v.trip.trip.trip_id, date)] = v
-            deps = self.deps.get(sid, [])
-            tts = self.times.get(sid, [])
-            i = bisect.bisect_left(deps, s - self.longest)
-            j = bisect.bisect_right(deps, s + WINDOW)
-            for x in tts[i:j]:
-                if x.dep[0] <= s < x.arr[-1] or s < x.dep[0]:
-                    trips[(x.trip.trip_id, date)] = x
-        preds = []
-        for (trip_id, date), x in trips.items():
-            s = t - day_midnight(date)
-            preds.append(Prediction(x, date, bisect.bisect_right(x.dep, s), on.get((trip_id, date))))
+                preds.extend(ps)
         vehicles.sort(key=lambda v: v.block.block_id.encode())
         preds.sort(key=lambda p: trip_entity_id(p).encode())
         return State(t, tuple(vehicles), tuple(preds))
 
-    def vehicle_at(self, block, date, s):
+    def runs(self, block, date, on=None, start=0):
+        """A block's trips as they actually run on a service date, in order (specs/behaviors/dwell-scatter.md).
+
+        Lateness grows by the extra dwell at each intermediate stop and shrinks by a short one, never below
+        zero: no vehicle leaves a stop before its scheduled departure. Running time between stops is the
+        schedule's. The turnaround before the next trip absorbs lateness up to the scheduled gap; the rest
+        carries into it. on is (Perturbation, its parts active on the date), or None for the schedule.
+        start is the index of the first trip to give, which must be a reset (Perturbation.bounds): it
+        starts with no lateness carried in."""
+        ymd = start_date(date)
+        prev = None
+        for trip in block.trips[start:]:
+            x = self.trip_times[trip.trip_id]
+            if on is None:
+                yield Run(x, x.arr, x.dep, (0,) * len(x.arr))
+                continue
+            n = len(x.arr)
+            extra = on[0].extra(x, ymd, on[1])
+            late = [0 if prev is None else max(0, prev.late[-1] - (x.dep[0] - prev.x.arr[-1]))]
+            for i in range(1, n - 1):
+                late.append(max(0, late[-1] + max(extra[i], x.arr[i] - x.dep[i])))
+            late.append(late[-1])
+            arr = (x.arr[0] + late[0],) + tuple(x.arr[i] + late[i - 1] for i in range(1, n))
+            dep = tuple(x.dep[i] + late[i] for i in range(n))
+            prev = Run(x, arr, dep, tuple(late))
+            yield prev
+
+    def block_at(self, block, date, s, on=None):
+        """The block's vehicle at s seconds after its service date's midnight (None before its pull-out or
+        after its last arrival), and the predictions for its trips not yet finished that start within the
+        window."""
+        prev = run = None
+        k = start = self.walk_start(block, s, on)
+        for r in self.runs(block, date, on, start):
+            if r.arr[-1] > s:
+                run = r
+                break
+            prev = r
+            k += 1
+        if run is None:
+            return None, []
+        vehicle = self._vehicle(block, date, s, run, prev) if block.start <= s else None
+        x = run.x
+        n = len(x.arr)
+        first = bisect.bisect_right(run.dep, s)
+        stopped = 0 < first < n and run.arr[first] <= s
+        if first == 0:
+            delay = run.late[0]                  # waiting at the first stop: it leaves when it is ready
+        elif stopped:
+            # Stopped at an intermediate stop: the scheduled dwell from its arrival, never before the
+            # scheduled departure, and never before now.
+            delay = max(x.dep[first], run.arr[first] + x.dep[first] - x.arr[first], s) - x.dep[first]
+        else:
+            delay = run.late[first - 1]          # in transit: its lateness leaving the last stop
+        preds = []
+        if x.dep[0] <= s + WINDOW:
+            arr = [a + delay for a in x.arr]
+            if stopped:
+                arr[first] = run.arr[first]      # it has arrived: the actual time
+            preds.append(Prediction(x, date, first, vehicle, delay, tuple(arr), tuple(d + delay for d in x.dep)))
+        for trip in block.trips[k + 1:]:
+            nx = self.trip_times[trip.trip_id]
+            if nx.dep[0] > s + WINDOW:
+                break
+            delay = max(0, delay - (nx.dep[0] - x.arr[-1]))
+            preds.append(Prediction(nx, date, 0, None, delay, tuple(a + delay for a in nx.arr),
+                                    tuple(d + delay for d in nx.dep)))
+            x = nx
+        return vehicle, preds
+
+    def vehicle_at(self, block, date, s, on=None):
         """What a block's vehicle is doing at s seconds after its service date's midnight, whether or not
         it is in service (specs/feeds/gtfs-realtime.md#vehicles-in-service)."""
-        if not block.start <= s < block.end:
+        if s < block.start:
             return Vehicle(block, date, OUT_OF_SERVICE)
-        # Its trip: the first whose last arrival is after s. Either in progress or the next one, waiting.
+        prev = None
+        for run in self.runs(block, date, on, self.walk_start(block, s, on)):
+            if run.arr[-1] > s:
+                return self._vehicle(block, date, s, run, prev)
+            prev = run
+        return Vehicle(block, date, OUT_OF_SERVICE)
+
+    def walk_start(self, block, s, on=None):
+        """Where a walk of the block for the moment s may start: the last reset that departs by s.
+
+        Every trip before it has certainly finished by s, and the vehicle cannot be waiting at its first
+        stop, so nothing earlier is needed. Under the baseline every trip is a reset."""
+        if on is None:
+            return max(0, bisect.bisect_right(block.deps, s) - 1)
+        resets = on[0].bounds(self, block, on[1])[1]
         k = 0
-        while block.trips[k].arrival <= s:
-            k += 1
-        x = self.trip_times[block.trips[k].trip_id]
-        if s < x.dep[0]:
-            if k and x.dep[0] - block.trips[k - 1].arrival <= MAX_TURNAROUND:
+        for r in resets:
+            if block.deps[r] > s:
+                break
+            k = r
+        return k
+
+    def _vehicle(self, block, date, s, run, prev):
+        """The vehicle on run, the first trip of its block whose actual last arrival is after s; prev is the
+        trip before it, if any."""
+        x = run.x
+        if s < run.dep[0]:
+            if prev is not None and run.dep[0] - prev.arr[-1] <= MAX_TURNAROUND:
                 activity = TURNAROUND
-            elif x.dep[0] - block.pull_out <= s:
+            elif run.dep[0] - block.pull_out <= s:
                 activity = PULLING_OUT
             else:
                 activity = PARKED
             i, status, dist, speed = 0, STOPPED_AT, x.dist[0], 0.0
         else:
-            i = bisect.bisect_right(x.arr, s) - 1      # the last stop arrived at
-            if s < x.dep[i]:
+            i = bisect.bisect_right(run.arr, s) - 1      # the last stop arrived at
+            if s < run.dep[i]:
                 status, dist, speed = STOPPED_AT, x.dist[i], 0.0
             else:
-                span = x.arr[i + 1] - x.dep[i]
+                span = run.arr[i + 1] - run.dep[i]
                 speed = (x.dist[i + 1] - x.dist[i]) / span
-                dist = x.dist[i] + (x.dist[i + 1] - x.dist[i]) * (s - x.dep[i]) / span
+                dist = x.dist[i] + (x.dist[i + 1] - x.dist[i]) * (s - run.dep[i]) / span
                 i, status = i + 1, IN_TRANSIT_TO
             activity = ON_TRIP
         lon, lat, bearing = point_along(x.trip.pattern, dist)
@@ -332,16 +502,16 @@ def trip_updates(model, st):
         if p.vehicle is not None and p.vehicle.in_service:
             _vehicle_desc(tu.vehicle, x.block)
         tu.timestamp = st.t
-        tu.delay = 0
+        tu.delay = p.delay
         midnight = day_midnight(p.date)
         for i in range(p.first, len(x.arr)):
             u = tu.stop_time_update.add()
             u.stop_sequence = i + 1
             u.stop_id = x.trip.stop_times[i].stop.stop_id
-            u.arrival.time = midnight + x.arr[i]
-            u.arrival.delay = 0
-            u.departure.time = midnight + x.dep[i]
-            u.departure.delay = 0
+            u.arrival.time = midnight + p.arr[i]
+            u.arrival.delay = p.arr[i] - x.arr[i]
+            u.departure.time = midnight + p.dep[i]
+            u.departure.delay = p.dep[i] - x.dep[i]
             u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SCHEDULED
     return msg
 

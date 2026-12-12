@@ -25,7 +25,7 @@ About 90 route km. Local time is UTC.
 - **One world for everyone.** The island is a static map, designed and extended by pull request.
 - **One source of truth.** The base map and the transit system are defined as data in this repo. Feeds and maps are generated from it, never edited by hand.
 - **Deterministic.** The state of the system at any moment is a function of time, profile and seed, so any moment can be reproduced. Random draws are keyed by what they are about, never taken from a stream.
-- **Perfect first.** The system starts out running exactly on schedule, the `baseline` profile. Disruptions are layered on as seeded factors, chosen by profile.
+- **Perfect first.** The system starts out running exactly on schedule, the `baseline` profile. Disruptions are layered on as seeded factors, chosen by profile. A named profile changes only from a dated start forward, so past moments keep their bytes.
 - **OpenStreetMap vocabulary.** Map features are tagged the way OSM tags them, so an OSM export is possible later. Nothing from here is ever uploaded to OpenStreetMap.
 - **Display only.** The map shows the city. Nobody plays it.
 
@@ -73,7 +73,7 @@ CI runs these and the other checks in [specs/architecture.md](specs/architecture
     .venv/bin/null-island serve
     curl 'http://127.0.0.1:8080/gtfs-rt/vehicle-positions?at=2027-03-01T07:30:00Z&format=json'
 
-Add `profile=baseline`, or put `/p/baseline` in front of the path, to name the profile; until the first disruption factor is built, `baseline` is the only one and the default. Response headers say which profile and seed answered.
+The feed has two named profiles. `baseline` runs exactly on schedule. `realistic`, the default, adds [dwell scatter](specs/behaviors/dwell-scatter.md): vehicles dwell a little longer or shorter at each stop and drift a little behind the timetable, and TripUpdates carry predictions. `realistic` starts on service date 2026-12-13, so every moment before that is the same as `baseline`. If you need on-schedule output, name `baseline`: add `profile=baseline`, or put `/p/baseline` in front of the path. Response headers say which profile and seed answered, and `/version` lists each named profile's dated entries.
 
 **Open the map viewer.** Fetch the viewer's pinned third-party files once (MapLibre, deck.gl, protobuf.js, fflate, the official `gtfs-realtime.proto` and label glyphs, about 2.5 MB, each checked against its SHA-384 hash into `dist/viewer/vendor/`), then serve and open <http://127.0.0.1:8080/>:
 
