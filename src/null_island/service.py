@@ -6,13 +6,16 @@
 
 The app reads the world once, when it is created, and holds only what it built from it. A request
 reads the wall clock at most once (`clock`, injectable for tests), turns its parameters into the
-effective time `t` with resolve_time, and asks the pure function realtime.feed for the bytes.
+effective time `t`, the profile and the seed with resolve_time, and asks the pure function
+realtime.feed for the bytes. The profile comes from the query, the /p/<profile> path prefix or the
+null-island-profile cookie, in that order (specs/api/endpoints.md#choosing-the-profile).
 """
 import calendar
 import datetime
 import functools
 import re
 import time
+import urllib.parse
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -22,14 +25,18 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import gtfs, realtime, schedule, validate, world
+from . import gtfs, profiles, realtime, schedule, validate, world
 
 PROTOBUF = "application/x-protobuf"
 GEOJSON = "application/geo+json"
 FIXED_MAX_AGE = 86400
 FILE_MAX_AGE = 300
 SPEED_MAX = 1000
-TIME_PARAMS = ("at", "from", "speed", "scenario", "seed", "format")
+TIME_PARAMS = ("at", "from", "speed", "profile", "seed", "format")
+VERSION_PARAMS = ("profile", "seed")
+COOKIE = "null-island-profile"
+PREFIX = "/p/{profile}"
+EXPOSED = b"ETag, Null-Island-Profile, Null-Island-Profile-Source, Null-Island-Seed"
 UNIX = re.compile(r"-?[0-9]+")
 DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
 INTEGER = re.compile(r"[0-9]+")
@@ -43,15 +50,34 @@ def service_version():
 
 
 class BadParameter(Exception):
-    def __init__(self, parameter, message):
+    def __init__(self, parameter, message, source=None):
         super().__init__(message)
-        self.parameter, self.message = parameter, message
+        self.parameter, self.message, self.source = parameter, message, source
+
+    def body(self):
+        b = {"error": "bad_parameter", "parameter": self.parameter}
+        if self.source:
+            b["source"] = self.source
+        b["message"] = self.message
+        return b
+
+
+class UnknownFactor(Exception):
+    def __init__(self, name, source):
+        super().__init__(name)
+        self.name, self.source = name, source
+
+    def body(self):
+        return {"error": "unknown_factor", "parameter": "profile", "source": self.source, "name": self.name,
+                "message": f"no profile or factor named {self.name}",
+                "profiles": sorted(profiles.NAMED), "factors": sorted(profiles.FACTORS)}
 
 
 @dataclass(frozen=True)
 class Resolved:
     t: int                  # the effective time
-    scenario: str
+    profile: profiles.Profile
+    source: str             # where the profile came from: query, path, cookie or default
     seed: int
     fmt: str                # "pb" or "json"
     fixed: bool             # True when t does not depend on the clock
@@ -72,18 +98,60 @@ def parse_instant(name, value):
     return Fraction(calendar.timegm(u.timetuple())) + Fraction(u.microsecond, 1_000_000)
 
 
-def resolve_time(params, now_ns, model):
-    """Turn a request's query parameters into the effective time and the rest (specs/api/endpoints.md#time-parameters).
-
-    params is a list of (name, value) pairs. now_ns is the wall clock in nanoseconds since the epoch; it is
-    the only place the clock enters. Raises BadParameter or realtime.UnknownScenario.
-    """
+def collect(params, names):
+    """The parameters of interest from a list of (name, value) pairs; one given twice is a 400."""
     given = {}
     for name, value in params:
-        if name in TIME_PARAMS:
+        if name in names:
             if name in given:
                 raise BadParameter(name, f"{name} is given more than once")
             given[name] = value
+    return given
+
+
+def resolve_profile(given, prefix=None, cookie=None):
+    """The profile and the seed, and where the profile came from (specs/api/endpoints.md#choosing-the-profile).
+
+    given holds the query's profile and seed, if any; prefix is the /p/<profile> segment, percent-decoded;
+    cookie is the raw value of the null-island-profile cookie. Raises BadParameter or UnknownFactor.
+    """
+    if "profile" in given and prefix is not None:
+        raise BadParameter("profile", "give the profile in the path or in the query, not both", "path")
+    if "profile" in given:
+        text, source = given["profile"], "query"
+    elif prefix is not None:
+        text, source = prefix, "path"
+    elif cookie is not None:
+        text, source = urllib.parse.unquote(cookie), "cookie"
+    else:
+        text, source = None, "default"
+    if text is None:
+        profile = profiles.default()
+    else:
+        try:
+            profile = profiles.parse(text)
+        except profiles.BadProfile as e:
+            raise BadParameter("profile", str(e), source)
+        except profiles.UnknownName as e:
+            raise UnknownFactor(e.name, source)
+    if "seed" in given:
+        v = given["seed"]
+        if not INTEGER.fullmatch(v) or int(v) > profiles.SEED_MAX:
+            raise BadParameter("seed", f"seed must be an integer from 0 to {profiles.SEED_MAX}")
+        seed = int(v)
+    else:
+        seed = profile.pinned_seed
+    return profile, source, seed
+
+
+def resolve_time(params, now_ns, model, prefix=None, cookie=None):
+    """Turn a request's parameters into the effective time and the rest (specs/api/endpoints.md#time-parameters).
+
+    params is a list of (name, value) pairs. now_ns is the wall clock in nanoseconds since the epoch; it is
+    the only place the clock enters. prefix and cookie are as in resolve_profile. Raises BadParameter or
+    UnknownFactor.
+    """
+    given = collect(params, TIME_PARAMS)
 
     at = parse_instant("at", given["at"]) if "at" in given else None
     frm = parse_instant("from", given["from"]) if "from" in given else None
@@ -101,16 +169,7 @@ def resolve_time(params, now_ns, model):
     elif frm is not None:
         raise BadParameter("from", "from is only used with speed")
 
-    scenario = given.get("scenario", "baseline")
-    if scenario not in realtime.SCENARIOS:
-        raise realtime.UnknownScenario(scenario)
-    if "seed" in given:
-        v = given["seed"]
-        if not INTEGER.fullmatch(v) or int(v) > realtime.SEED_MAX:
-            raise BadParameter("seed", f"seed must be an integer from 0 to {realtime.SEED_MAX}")
-        seed = int(v)
-    else:
-        seed = realtime.SCENARIOS[scenario]
+    profile, source, seed = resolve_profile(given, prefix, cookie)
     fmt = given.get("format", "pb")
     if fmt not in ("pb", "json"):
         raise BadParameter("format", "format must be json, or absent for protobuf")
@@ -130,11 +189,25 @@ def resolve_time(params, now_ns, model):
         max_age = FIXED_MAX_AGE
     else:
         max_age = max(0, int((t + realtime.STEP - sim) / speed))
-    return Resolved(t, scenario, seed, fmt, fixed, max_age)
+    return Resolved(t, profile, source, seed, fmt, fixed, max_age)
 
 
 def error(status, body, headers=None):
     return JSONResponse(body, status_code=status, headers=headers)
+
+
+def request_profile(request):
+    """The prefix and the cookie of a request, as resolve_profile takes them."""
+    return request.path_params.get("profile"), request.cookies.get(COOKIE)
+
+
+def produced_by(profile, source, seed):
+    """The headers that say what produced a profiled response, and Vary when the cookie could matter."""
+    h = {"Null-Island-Profile": profile.canonical, "Null-Island-Profile-Source": source,
+         "Null-Island-Seed": str(seed)}
+    if source in ("cookie", "default"):
+        h["Vary"] = "Cookie"
+    return h
 
 
 class Service:
@@ -158,8 +231,8 @@ class Service:
         self.model = realtime.Model(s)
         self.feed = functools.lru_cache(maxsize=64)(self._feed)
 
-    def _feed(self, name, t, scenario, seed, fmt):
-        return realtime.feed(self.model, name, t, scenario, seed, fmt)
+    def _feed(self, name, t, profile, seed, fmt):
+        return realtime.feed(self.model, name, t, profiles.parse(profile), seed, fmt)
 
     # -- handlers
 
@@ -167,34 +240,54 @@ class Service:
         return Response(body, media_type=media_type, headers={
             "ETag": f'"{self.feed_version}"', "Cache-Control": f"public, max-age={FILE_MAX_AGE}"})
 
+    def check_prefix(self, request):
+        """Under /p/<profile>, the schedule and world files check the profile and otherwise ignore it."""
+        prefix = request.path_params.get("profile")
+        if prefix is not None:
+            resolve_profile({}, prefix)
+
     async def schedule_zip_handler(self, request):
+        try:
+            self.check_prefix(request)
+        except (BadParameter, UnknownFactor) as e:
+            return error(400, e.body())
         return self.file_response(self.schedule_zip, "application/zip")
 
     async def world_handler(self, request):
         body = self.world_files.get(request.path_params["name"])
         if body is None:
             return error(404, {"error": "not_found"})
+        try:
+            self.check_prefix(request)
+        except (BadParameter, UnknownFactor) as e:
+            return error(400, e.body())
         return self.file_response(body, GEOJSON)
 
     async def realtime_handler(self, request):
         name = request.url.path.rsplit("/", 1)[1]
         try:
-            r = resolve_time(request.query_params.multi_items(), self.clock(), self.model)
-        except BadParameter as e:
-            return error(400, {"error": "bad_parameter", "parameter": e.parameter, "message": e.message})
-        except realtime.UnknownScenario as e:
-            return error(404, {"error": "unknown_scenario", "parameter": "scenario",
-                               "message": f"no scenario named {e}; known: {', '.join(realtime.SCENARIOS)}"})
-        body = self.feed(name, r.t, r.scenario, r.seed, r.fmt)
-        headers = {"Cache-Control": f"public, max-age={r.max_age}"}
+            r = resolve_time(request.query_params.multi_items(), self.clock(), self.model, *request_profile(request))
+        except (BadParameter, UnknownFactor) as e:
+            return error(400, e.body())
+        body = self.feed(name, r.t, r.profile.canonical, r.seed, r.fmt)
+        visibility = "private" if r.source == "cookie" else "public"
+        headers = {"Cache-Control": f"{visibility}, max-age={r.max_age}", **produced_by(r.profile, r.source, r.seed)}
         if r.fixed:
-            headers["ETag"] = (f'"{self.feed_version}-{self.service_version}-{name}-{r.scenario}-{r.seed}'
+            headers["ETag"] = (f'"{self.feed_version}-{self.service_version}-{name}-{r.profile.canonical}-{r.seed}'
                                f'-{r.fmt}-{r.t}"')
         return Response(body, media_type="application/json" if r.fmt == "json" else PROTOBUF, headers=headers)
 
     async def version_handler(self, request):
+        try:
+            given = collect(request.query_params.multi_items(), VERSION_PARAMS)
+            profile, source, seed = resolve_profile(given, *request_profile(request))
+        except (BadParameter, UnknownFactor) as e:
+            return error(400, e.body())
         return JSONResponse({"feed_version": self.feed_version, "service_version": self.service_version,
-                             "scenarios": list(realtime.SCENARIOS)})
+                             "profile": profile.canonical, "profile_source": source, "seed": seed,
+                             "default_profile": profiles.DEFAULT, "profiles": sorted(profiles.NAMED),
+                             "factors": sorted(profiles.FACTORS)},
+                            headers=produced_by(profile, source, seed))
 
     async def healthz_handler(self, request):
         return PlainTextResponse("ok")
@@ -205,7 +298,7 @@ async def _not_found(request, exc):
 
 
 class Edges:
-    """ASGI wrapper: 405 for any method but GET and HEAD, and CORS on every response."""
+    """ASGI wrapper: 405 for any method but GET and HEAD, and the CORS headers on every response."""
 
     def __init__(self, app):
         self.app = app
@@ -217,7 +310,8 @@ class Edges:
         async def send_cors(message):
             if message["type"] == "http.response.start":
                 message.setdefault("headers", [])
-                message["headers"] = list(message["headers"]) + [(b"access-control-allow-origin", b"*")]
+                message["headers"] = list(message["headers"]) + [(b"access-control-allow-origin", b"*"),
+                                                                 (b"access-control-expose-headers", EXPOSED)]
             await send(message)
 
         if scope["method"] not in ("GET", "HEAD"):
@@ -228,11 +322,15 @@ class Edges:
 
 def create_app(root=None, clock=time.time_ns):
     svc = Service(root, clock)
+    data = [
+        ("/gtfs/schedule.zip", svc.schedule_zip_handler),
+        *((f"/gtfs-rt/{name}", svc.realtime_handler) for name in realtime.FEEDS),
+        ("/world/{name}", svc.world_handler),
+        ("/version", svc.version_handler),
+    ]
     routes = [
-        Route("/gtfs/schedule.zip", svc.schedule_zip_handler),
-        *(Route(f"/gtfs-rt/{name}", svc.realtime_handler) for name in realtime.FEEDS),
-        Route("/world/{name}", svc.world_handler),
-        Route("/version", svc.version_handler),
+        *(Route(path, handler) for path, handler in data),
+        *(Route(PREFIX + path, handler) for path, handler in data),
         Route("/healthz", svc.healthz_handler),
     ]
     app = Starlette(routes=routes, exception_handlers={404: _not_found})
