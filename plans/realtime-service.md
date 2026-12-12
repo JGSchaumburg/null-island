@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [gtfs-schedule]
 specs:
   - specs/feeds/gtfs-realtime.md
@@ -16,7 +16,7 @@ In:
 - The stateless HTTP service: every endpoint in [endpoints.md](../specs/api/endpoints.md) except `/` and `/viewer/`, which arrive with [`map-viewer`](map-viewer.md).
 - VehiclePositions, TripUpdates and Alerts computed from the schedule model and `t`, baseline scenario only.
 - Time parameters, errors, caching headers and CORS.
-- A Dockerfile that builds the image with the build outputs inside it.
+- A Dockerfile that builds the image with the world inside it; the service builds its outputs in memory at startup ([architecture.md](../specs/architecture.md#repo-layout)).
 
 Out:
 
@@ -35,7 +35,7 @@ Out:
 2. Index trips by service date and time so any `t` is answered without scanning the whole day.
 3. Encode with compiled bindings of the official proto. Sort entities by id.
 4. Put a thin HTTP layer on top that turns parameters into `t`, calls the function, and sets headers.
-5. Add the Dockerfile: run the build, copy `dist/` and the service into a small image that runs as non-root on `PORT`.
+5. Add the Dockerfile: copy the package and the world into a small image that runs `null-island serve` as non-root on `PORT`. The service runs the build in memory when it starts, so the image holds no generated file that could drift from its world.
 
 ## Validation
 
