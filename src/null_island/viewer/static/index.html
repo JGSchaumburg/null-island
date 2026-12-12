@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Null Island map viewer</title>
+<meta name="description" content="A display-only map of Null Island, a made-up city, and the SimTA vehicles in its GTFS Realtime feed.">
+<link rel="icon" href="data:,">
+<!--styles-->
+</head>
+<body>
+<div id="map" aria-label="Map of Null Island" role="region"></div>
+
+<section id="panel" aria-label="Clock and controls">
+  <h1>Null Island <span class="sub">SimTA live map</span></h1>
+  <div id="clock" aria-live="off">Loading</div>
+  <div id="status" role="status">Loading the map</div>
+  <div class="buttons">
+    <button type="button" id="time-toggle" aria-expanded="false" aria-controls="time-form">Time</button>
+    <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
+  </div>
+  <form id="time-form" hidden>
+    <label>Date <input type="date" id="time-date" required></label>
+    <label>Time (UTC) <input type="time" id="time-time" step="60" required></label>
+    <label>Speed
+      <select id="time-speed">
+        <option value="0">Paused</option>
+        <option value="1">1x</option>
+        <option value="10">10x</option>
+        <option value="60">60x</option>
+        <option value="300">300x</option>
+      </select>
+    </label>
+    <div class="buttons">
+      <button type="submit">Show this time</button>
+      <button type="button" id="time-now">Now</button>
+    </div>
+    <p class="hint">Weekdays and weekends run different timetables. Few vehicles run between 1:00 and 5:00.</p>
+  </form>
+  <div id="legend" hidden></div>
+</section>
+
+<section id="details" aria-label="Details" aria-live="polite" hidden>
+  <button type="button" id="details-close" aria-label="Close details">x</button>
+  <div id="details-body"></div>
+</section>
+
+<footer id="note">
+  A made-up city. Not for navigation.<span id="note-buildings" hidden> Buildings are provisional placeholders.</span>
+  Code and data under the Apache License 2.0.
+  <a href="https://github.com/JarvusInnovations/null-island">Source</a>
+</footer>
+
+<noscript><p class="fatal">The map viewer needs JavaScript.</p></noscript>
+<!--scripts-->
+</body>
+</html>

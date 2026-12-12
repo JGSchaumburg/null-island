@@ -3,6 +3,7 @@
     null-island validate [--root DIR]
     null-island gtfs [--root DIR] [--out FILE]
     null-island serve [--root DIR] [--host HOST] [--port PORT]
+    null-island viewer-assets [--root DIR]
 
 `validate` checks the world against every rule in specs/world/validation.md. It prints one line per
 failure, `<code> <world id or record path>: <what is wrong>`, then a summary. Exits 1 on any failure.
@@ -12,6 +13,11 @@ dist/gtfs/schedule.zip under the repo root, or to --out. It writes nothing if th
 
 `serve` validates the world, builds the schedule in memory and serves the endpoints of
 specs/api/endpoints.md over plain HTTP on --port, or the PORT environment variable, default 8080.
+The map viewer is at /. It needs the pinned third-party files that `viewer-assets` fetches.
+
+`viewer-assets` downloads the map viewer's pinned third-party files into dist/viewer/vendor/ under the
+repo root and checks each against its SHA-384 hash (specs/screens/map-viewer.md#assets). Files already
+there with the right hash are kept. Exits 1 if any file could not be fetched or did not match.
 """
 import argparse
 import os
@@ -77,10 +83,27 @@ def cmd_serve(args):
         print(f"null-island: {e}", file=sys.stderr)
         return 2
     port = args.port if args.port is not None else int(os.environ.get("PORT", "8080"))
+    missing = app.app.state.service.viewer.missing
+    if missing:
+        print(f"serve: the map viewer lacks {len(missing)} pinned files; run null-island viewer-assets",
+              file=sys.stderr, flush=True)
     print(f"serve: built in {time.perf_counter() - began:.1f} s; listening on http://{args.host}:{port}",
           file=sys.stderr, flush=True)
     uvicorn.run(app, host=args.host, port=port, log_level="info", access_log=True, server_header=False)
     return 0
+
+
+def cmd_viewer_assets(args):
+    from .viewer import fetch_vendor
+
+    try:
+        root = world.find_root(args.root or ".")
+    except FileNotFoundError as e:
+        print(f"null-island: {e}", file=sys.stderr)
+        return 2
+    failed = fetch_vendor(root)
+    print(f"viewer-assets: {'FAIL, ' + str(failed) + ' files' if failed else 'all files present and checked'}")
+    return 1 if failed else 0
 
 
 def main(argv=None):
@@ -98,6 +121,9 @@ def main(argv=None):
     r.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)")
     r.add_argument("--port", type=int, help="port to listen on (default: $PORT, else 8080)")
     r.set_defaults(func=cmd_serve)
+    a = sub.add_parser("viewer-assets", help="download and check the map viewer's pinned third-party files")
+    a.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
+    a.set_defaults(func=cmd_viewer_assets)
     args = parser.parse_args(argv)
     return args.func(args)
 

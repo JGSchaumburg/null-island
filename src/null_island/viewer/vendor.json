@@ -1,0 +1,65 @@
+{
+  "about": "Third-party files the map viewer loads, pinned by URL and SHA-384 (specs/screens/map-viewer.md#assets). null-island viewer-assets downloads them into dist/viewer/vendor/ and checks every hash; the page loads scripts and style sheets with the same hash as subresource integrity. Nothing here is committed.",
+  "files": [
+    {
+      "path": "maplibre-gl.css",
+      "url": "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css",
+      "integrity": "sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "path": "maplibre-gl.js",
+      "url": "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js",
+      "integrity": "sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "path": "deck-core.js",
+      "url": "https://cdn.jsdelivr.net/npm/@deck.gl/core@9.4.2/dist.min.js",
+      "integrity": "sha384-iF6uqNNX1QLuz11Pi9cGPR1AIstzvARYrLo4agQxIUDHBtrKfHNUOsEh7VJ87V1s",
+      "license": "MIT"
+    },
+    {
+      "path": "deck-layers.js",
+      "url": "https://cdn.jsdelivr.net/npm/@deck.gl/layers@9.4.2/dist.min.js",
+      "integrity": "sha384-1I3defHWuGZSCyZAr1e4t4VPHnqCCG/Eha+O1TKoyoCaz0w+IEs7wo410G1J3ISv",
+      "license": "MIT"
+    },
+    {
+      "path": "deck-mapbox.js",
+      "url": "https://cdn.jsdelivr.net/npm/@deck.gl/mapbox@9.4.2/dist.min.js",
+      "integrity": "sha384-+vPN5NJ9VYolhofvmTX9t5VECcrkUjlMB7PLr44nGVn8CEP4nOrPjri7ixWP2AFA",
+      "license": "MIT"
+    },
+    {
+      "path": "protobuf.min.js",
+      "url": "https://cdn.jsdelivr.net/npm/protobufjs@7.6.6/dist/protobuf.min.js",
+      "integrity": "sha384-RcCYQWe/1f2wGOto33rpxe6p/aNfxBAda7lSQgQvLW+WDT5X6jZZhPjhWBTM7hVh",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "path": "fflate.js",
+      "url": "https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js",
+      "integrity": "sha384-DT0Ls0mO7JmjTnT+oBuMhEJzYJO1zUqzuuMXNdnOmOQRIpN2BgSjvBV/j50NngIT",
+      "license": "MIT"
+    },
+    {
+      "path": "gtfs-realtime.proto",
+      "url": "https://cdn.jsdelivr.net/gh/google/transit@474750a163088673df718838d4a1bb093391f9af/gtfs-realtime/proto/gtfs-realtime.proto",
+      "integrity": "sha384-eOkQa8hmFf+COXZPXDwaS/UDFwQQvpKmnx54VT2Hbhzb2JbluCAGQjW0FkUcAvln",
+      "license": "Apache-2.0"
+    },
+    {
+      "path": "fonts/Noto Sans Regular/0-255.pbf",
+      "url": "https://cdn.jsdelivr.net/gh/protomaps/basemaps-assets@028c18f713baecad011301ff7a69acc39bcc2ae7/fonts/Noto%20Sans%20Regular/0-255.pbf",
+      "integrity": "sha384-FjHEFFH28lL/4wsb1N0ZTA15vKVKx+ANN9uUp95x5T+P/imyj0cC7KRXl7UzIBRH",
+      "license": "OFL-1.1"
+    },
+    {
+      "path": "fonts/Noto Sans Medium/0-255.pbf",
+      "url": "https://cdn.jsdelivr.net/gh/protomaps/basemaps-assets@028c18f713baecad011301ff7a69acc39bcc2ae7/fonts/Noto%20Sans%20Medium/0-255.pbf",
+      "integrity": "sha384-tmFjGdd1KAy/rADxcSPG19LR8mc8yR3lWeGt+Z6pPhfRP6j/sPEbj4n3BVpC6iP5",
+      "license": "OFL-1.1"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import gtfs, profiles, realtime, schedule, validate, world
+from . import gtfs, profiles, realtime, schedule, validate, viewer, world
 
 PROTOBUF = "application/x-protobuf"
 GEOJSON = "application/geo+json"
@@ -230,6 +230,7 @@ class Service:
                 self.world_files[rel.split("/", 1)[1]] = fh.read()
         self.model = realtime.Model(s)
         self.feed = functools.lru_cache(maxsize=64)(self._feed)
+        self.viewer = viewer.Viewer(w)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
 
     def _feed(self, name, t, profile, seed, fmt):
         return realtime.feed(self.model, name, t, profiles.parse(profile), seed, fmt)
@@ -292,6 +293,14 @@ class Service:
     async def healthz_handler(self, request):
         return PlainTextResponse("ok")
 
+    async def viewer_page_handler(self, request):
+        """The viewer page at / and under /p/<profile>, where the profile is checked first."""
+        try:
+            self.check_prefix(request)
+        except (BadParameter, UnknownFactor) as e:
+            return error(400, e.body())
+        return await self.viewer.page_handler(request)
+
 
 async def _not_found(request, exc):
     return error(404, {"error": "not_found"})
@@ -332,6 +341,9 @@ def create_app(root=None, clock=time.time_ns):
         *(Route(path, handler) for path, handler in data),
         *(Route(PREFIX + path, handler) for path, handler in data),
         Route("/healthz", svc.healthz_handler),
+        # The map viewer: the page at / and under the profile prefix, its files under /viewer/ only.
+        *(Route(path, svc.viewer_page_handler) for path in ("/", PREFIX, PREFIX + "/")),
+        *svc.viewer.routes(),
     ]
     app = Starlette(routes=routes, exception_handlers={404: _not_found})
     app.state.service = svc

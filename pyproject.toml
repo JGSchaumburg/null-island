@@ -21,12 +21,18 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx2>=2.18"]
 render = ["matplotlib>=3.8", "pillow>=10"]
+# The headless check of the map viewer (tests/test_viewer_browser.py, run with --viewer). Also needs
+# `python -m playwright install chromium` and `null-island viewer-assets`.
+browser = ["playwright==1.66.0"]
 
 [project.scripts]
 null-island = "null_island.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+null_island = ["viewer/vendor.json", "viewer/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
