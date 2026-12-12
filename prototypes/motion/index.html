@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Null Island motion prototype</title>
+<link rel="icon" href="data:,">
+<!-- Pinned library versions, loaded from a CDN with subresource integrity. Nothing is vendored. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"
+        integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/deck.gl@9.4.2/dist.min.js"
+        integrity="sha384-oJyBrWbHADg6XmcHj3WGQzUa7uBMe9iAcQAUngbIjH/RrtPGtAkvid7x/cRga7fk" crossorigin="anonymous"></script>
+<style>
+  html, body { margin: 0; height: 100%; font: 13px/1.35 system-ui, sans-serif; color: #222; }
+  #map { position: absolute; inset: 0; background: #b9d3e3; }
+  #panel { position: absolute; top: 8px; left: 8px; max-width: min(430px, calc(100% - 16px)); max-height: calc(100% - 16px);
+           overflow: auto; background: rgba(255,255,255,0.93); border-radius: 6px; padding: 8px 10px;
+           box-shadow: 0 1px 4px rgba(0,0,0,0.25); box-sizing: border-box; }
+  #panel h1 { font-size: 14px; margin: 0 0 6px; }
+  #panel label { display: inline-block; margin: 2px 8px 2px 0; }
+  #panel input { width: 4.5em; }
+  #panel button { margin: 4px 6px 4px 0; font: inherit; padding: 4px 8px; }
+  #live { font-variant-numeric: tabular-nums; margin: 4px 0; }
+  #status { color: #555; }
+  table { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid #ddd; padding: 2px 5px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 12em; overflow: auto; }
+  #note { position: absolute; right: 6px; bottom: 6px; background: rgba(255,255,255,0.85); padding: 2px 6px;
+          border-radius: 4px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>Motion prototype</h1>
+  <div>
+    <label>Layer
+      <select id="approach">
+        <option value="deck-icons">deck.gl icons, CPU per frame</option>
+        <option value="deck-trips">deck.gl trips, GPU interpolation</option>
+        <option value="maplibre-symbols">MapLibre symbols, setData per frame</option>
+      </select>
+    </label>
+    <label>Vehicles
+      <select id="n">
+        <option>50</option><option>100</option><option>200</option><option>300</option>
+        <option>500</option><option>1000</option><option>2000</option>
+      </select>
+    </label>
+  </div>
+  <div>
+    <label>Update every <input id="u" type="number" min="1" step="1"> s</label>
+    <label>Speed <input id="speed" type="number" min="1" step="1">x</label>
+    <label>Seed <input id="seed" type="number" min="1" step="1"></label>
+  </div>
+  <div>
+    <button id="apply">Apply</button>
+    <button id="run">Run benchmark (about 2 min)</button>
+    <button id="copy" disabled>Copy result JSON</button>
+  </div>
+  <div id="live">Loading</div>
+  <div id="status"></div>
+  <div id="results"></div>
+  <details><summary>Result JSON</summary><pre id="json"></pre></details>
+</div>
+<div id="note">A made-up city. Not for navigation. Buildings are placeholders for this test only.</div>
+<script src="motion.js"></script>
+</body>
+</html>
