@@ -88,6 +88,32 @@ The headless check of the viewer needs the `browser` extra and Playwright's Chro
 
 If you moved something on the map, redraw the images and commit them. That needs the `render` extra: `.venv/bin/pip install -e '.[render]'`, then `.venv/bin/python tools/sketch/render.py`. See [tools/sketch](tools/sketch/README.md).
 
+## Adding a factor
+
+A factor is one kind of disruption layered on the perfect schedule, such as dwell scatter. You can design a new one without writing code. You bring the transit knowledge. Claude Code does the engineering, guided by the [null-island-factors skill](.agents/skills/null-island-factors/SKILL.md) in this repo.
+
+You need:
+
+- git
+- Python 3.12 or later. On Debian or Ubuntu, also the `python3-venv` package.
+- [Claude Code](https://claude.com/claude-code)
+- macOS or Linux. On Windows, use WSL.
+
+You do not need Node.js to run the service. Claude Code may ask for it to check the plans. Java or Docker is needed only for the GTFS Schedule validator, which matters when the world changes, not for a factor. CI runs it either way.
+
+Get the repo running once:
+
+    git clone https://github.com/JarvusInnovations/null-island.git
+    cd null-island
+    python3 -m venv .venv
+    .venv/bin/pip install -e '.[dev]'
+    .venv/bin/null-island viewer-assets
+    .venv/bin/null-island serve
+
+Open <http://127.0.0.1:8080/p/realistic/?at=2027-03-01T07:45:00Z&speed=60> to watch a weekday morning peak under `realistic` at 60 times speed. Put `baseline` in place of `realistic` to see the perfect schedule. Stop the service with Ctrl-C.
+
+Then open Claude Code in the `null-island` folder and say what you want, in your own words. For example: "I want to add signal delays on the rail lines", or "buses should bunch on the shore routes in the afternoon peak". It asks what happens on the street, how often and how bad, and what the feeds should say, before it builds anything. It shows you a table of lateness by mode, with and without your factor, and viewer addresses to compare, and asks whether it looks like real service. When you agree, it opens a pull request for a maintainer to review. It never merges.
+
 ## How this repo works
 
 This project is spec-driven. `specs/` says what should be true, and `plans/` tracks work in flight. The `specops` skill in `.agents/skills/specops` carries the method.
