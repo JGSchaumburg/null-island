@@ -79,7 +79,8 @@ For each line or route, service, direction and period it runs in:
 
 For a trip, walking its stops in `sequence` order (reversed for direction 1):
 
-- Segment distance is the distance along the alignment between the two stops, by [the distance rule](format.md#the-distance-rule).
+- A stop's position along the alignment is the distance from the alignment's start to the point on it nearest the stop, by [the distance rule](format.md#the-distance-rule). A loop's last stop is at the alignment's full length. Direction 1 measures from its own start: the length minus the direction 0 position.
+- Segment distance is the difference of the two stops' positions, unrounded.
 - Segment running time is the `run_time_s` of the segment's direction 0 start record if given, else the segment distance divided by the mode's `speed_kmh`, in seconds, rounded to the nearest whole second (halves round up). A `run_time_s` applies to the same segment in both directions.
 - Arrival at the first stop equals the departure. At each intermediate stop, departure is arrival plus `dwell_s`. At the last stop, departure equals arrival.
 - Times are whole seconds and add up exactly: there is no rounding drift because each segment is rounded once and then summed.
