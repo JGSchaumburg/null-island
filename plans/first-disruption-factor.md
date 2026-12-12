@@ -1,8 +1,10 @@
 ---
-status: planned
+status: in-progress
 depends: [profiles-and-seeds]
 specs:
   - specs/behaviors/determinism.md
+  - specs/behaviors/dwell-scatter.md
+  - specs/architecture.md
   - specs/feeds/gtfs-realtime.md
   - specs/api/endpoints.md
 ---
@@ -13,8 +15,9 @@ specs:
 
 In:
 
-- One disruption factor, chosen when this plan starts (dwell scatter is the likely first: it touches one trip at a time and needs no cause-and-effect rule to be useful). It gets its own spec, with its settings, its key fields and what it changes in VehiclePositions and TripUpdates.
-- The first entry in the factor registry, and the first rule for how its effect reaches later stops of the same trip.
+- One disruption factor: **dwell scatter** ([its spec](../specs/behaviors/dwell-scatter.md)), with its settings, its key fields and what it changes in VehiclePositions and TripUpdates.
+- The first entry in the factor registry, and the first rules for how its effect reaches later stops of the same trip and later trips of the same block.
+- Dated entries for named profiles, so a factor added to a named profile changes nothing before its start ([dated entries](../specs/behaviors/determinism.md#dated-entries)), and the frozen-history test that pins past moments.
 - The `realistic` named profile with its factors and pinned seed, and the switch of the default profile from `baseline` to `realistic`, as [determinism.md](../specs/behaviors/determinism.md#profiles) says.
 - The tests that show the guarantees in [determinism.md](../specs/behaviors/determinism.md#what-this-guarantees). These are the first tests that can show them, because they need a factor.
 
@@ -27,14 +30,17 @@ Out:
 
 - `specs/behaviors/determinism.md`: the guarantees, made true for a real factor; `realistic` and the default profile.
 - `specs/feeds/gtfs-realtime.md`: the factor's changes to delays and predicted times.
-- `specs/api/endpoints.md`: the first non-empty `factors` in `/version` and the first factor list that resolves.
+- `specs/api/endpoints.md`: the first non-empty `factors` in `/version`, `named_profiles`, and the first factor list that resolves.
+- `specs/behaviors/dwell-scatter.md`: all of it.
+- `specs/architecture.md`: CI check 9, frozen history and the two-profile smoke test.
 
 ## Approach
 
 1. Write the factor's spec: its name, settings with types and defaults, its key fields, and the formula from draws to seconds of delay, rounded to whole seconds.
 2. Draw only through `null_island.keyed_random`, with the factor's seed (the request's seed or its `seed` override) in the key.
-3. Keep random access: the delay at stop `i` of a trip is computed from that trip's draws for stops 1 to `i` on its service date, never from earlier service dates.
-4. Define `realistic` and switch the default. Note in the README that a consumer who wants on-schedule output names `baseline`.
+3. Keep random access: the delay at stop `i` of a trip is computed from that trip's draws for stops 1 to `i` and the draws of earlier trips of its block, on its service date, never from earlier service dates. Walk a block from its last certain reset so a request stays cheap.
+4. Define `realistic` as dated entries (dwell scatter from 2026-12-13) and switch the default. Note in the README that a consumer who wants on-schedule output names `baseline`.
+5. Pin digests of past moments under `baseline` and `realistic`, and extend the CI smoke job to fetch both.
 
 ## Validation
 
@@ -47,6 +53,14 @@ Out:
 - [ ] `baseline` still gives the schedule exactly, byte for byte as before this plan.
 - [ ] The GTFS Schedule zip is byte-identical under every profile.
 - [ ] `realistic` is the default, and `/version` reports it as `default_profile`.
+- [ ] The dwell scatter test vectors in its spec are reproduced, and a factor setting out of range is a `400`.
+- [ ] `dwell-scatter:scale=0` gives the `baseline` bytes.
+- [ ] Statistics of a full weekday at default settings fall in the spec's envelope for seeds 0, 1 and 2: no negative dwell, no departure before schedule, lateness within its bound.
+- [ ] Every prediction is monotonic along its trip and at or after `t`; every vehicle is on its shape; TripUpdates and VehiclePositions agree at the same moment; every realtime id is in the schedule feed.
+- [ ] `realistic` before 2026-12-13 gives the `baseline` bytes, including a trip after midnight of 2026-12-12; after it, other bytes. An entry's end turns the factor off again; overlapping entries do not load.
+- [ ] The frozen-history digests hold for `baseline` and `realistic`.
+- [ ] A weekday-peak request under `realistic` stays under 2 seconds, measured and reported against `baseline` before this plan.
+- [ ] The CI smoke job fetches `realistic` and `baseline`, finds them different, and finds the pinned `baseline` digest.
 
 ## Risks / unknowns
 
