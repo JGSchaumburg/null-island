@@ -69,6 +69,7 @@ Every pull request and every push to `main` runs these checks. Any failure fails
 7. No generated file is committed outside `docs/images/`: nothing tracked under `dist/` or `build/`, no Python caches or package metadata. Running the build and the tests leaves the checkout unchanged.
 8. Every relative link in Markdown files resolves, to a file and to a heading when it names one, outside the vendored skills in `.agents/`; and `specops next` and `specops dag` parse the plans.
 9. The map viewer loads in headless Chromium from the real service with its pinned files, with no console errors and no request to another host; it draws as many vehicles as the feed has at a fixed weekday 08:00, moves them between updates when the clock runs faster, and draws none at 03:00. Playwright and its Chromium are pinned, and the check is its own job.
+10. History is frozen ([determinism](behaviors/determinism.md#history-is-frozen)): fixed past moments under every named profile give their committed digests (part of the unit tests), and the service smoke test fetches `realistic` and `baseline` at a fixed moment after `realistic` starts, checks they differ, and checks the `baseline` bytes against a pinned digest.
 
 The checks run as separate jobs in one workflow, `.github/workflows/ci.yml`, so a pull request shows every failure at once. The workflow follows these rules:
 

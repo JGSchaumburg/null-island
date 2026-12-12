@@ -18,7 +18,8 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`feeds/gtfs-schedule.md`](feeds/gtfs-schedule.md) | The GTFS Schedule feed and its validator gate |
 | [`feeds/gtfs-realtime.md`](feeds/gtfs-realtime.md) | The GTFS Realtime feeds and how vehicle state is computed |
 | [`api/endpoints.md`](api/endpoints.md) | HTTP endpoints, time and profile parameters, the profile prefix and cookie, errors and caching |
-| [`behaviors/determinism.md`](behaviors/determinism.md) | State as a function of time, profile and seed; profiles; keyed random draws |
+| [`behaviors/determinism.md`](behaviors/determinism.md) | State as a function of time, profile and seed; profiles; dated entries of named profiles; keyed random draws |
+| [`behaviors/dwell-scatter.md`](behaviors/dwell-scatter.md) | The first disruption factor: dwell scatter, how lateness carries, and the predictions |
 | [`screens/map-viewer.md`](screens/map-viewer.md) | The browser map viewer |
 
 ## Conventions

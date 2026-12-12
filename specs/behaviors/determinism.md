@@ -30,7 +30,7 @@ The realtime service, the viewer (through the feeds), tests, and every disruptio
 
 ### Profiles
 
-A profile is a named set of enabled factors with their settings. A **factor** is one kind of disruption, such as dwell scatter, signal delays or breakdowns, defined in this repo with its own spec. No factor is built yet. Each factor, when added, declares:
+A profile is a named set of enabled factors with their settings. A **factor** is one kind of disruption, such as dwell scatter, signal delays or breakdowns, defined in this repo with its own spec. One factor is built: [dwell scatter](dwell-scatter.md). Each factor declares:
 
 - its name, which follows the [name grammar](#grammar),
 - its settings, each with a name, a type (an integer or decimal range, or a list of words) and a default,
@@ -42,13 +42,40 @@ Named profiles:
 | Name | Factors | Pinned seed |
 |---|---|---|
 | `baseline` | none | `0` |
-| `realistic` | defined when the first factors are built | defined with it |
+| `realistic` | `dwell-scatter` at its default settings, from service date 2026-12-13 ([dated entries](#dated-entries)) | `0` |
 
 `baseline` is the schedule exactly as published: every vehicle departs and arrives on its scheduled second, every trip runs, nothing is added. It makes no draws, so it ignores the seed: any seed gives the same state. Its pinned seed is `0`, so a request without a seed is the same request as one with `seed=0`.
 
-The **default profile** is the one used when a request names none. It is `baseline` until the first factor is built, and `realistic` from then on. A consumer that needs on-schedule output for good names `baseline` explicitly.
+The **default profile** is the one used when a request names none. It is `realistic`, since the first factor is built. A consumer that needs on-schedule output for good names `baseline` explicitly.
 
-A **custom profile** names factors directly, for example `dwell-scatter,signal-delays`. Its pinned seed is `0`.
+A **custom profile** names factors directly, for example `dwell-scatter,signal-delays`. Its pinned seed is `0`. A custom profile string carries no dates: each factor it names is on for all time, at the settings it gives. It is the caller's explicit choice, and the URL says all of it.
+
+#### Dated entries
+
+A named profile is defined in this repo as a list of **dated entries**. Each entry names one factor, its settings (only those that differ from the defaults), and an optional `start` and `end`, each a date `YYYY-MM-DD`:
+
+- The entry applies to a trip exactly when the trip's **service date** is in `[start, end)`. No `start` means from the beginning of time; no `end` means open-ended.
+- So a whole service day runs either with the entry or without it. A trip after midnight follows its service date, as everything else does ([gtfs-realtime.md](../feeds/gtfs-realtime.md#vehicles-in-service)): a trip at 00:30 on the start date belongs to the day before and runs without the entry.
+- Entries of one factor in one profile never overlap: they are listed in order of `start`, and each one but the last has an `end` no later than the next one's `start`. Every entry has `start` before `end` when both are given. A definition that breaks this, names an unknown factor or gives a setting that is not declared, not canonical or equal to its default, does not load.
+- Changing a factor's settings in a named profile ends its current entry and starts a new one; an entry that has started is never edited. Taking a factor out sets its entry's `end`.
+
+The boundary is per service date, not per moment, because lateness carries along a trip and into the next trip of the block. A factor switched on at an instant would start in the middle of trips and blocks, and the state just after it would depend on a rule for half-perturbed trips. A service date never splits a block ([service.md](../world/service.md#vehicle-blocks)), so with this rule every block runs wholly with an entry or wholly without it, and any moment is still a pure function of `(t, profile, seed)`.
+
+The committed definitions are reported by `/version` ([endpoints](../api/endpoints.md#version)). Today:
+
+| Profile | Factor | Settings | Start | End |
+|---|---|---|---|---|
+| `realistic` | `dwell-scatter` | defaults | 2026-12-13 | none |
+
+So every moment before service date 2026-12-13 gives the same bytes under `realistic` as under `baseline`.
+
+#### History is frozen
+
+A named profile's past does not change. A moment that has happened gives the bytes under a named profile that it gave when it happened:
+
+- A pull request that adds a factor to a named profile, changes a named profile's settings, or takes a factor out gives the change a `start` (or `end`) **no earlier than the day it merges**, and never edits an entry that has started.
+- The tests pin the bytes of fixed past moments under every named profile as committed digests (`tests/test_frozen_history.py`). They never change. A change to them is a change to history and needs its own reason, stated in the pull request.
+- A change to the world or to a factor's code that would change those bytes is a change to history too. Prefer a new dated entry, or a new factor, over changing what an existing one does.
 
 A profile changes only what GTFS Realtime reports. The GTFS Schedule feed and the world files are the same under every profile.
 
@@ -86,7 +113,7 @@ A factor list is canonical as a list even when it has the same factors as a name
 
 #### Unknown names and bad strings
 
-A name that is neither a named profile nor a known factor is an error the service answers with `400` and a JSON body naming it and listing what is known ([endpoints](../api/endpoints.md#response)). A string that breaks the grammar or the rules above is a `400` too. The whole string is checked against the grammar before any name is looked up, so a syntax error anywhere is reported before an unknown name. Since no factor exists yet, every factor list is answered that way today.
+A name that is neither a named profile nor a known factor is an error the service answers with `400` and a JSON body naming it and listing what is known ([endpoints](../api/endpoints.md#response)). A string that breaks the grammar or the rules above is a `400` too, and so is a setting outside its range. The whole string is checked against the grammar before any name is looked up, so a syntax error anywhere is reported before an unknown name.
 
 ### Randomness is keyed, never sequential
 
@@ -157,7 +184,7 @@ The key of the first row, in hex (106 bytes; the line breaks and spaces are for 
 | 4294967295 | `breakdowns` | `"line/subway-v/weekday/3", "20270301", 1803972600` | `595dca66137c10a187cc53332a2c9c70cbe8d909dc57f90859291f3d4c7ef4a9` | 0.34908738128750394 | 0.5304615020669864 | -0.9097712830109965 | 0.42937987203080275 |
 | 0 | `dwell-scatter` | none | `234c899146a661e8dd0272d7a3937e81f0faee9580b0bbc2dde2267e6a39bde8` | 0.13788661762978327 | 0.8633186127149893 | 0.3559033779930769 | 0.14836848289611435 |
 
-The factor names in these rows are examples; none is built.
+The first three rows are real draws of [dwell scatter](dwell-scatter.md#test-vectors). The other factor names are examples; they are not built.
 
 #### Factor seed override
 
@@ -185,13 +212,15 @@ Keyed draws make the random inputs independent. They do not make the outcomes in
 **Inherited**
 - [Deterministic](../principles.md#deterministic): this spec is that principle made exact.
 - [Perfect first](../principles.md#perfect-first): the baseline adds nothing to the schedule and makes no draws.
+- [Display only](../principles.md#display-only): a profile changes what is reported, never the world, and a dated entry changes it only from its start.
 
 **Local**
 - **Random access over simulation.** When a future factor would be easier to write as a step-by-step simulation, it must still be expressible as a direct function of `t`. If a behavior cannot be, it is not a factor.
 - **Keys over streams.** A draw is named by what it is about, never by when it was asked for. If two draws could ever be computed in a different order, they must already have different keys.
+- **History is frozen.** A named profile changes from a date forward, never backward. When a change could be made either by editing what an entry does or by adding a dated entry, add the entry.
 
 ## Open questions
 
-1. Bit-exact distributions across languages. Uniforms are exact, and IEEE 754 rounds `sqrt` correctly, but it does not require `ln` and `cos` to be correctly rounded, so another language's math library may differ in the last bit. Rounding to whole seconds hides this except at a rounding boundary. Options: require a correctly rounded math library, or use formulas built only from exact operations.
+1. Bit-exact distributions across languages. Uniforms are exact, and IEEE 754 rounds `sqrt` correctly, but it does not require `ln` and `cos` to be correctly rounded, so another language's math library may differ in the last bit. Rounding to whole seconds hides this except at a rounding boundary. Options: require a correctly rounded math library, or use formulas built only from exact operations. Dwell scatter avoids the question: it uses only exact operations and `sqrt`.
 2. Whether a custom profile may start from a named one, for example `realistic,breakdowns` or `realistic,-signal-delays`.
-3. The factors in `realistic` and its pinned seed.
+3. How a change to the world (a new route, a new headway) meets [frozen history](#history-is-frozen). Today it changes past bytes under every profile, `baseline` included, and the frozen digests must be updated in that pull request. A world with dated changes would keep the past, at the cost of a bigger model.

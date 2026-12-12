@@ -95,13 +95,14 @@ The seed is taken only from the `seed` query parameter, or is the profile's pinn
 | `seed` | integer | The resolved seed |
 | `default_profile` | string | The default profile |
 | `profiles` | [string] | The named profiles, sorted |
-| `factors` | [string] | The factors this build knows, sorted. Empty until the first is built. |
+| `factors` | [string] | The factors this build knows, sorted |
+| `named_profiles` | object | Each named profile's committed definition ([dated entries](../behaviors/determinism.md#dated-entries)): the profile's name to `{"pinned_seed": integer, "entries": [{"factor": string, "settings": {name: string}, "start": "YYYY-MM-DD" or null, "end": "YYYY-MM-DD" or null}]}`, entries in their committed order |
 
 ## Response
 
 - `200` with the body above.
 - `400` with `application/json` `{"error": "bad_parameter", "parameter": name, "message": text}` when a parameter is malformed or out of range, when `speed` is given without `from`, or when `at` falls outside the calendar range.
-- `400` with `{"error": "bad_parameter", "parameter": "profile", "source": source, "message": text}` when the profile breaks the [grammar](../behaviors/determinism.md#grammar) or its rules, or is given both in the query and in the path. `source` is `query`, `path` or `cookie`, whichever held the bad profile.
+- `400` with `{"error": "bad_parameter", "parameter": "profile", "source": source, "message": text}` when the profile breaks the [grammar](../behaviors/determinism.md#grammar) or its rules, including a factor setting outside its range (`dwell-scatter:scale=3`), or is given both in the query and in the path. `source` is `query`, `path` or `cookie`, whichever held the bad profile.
 - `400` with `{"error": "unknown_factor", "parameter": "profile", "source": source, "name": name, "message": text, "profiles": [string], "factors": [string]}` when the profile names something that is neither a named profile nor a known factor. `profiles` and `factors` list what this build knows, as in `/version`.
 - `404` with `{"error": "not_found"}` for an unknown path.
 - `405` with `{"error": "method_not_allowed"}` and `Allow: GET, HEAD` for any method other than `GET` and `HEAD`, on any path.

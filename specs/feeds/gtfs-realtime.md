@@ -2,7 +2,7 @@
 
 ## Rule
 
-The service publishes three GTFS Realtime feeds: VehiclePositions, TripUpdates and Alerts. Each is computed per request from the schedule, the simulated time `t`, the profile and the seed ([determinism](../behaviors/determinism.md)), with no stored state. The rules below are the `baseline` profile, in which vehicles are exactly on schedule and Alerts is empty. Each disruption factor's spec says what it changes in them.
+The service publishes three GTFS Realtime feeds: VehiclePositions, TripUpdates and Alerts. Each is computed per request from the schedule, the simulated time `t`, the profile and the seed ([determinism](../behaviors/determinism.md)), with no stored state. The rules below are written for the `baseline` profile, in which vehicles are exactly on schedule and Alerts is empty. Each disruption factor's spec says what it changes in them; see [under a factor](#under-a-factor).
 
 A profile changes only what these feeds report against the schedule. It never changes the GTFS Schedule feed: every `trip_id`, `stop_id`, `route_id` and scheduled time in a realtime feed is one the schedule feed has, under every profile.
 
@@ -76,6 +76,16 @@ One entity per trip that is in progress at `t` or whose first departure is after
 
 A stop counts as departed once `t >= d_i`.
 
+### Under a factor
+
+A factor can make a trip run at other times than scheduled: its **actual** arrival `A_i` and departure `D_i` at each stop. [Dwell scatter](../behaviors/dwell-scatter.md#the-state-at-t), the only factor built, does. Then:
+
+- Every rule above about vehicles (which trip a vehicle is on, whether it is in service, the position table) reads `A_i` for `a_i` and `D_i` for `d_i`. The actual timeline decides, never the scheduled one. Under `baseline` the two are the same.
+- A stop counts as departed once `t >= D_i`.
+- TripUpdates holds every trip whose vehicle has not finished it at `t` (`t < A_n`) and whose scheduled first departure is no more than 3,600 seconds after `t`. Under `baseline` this is the rule above.
+- `delay`, `arrival` and `departure` carry the factor's predictions, as its spec says; `delay` is the predicted delay of the trip. Times stay absolute, and delays are predicted minus scheduled seconds.
+- Ids and `start_time` stay the schedule's.
+
 ### Alerts
 
 A valid feed with the header and no entities in the baseline.
@@ -84,7 +94,7 @@ A valid feed with the header and no entities in the baseline.
 
 **Inherited**
 - [Deterministic](../principles.md#deterministic): every field is a function of `t`, the profile and the seed; see [determinism](../behaviors/determinism.md).
-- [Perfect first](../principles.md#perfect-first): zero delay everywhere in the baseline.
+- [Perfect first](../principles.md#perfect-first): zero delay everywhere in the baseline; delays come only from a profile's factors.
 - [Legible over realistic](../principles.md#legible-over-realistic): constant speed between stops, so a reader can compute any position by hand.
 
 ## Open questions
