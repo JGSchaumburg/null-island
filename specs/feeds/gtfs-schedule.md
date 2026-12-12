@@ -2,7 +2,7 @@
 
 ## Rule
 
-The build turns the world into one GTFS Schedule zip for SimTA. It is regenerated on every change, is byte-identical for identical source, and must pass MobilityData's canonical GTFS validator with no errors.
+The build turns the world into one GTFS Schedule zip for SimTA. It is regenerated on every change, is byte-identical for identical source, and must pass MobilityData's canonical GTFS validator with no errors, except the one notice accepted by name in [Points near 0, 0](#points-near-0-0).
 
 ## Applies To
 
@@ -118,10 +118,21 @@ The feed version depends only on the source, so the same world always has the sa
 
 ### Validator gate
 
-- CI runs MobilityData's canonical GTFS validator, at a version pinned in the repo, on every build. The pin is `VERSION` in [`tools/gtfs-validator/run.sh`](../../tools/gtfs-validator/run.sh), which runs it on a built zip, either in the validator's container image or from its release jar.
-- The gate passes when the report has zero notices of severity ERROR.
+- CI runs MobilityData's canonical GTFS validator, at a version pinned in the repo, on every build. The pin is `VERSION` in [`tools/gtfs-validator/run.sh`](../../tools/gtfs-validator/run.sh), which runs it on a built zip, either in the validator's container image or from its release jar, and then applies the gate.
+- The gate passes when every notice of severity ERROR in the report has a code listed in the allowlist, [`tools/gtfs-validator/allowed-notices.txt`](../../tools/gtfs-validator/allowed-notices.txt), and the validator reported no system errors. Any other ERROR fails it.
+- The allowlist holds one notice code per line, each with a comment giving the reason and the date it was accepted. It holds exactly `point_near_origin` ([Points near 0, 0](#points-near-0-0)). Adding a code is its own pull request and the project owner's decision.
+- An allowed notice is still in the report and in the gate's summary. Only its effect on the outcome changes.
 - Warnings and infos do not fail the gate. The full report is kept as a CI artifact, and the plan that first passes the gate records the notices it saw.
+- The validator has no switch to turn off a rule ([Points near 0, 0](#points-near-0-0)), so the gate is applied to its JSON report by [`tools/gtfs-validator/gate.py`](../../tools/gtfs-validator/gate.py). It prints the notices by severity and code, marks the allowed ones, and exits 1 if the gate fails.
 - Raising the pinned validator version is its own pull request, so a new notice is never mixed with a world change.
+
+### Points near 0, 0
+
+Null Island stays at latitude 0, longitude 0 ([principles](../principles.md#purpose)). The validator's `point_near_origin` notice is accepted by name, and no other.
+
+- **Evidence.** Validator 9.0.1 on the seed world reports `point_near_origin`, severity ERROR, 300 times: every row of `stops.txt` (147) and of `shapes.txt` (153). The rule flags any point within 1 degree of 0, 0 on both axes, so it covers the whole island, not just City Hall. Every other check passes: the only other notice is `service_extends_far_in_the_future` (INFO, 2).
+- **No switch upstream.** The 9.0.1 command line has no option to skip a rule or a notice, and neither has the newest `master`. The validator finds every validator class on the class path and loads them all (`ClassGraphDiscovery.discoverValidators` and `ValidationRunner`), and the generated coordinate validators raise the notice for any point near the origin with its severity fixed at ERROR (`LatLonValidatorGenerator`, `S2Earth.isNearOrigin`, `PointNearOriginNotice`). Requests for a way to exclude or reconfigure rules are open upstream: MobilityData/gtfs-validator issues [#215](https://github.com/MobilityData/gtfs-validator/issues/215), [#1441](https://github.com/MobilityData/gtfs-validator/issues/1441) and [#1564](https://github.com/MobilityData/gtfs-validator/issues/1564).
+- **If upstream adds a switch**, the gate may use it in place of the allowlist, in the pull request that raises the pinned version.
 
 ## Principles
 
@@ -132,7 +143,7 @@ The feed version depends only on the source, so the same world always has the sa
 
 ## Open questions
 
-1. Points at or near 0, 0 are flagged by the validator as errors. **The gate passes except notice `point_near_origin`.** The first run (validator 9.0.1, the seed world, plan [`gtfs-schedule`](../../plans/gtfs-schedule.md)) reported 300 `point_near_origin` notices, severity ERROR: one for every row of `stops.txt` (147) and every row of `shapes.txt` (153). The rule flags any point within 1 degree of 0, 0 on both axes, so it covers the whole island, not just City Hall. It was the only ERROR; the only other notice was `service_extends_far_in_the_future` (INFO, 2). Still to decide: allow exactly `point_near_origin` through a committed allowlist with the reason, or ask upstream for a way to mark a deliberate location. Until then the gate is not green.
+1. Settled 2026-12-12 by the project owner: Null Island stays at 0, 0 and the gate accepts `point_near_origin` by name. The decision and its evidence are in [Points near 0, 0](#points-near-0-0).
 2. Whether slashes in GTFS ids cause trouble for common consumers. They are valid GTFS; the question is whether to keep them as a deliberate test of consumers or to map them to another character.
 3. Whether interchanges should be linked in `transfers.txt` once the interchange question in [transit-network.md](../world/transit-network.md#open-questions) is settled.
 4. Whether `feed_version` should also carry a human-readable date or release number.
