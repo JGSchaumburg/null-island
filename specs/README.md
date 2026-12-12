@@ -17,8 +17,8 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`world/validation.md`](world/validation.md) | Rules every world change must pass |
 | [`feeds/gtfs-schedule.md`](feeds/gtfs-schedule.md) | The GTFS Schedule feed and its validator gate |
 | [`feeds/gtfs-realtime.md`](feeds/gtfs-realtime.md) | The GTFS Realtime feeds and how vehicle state is computed |
-| [`api/endpoints.md`](api/endpoints.md) | HTTP endpoints, time parameters, errors and caching |
-| [`behaviors/determinism.md`](behaviors/determinism.md) | State as a function of time, scenario and seed |
+| [`api/endpoints.md`](api/endpoints.md) | HTTP endpoints, time and profile parameters, the profile prefix and cookie, errors and caching |
+| [`behaviors/determinism.md`](behaviors/determinism.md) | State as a function of time, profile and seed; profiles; keyed random draws |
 | [`screens/map-viewer.md`](screens/map-viewer.md) | The browser map viewer |
 
 ## Conventions

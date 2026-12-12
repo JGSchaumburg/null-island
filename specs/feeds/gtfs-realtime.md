@@ -2,7 +2,9 @@
 
 ## Rule
 
-The service publishes three GTFS Realtime feeds: VehiclePositions, TripUpdates and Alerts. Each is computed per request from the schedule and the simulated time `t`, with no stored state, by the rules below. In the baseline, vehicles are exactly on schedule and Alerts is empty.
+The service publishes three GTFS Realtime feeds: VehiclePositions, TripUpdates and Alerts. Each is computed per request from the schedule, the simulated time `t`, the profile and the seed ([determinism](../behaviors/determinism.md)), with no stored state. The rules below are the `baseline` profile, in which vehicles are exactly on schedule and Alerts is empty. Each disruption factor's spec says what it changes in them.
+
+A profile changes only what these feeds report against the schedule. It never changes the GTFS Schedule feed: every `trip_id`, `stop_id`, `route_id` and scheduled time in a realtime feed is one the schedule feed has, under every profile.
 
 ## Applies To
 
@@ -81,7 +83,7 @@ A valid feed with the header and no entities in the baseline.
 ## Principles
 
 **Inherited**
-- [Deterministic](../principles.md#deterministic): every field is a function of `t`; see [determinism](../behaviors/determinism.md).
+- [Deterministic](../principles.md#deterministic): every field is a function of `t`, the profile and the seed; see [determinism](../behaviors/determinism.md).
 - [Perfect first](../principles.md#perfect-first): zero delay everywhere in the baseline.
 - [Legible over realistic](../principles.md#legible-over-realistic): constant speed between stops, so a reader can compute any position by hand.
 
