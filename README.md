@@ -8,7 +8,7 @@ It exists so transit data tools can be built, tested and demonstrated against a 
 
 ## Status
 
-Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed from it, and draws it all in a map viewer, but no instance is published yet. The seed world is in [`world/`](world/) and the design is written down as [specs](specs/README.md), with the work ahead in [plans](plans/README.md). Station, line and place names are provisional.
+Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed from it, and draws it all in a map viewer. Its container image is built and published from every commit to `main` ([Run the image](#run-the-image)), but no always-on instance is public yet. The seed world is in [`world/`](world/) and the design is written down as [specs](specs/README.md), with the work ahead in [plans](plans/README.md). Station, line and place names are provisional.
 
 ## The seed network
 
@@ -19,6 +19,21 @@ Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed 
 | Bus | 8, including a ring route, shore routes, a downtown circulator and a shuttle on Epsilon Isle | 99 stops |
 
 About 90 route km. Local time is UTC.
+
+## Run the image
+
+The service is published as a public container image, `ghcr.io/jarvusinnovations/null-island`, built from every commit to `main`. It needs no configuration: no environment variables, volumes or network access. It runs as a non-root user and works with a read-only root filesystem.
+
+    docker run --rm -p 8080:8080 ghcr.io/jarvusinnovations/null-island:main
+
+It takes a few seconds to build the schedule, then open:
+
+- <http://127.0.0.1:8080/> for the map viewer, or <http://127.0.0.1:8080/p/baseline/> for the perfect schedule
+- <http://127.0.0.1:8080/gtfs/schedule.zip> for the GTFS Schedule feed
+- <http://127.0.0.1:8080/gtfs-rt/vehicle-positions>, `/gtfs-rt/trip-updates` and `/gtfs-rt/alerts` for GTFS Realtime (add `?format=json` to read them)
+- <http://127.0.0.1:8080/version> and <http://127.0.0.1:8080/healthz>
+
+The full list, with the time and profile parameters, is in [specs/api/endpoints.md](specs/api/endpoints.md). The `main` tag moves with `main`; each commit is also tagged with its full SHA, which never moves. Set `PORT` to listen on another port inside the container.
 
 ## Principles
 

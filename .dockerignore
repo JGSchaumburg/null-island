@@ -1,8 +1,12 @@
-.git
-.venv
-dist
-build
+# The build context holds only what the image needs: the package, the world and the sheet configs.
+# Everything else, a local dist/ and .venv/ among it, stays out.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+!world/
+!.gitsheets/
 **/__pycache__
 **/*.pyc
 **/*.egg-info
-.pytest_cache
