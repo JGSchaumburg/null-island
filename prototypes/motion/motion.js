@@ -792,8 +792,30 @@ function fillControls() {
     location.search = q.toString();
   };
   $('run').onclick = () => runBenchmark('quick').catch(benchFailed);
-  $('copy').onclick = () => navigator.clipboard.writeText(JSON.stringify(window.__benchResult, null, 1))
-    .then(() => { $('status').textContent = 'Copied.'; }, () => { $('status').textContent = 'Copy failed: open Result JSON below.'; });
+  // The clipboard API exists only on https and localhost. Anywhere else (a phone
+  // opening the page by a plain http address) select the JSON so it can be copied by hand.
+  $('copy').onclick = () => {
+    const text = JSON.stringify(window.__benchResult, null, 1);
+    const byHand = () => {
+      const pre = $('json');
+      pre.textContent = text;
+      pre.closest('details').open = true;
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      $('status').textContent = ok ? 'Copied.' : 'Result JSON is selected below: copy it from there.';
+      pre.scrollIntoView({ block: 'nearest' });
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => { $('status').textContent = 'Copied.'; }, byHand);
+    } else {
+      byHand();
+    }
+  };
 }
 
 async function main() {
