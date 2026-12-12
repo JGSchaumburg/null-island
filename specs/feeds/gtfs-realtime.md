@@ -83,3 +83,4 @@ A valid feed with the header and no entities in the baseline.
 2. The TripUpdates window of one hour.
 3. Whether to report `INCOMING_AT` shortly before a stop, as some real feeds do.
 4. Whether waiting vehicles between trips should be reported on the trip they just finished or the next one. This spec says the next one.
+5. Whether a vehicle that waits a long time between trips should leave service and come back with a new pull-out. Today a block is in service from its first pull-out to its last arrival, so the peak fleet waits at terminals all day: at weekday 12:00 in the seed, 20 subway vehicles are in service and 10 of them are moving.
