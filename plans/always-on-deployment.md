@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [realtime-service, continuous-integration]
 specs:
   - specs/architecture.md
