@@ -11,7 +11,7 @@ each one as it actually runs (Run); the vehicle and the predictions at `t` are r
 
     from null_island import realtime, schedule, world
     model = realtime.Model(schedule.build(world.load()))
-    st = model.state(1803972600)                     # 2027-03-01T07:30:00Z
+    st = model.state(1803886200)                     # 2027-03-01T07:30:00Z
     data = realtime.encode(realtime.vehicle_positions(model, st))
 """
 import bisect
