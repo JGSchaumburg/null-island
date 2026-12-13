@@ -566,7 +566,9 @@ FRAME = """() => {
 
 def settle(p):
     p.page.wait_for_function(SETTLED, timeout=60000)
-    p.page.wait_for_timeout(100)   # a frame or two, so the clock is drawn
+    # The clock is drawn by the next animation frame, which software WebGL can take a while to reach.
+    p.page.wait_for_function("document.getElementById('clock').textContent"
+                             " === clockText(window.__viewer.state.fleet.drawnTime(performance.now()))", timeout=60000)
     return p.js(FRAME)
 
 
