@@ -7,6 +7,10 @@ provisional buildings, and the routes the service adds for them.
     v.routes()             # "/viewer/{path}", the page's files, never under a prefix
     fetch_vendor(root)     # what `null-island viewer-assets` runs
 
+The page is always revalidated, and every file it loads from /viewer/ is addressed by its content,
+/viewer/<file>?v=<version>, and cached forever when the version is current (specs/api/endpoints.md#caching).
+Versions are computed once, when the Viewer is built.
+
 Third-party files are listed in vendor.json with a URL and a SHA-384 hash. They are never committed:
 fetch_vendor downloads them into dist/viewer/vendor/ under the repo root and keeps only files whose hash
 matches. The service loads them at startup and serves only those that match; without them the page
@@ -16,6 +20,7 @@ import base64
 import hashlib
 import json
 import os
+import urllib.parse
 import urllib.request
 from importlib import resources
 
@@ -25,8 +30,10 @@ from starlette.routing import Route
 from . import buildings
 
 PAGE_FILES = ("index.html", "viewer.js", "viewer.css")
-PAGE_MAX_AGE = 300
-VENDOR_MAX_AGE = 86400
+PAGE_CACHE = "no-cache"
+SHORT_CACHE = "public, max-age=300"
+IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+GLYPHS = "vendor/fonts/"
 MEDIA_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -95,6 +102,19 @@ def _etag(data):
     return '"' + hashlib.sha256(data).hexdigest()[:20] + '"'
 
 
+def version(data):
+    """The version a file is addressed by: the first 12 hex digits of the SHA-256 of its bytes."""
+    return hashlib.sha256(data).hexdigest()[:12]
+
+
+def glyphs_version(files):
+    """One version for all the glyphs, which the map library addresses through one template."""
+    h = hashlib.sha256()
+    for path in sorted(files):
+        h.update(path.encode("utf-8") + b"\0" + hashlib.sha256(files[path]).digest())
+    return h.hexdigest()[:12]
+
+
 class Viewer:
     """Everything the viewer serves, read or built once when the service starts."""
 
@@ -115,41 +135,77 @@ class Viewer:
         own = {name: static.joinpath(name).read_bytes() for name in PAGE_FILES}
         self.files = {name: own[name] for name in PAGE_FILES if name != "index.html"}
         self.files["buildings.geojson"] = buildings.provisional(w).encode("utf-8")
+        self.versions = self._versions()
         self.page = self._page(own["index.html"].decode("utf-8"))
+
+    def _versions(self):
+        """The current version of every file under /viewer/, keyed by its path below /viewer/."""
+        out = {path: version(data) for path, data in self.files.items()}
+        glyphs = {}
+        for path, data in self.vendor.items():
+            full = "vendor/" + path
+            if full.startswith(GLYPHS):
+                glyphs[full] = data
+            else:
+                out[full] = version(data)
+        if glyphs:
+            v = glyphs_version(glyphs)
+            out.update({path: v for path in glyphs})
+        return out
+
+    def url(self, path):
+        """The address the page uses for a file under /viewer/: versioned when the file is present."""
+        quoted = "/viewer/" + urllib.parse.quote(path)
+        v = self.versions.get(path)
+        return f"{quoted}?v={v}" if v else quoted
+
+    def glyphs_url(self):
+        """The glyph template for the map library, versioned when any glyphs are present."""
+        v = next((v for path, v in self.versions.items() if path.startswith(GLYPHS)), None)
+        template = "/viewer/" + GLYPHS + "{fontstack}/{range}.pbf"
+        return f"{template}?v={v}" if v else template
+
+    def assets(self):
+        """The versioned addresses of the files viewer.js fetches itself."""
+        return {"proto": self.url("vendor/gtfs-realtime.proto"), "buildings": self.url("buildings.geojson"),
+                "glyphs": self.glyphs_url()}
 
     def _page(self, template):
         """The page with the vendor and own files linked, each with its integrity hash."""
-        styles, scripts = [], []
+        assets = json.dumps(self.assets(), sort_keys=True).replace("</", "<\\/")
+        styles, scripts = [], [f'<script type="application/json" id="viewer-assets">{assets}</script>']
         for entry in manifest():
             path, sri = entry["path"], entry["integrity"]
             if path.endswith(".css"):
-                styles.append(f'<link rel="stylesheet" href="/viewer/vendor/{path}" integrity="{sri}">')
+                styles.append(f'<link rel="stylesheet" href="{self.url("vendor/" + path)}" integrity="{sri}">')
             elif path.endswith(".js"):
-                scripts.append(f'<script src="/viewer/vendor/{path}" integrity="{sri}"></script>')
+                scripts.append(f'<script src="{self.url("vendor/" + path)}" integrity="{sri}"></script>')
         css, js = self.files["viewer.css"], self.files["viewer.js"]
-        styles.append(f'<link rel="stylesheet" href="/viewer/viewer.css" integrity="{integrity(css)}">')
-        scripts.append(f'<script src="/viewer/viewer.js" integrity="{integrity(js)}"></script>')
+        styles.append(f'<link rel="stylesheet" href="{self.url("viewer.css")}" integrity="{integrity(css)}">')
+        scripts.append(f'<script src="{self.url("viewer.js")}" integrity="{integrity(js)}"></script>')
         page = template.replace("<!--styles-->", "\n".join(styles)).replace("<!--scripts-->", "\n".join(scripts))
         return page.encode("utf-8")
 
-    def _respond(self, data, media_type, max_age):
-        return Response(data, media_type=media_type,
-                        headers={"ETag": _etag(data), "Cache-Control": f"public, max-age={max_age}"})
+    def _respond(self, data, media_type, cache):
+        return Response(data, media_type=media_type, headers={"ETag": _etag(data), "Cache-Control": cache})
 
     async def page_handler(self, request):
-        return self._respond(self.page, MEDIA_TYPES[".html"], PAGE_MAX_AGE)
+        return self._respond(self.page, MEDIA_TYPES[".html"], PAGE_CACHE)
 
     async def asset_handler(self, request):
+        """A file under /viewer/: cached forever when the request names its current version, else briefly.
+
+        A missing or stale version still gets the current bytes, so a page loaded before a deploy keeps working.
+        """
         path = request.path_params["path"]
         if path.startswith("vendor/"):
             data = self.vendor.get(path[len("vendor/"):])
-            max_age = VENDOR_MAX_AGE
         else:
             data = self.files.get(path)
-            max_age = PAGE_MAX_AGE
         if data is None:
             return JSONResponse({"error": "not_found"}, status_code=404)
-        return self._respond(data, _media_type(path), max_age)
+        current = request.query_params.get("v") == self.versions.get(path)
+        return self._respond(data, _media_type(path), IMMUTABLE_CACHE if current else SHORT_CACHE)
 
     def routes(self):
         return [Route("/viewer/{path:path}", self.asset_handler)]
