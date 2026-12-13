@@ -132,7 +132,7 @@ Why: "The dice say what went wrong. The rules say what that does to everything e
 
 ## 11. The world is out of scope
 
-Source: principles.md, "One world for everyone" and "Display only"; `CLAUDE.md`, "World files".
+Source: principles.md, "One world for everyone" and "Display only"; `.claude/CLAUDE.md`, "World files".
 
 - A factor never edits `world/` or `.gitsheets/`. The world is changed only through gitsheets, in its own pull request, and that changes history under every profile (open question 3 in determinism.md).
 - If a factor needs data the world lacks (a list of signal segments, a depot), stop and discuss it with the analyst and a maintainer: it may belong in the world as new records, which is a separate change, or in the factor's own constants, cited in its spec. Dwell scatter keeps its per-mode table in its own module and spec.
