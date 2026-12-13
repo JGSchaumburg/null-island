@@ -58,7 +58,7 @@ def requests(manifest):
     now = int(time.time())
     out = [("/healthz", "text/plain"), ("/version", "application/json"),
            ("/gtfs/schedule.zip", "application/zip"),
-           ("/world/map.geojson", GEOJSON), ("/world/alignments.geojson", GEOJSON),
+           ("/world/map.geojson", GEOJSON), ("/world/alignments.geojson", GEOJSON), ("/world/streets.geojson", GEOJSON),
            ("/", "text/html"), ("/viewer/viewer.js", "text/javascript"), ("/viewer/viewer.css", "text/css"),
            ("/viewer/buildings.geojson", GEOJSON)]
     for feed in FEEDS:
@@ -68,7 +68,7 @@ def requests(manifest):
         p = f"/p/{profile}"
         out += [(f"{p}/", "text/html"), (p, "text/html"), (f"{p}/version", "application/json"),
                 (f"{p}/gtfs/schedule.zip", "application/zip"), (f"{p}/world/map.geojson", GEOJSON),
-                (f"{p}/world/alignments.geojson", GEOJSON)]
+                (f"{p}/world/alignments.geojson", GEOJSON), (f"{p}/world/streets.geojson", GEOJSON)]
         out += [(f"{p}/gtfs-rt/{feed}?at={AT}", PROTOBUF) for feed in FEEDS]
     for entry in manifest:
         path = entry["path"]

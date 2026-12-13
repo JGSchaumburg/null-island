@@ -25,7 +25,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import gtfs, profiles, realtime, schedule, validate, viewer, world
+from . import gtfs, profiles, realtime, schedule, streets, validate, viewer, world
 
 PROTOBUF = "application/x-protobuf"
 GEOJSON = "application/geo+json"
@@ -230,6 +230,8 @@ class Service:
         for rel in world.GEOJSON_FILES:
             with open(f"{w.root}/{rel}", "rb") as fh:
                 self.world_files[rel.split("/", 1)[1]] = fh.read()
+        # The street model, derived from the base map (specs/world/streets.md#published).
+        self.world_files["streets.geojson"] = streets.build(w).geojson().encode()
         self.model = realtime.Model(s)
         self.feed = functools.lru_cache(maxsize=64)(self._feed)
         self.viewer = viewer.Viewer(w)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
