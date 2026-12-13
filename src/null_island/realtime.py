@@ -6,10 +6,11 @@ own spec (specs/behaviors/dwell-scatter.md). The state is a pure function of the
 here reads the clock, does I/O or keeps state between calls: the same inputs give the same bytes, in any
 order, on any machine.
 
-Factors change how long vehicles dwell and how long they take between stops, cancel trips and skip stops
-(specs/behaviors/disruption.md). Model.runs walks a block's trips on a service date and gives each one as it
-actually runs (Run); the vehicle and the predictions at `t` are read from those runs. Alerts are read from
-the records alone.
+Factors change how long vehicles dwell and how long they take between stops, cancel trips, skip stops and
+send trips on detours (specs/behaviors/disruption.md). Model.runs walks a block's trips on a service date and
+gives each one as it actually runs (Run); a detoured trip runs as its modified trip, a TripTimes of its own.
+The vehicle and the predictions at `t` are read from those runs. Alerts and the detours' TripModifications are
+read from the records alone.
 
     from null_island import realtime, schedule, world
     model = realtime.Model(schedule.build(world.load()))
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
-from . import profiles, schedule
+from . import detours, profiles, schedule
 
 STEP = 5                  # the update step, in seconds (specs/feeds/gtfs-realtime.md#common-to-all-three-feeds)
 WINDOW = 3600             # TripUpdates reports trips that start no more than this many seconds after t
@@ -39,6 +40,7 @@ PARKED = "parked"                   # waiting for its next trip, after a long ga
 OUT_OF_SERVICE = "out_of_service"   # before its block's pull-out or after its last arrival
 IN_SERVICE = (ON_TRIP, TURNAROUND, PULLING_OUT)
 DAY = 86400
+HORIZON = 7 * 86400       # TripModifications list service dates that start within this many seconds
 SEED_MAX = profiles.SEED_MAX
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 EPOCH = datetime.date(1970, 1, 1).toordinal()
@@ -78,6 +80,23 @@ class TripTimes:
     dep: tuple
     dist: tuple           # shape_dist_traveled of each stop, as written in stop_times.txt
     mode: str = ""        # subway, rail or bus
+    # A detoured trip's modified trip (specs/behaviors/disruption.md#detours) has its own stops, times,
+    # distances and shape. orig maps each of its stops to the original trip's stop index, or None for a
+    # replacement stop; base is the original TripTimes and mod the detour (detours.Mod). None otherwise.
+    stops: tuple = None
+    shape: object = None
+    orig: tuple = None
+    base: object = None
+    mod: object = None
+
+    def stop(self, i):
+        """The schedule.Stop of stop i."""
+        return self.stops[i] if self.stops is not None else self.trip.stop_times[i].stop
+
+    @property
+    def path(self):
+        """What point_along reads: the modified shape, or the trip's pattern."""
+        return self.shape if self.shape is not None else self.trip.pattern
 
 
 @dataclass(frozen=True)
@@ -166,6 +185,29 @@ class Perturbation:
             got = self._active[date] = tuple(k for k, (e, *_) in enumerate(self.parts) if e.applies(ymd))
         return got
 
+    def detour(self, x, active):
+        """The detour impl that applies to a trip among the active parts, or None. Validation keeps it to one."""
+        for k in active:
+            impl = self.parts[k][1]
+            if hasattr(impl, "modified") and impl.applies(x):
+                return impl
+        return None
+
+    def trip(self, x, date, active):
+        """(cancelled, skip, y) for one trip on a service date (YYYYMMDD), by composition steps 2 to 4: y is the
+        trip as it runs, its modified trip when a detour applies, and skip is a boolean per stop of y, or None."""
+        cancelled, skip = self.status(x, date, active)
+        if cancelled:
+            return True, None, x
+        det = self.detour(x, active)
+        if det is None:
+            return False, skip, x
+        y = det.modified(x, lambda **kw: TripTimes(x.trip, x.block, mode=x.mode, **kw))
+        if skip is not None:
+            skip = tuple(o is not None and skip[o] for o in y.orig)
+            skip = skip if any(skip) else None
+        return False, skip, y
+
     def status(self, x, date, active):
         """(cancelled, skip) for one trip on a service date (YYYYMMDD): whether any active cancellation cancels
         it whole, and else the stops any of them skips, a boolean per stop, or None when none is skipped
@@ -234,11 +276,22 @@ class Perturbation:
 
 
 @dataclass(frozen=True)
+class DetourAt:
+    """One detour in one direction in the trip updates feed at a moment (specs/behaviors/disruption.md#detours)."""
+    record: object        # disruptions.DetourRecord
+    plan: object          # detours.Plan
+    dates: tuple          # service dates, YYYYMMDD
+    trip_ids: tuple       # sorted by bytes
+    alert: str = None     # the attached alert's id
+
+
+@dataclass(frozen=True)
 class State:
     t: int
     vehicles: tuple       # Vehicle of every block between its pull-out and its last arrival, any activity, by id
     trips: tuple          # Prediction, sorted by entity id
     alerts: tuple = ()    # (disruptions.AlertRecord, [(start, end or None), ...]) in force or coming, by id
+    detours: tuple = ()   # DetourAt in force or coming within seven days
 
 
 def _published(d):
@@ -352,10 +405,47 @@ class Model:
                 preds.extend(ps)
         vehicles.sort(key=lambda v: v.block.block_id.encode())
         preds.sort(key=lambda p: trip_entity_id(p).encode())
-        alerts = ()
+        alerts, dets = (), ()
         if perturb is not None and self.disruptions is not None:
             alerts = tuple(self.disruptions.alerts_at(t, perturb.picked, self.active))
-        return State(t, tuple(vehicles), tuple(preds), alerts)
+            dets = tuple(self.detours_at(t, perturb, self.back if back is None else back))
+        return State(t, tuple(vehicles), tuple(preds), alerts, dets)
+
+    def detours_at(self, t, perturb, back):
+        """The detours of the profile in force or coming at t, one per record and direction
+        (specs/behaviors/disruption.md#detours): service dates from the earliest whose blocks can still be on
+        the road to the last that starts within seven days, and the trips detoured on them."""
+        d = self.disruptions
+        today = t // DAY + EPOCH
+        out = []
+        for rid in sorted(perturb.picked, key=str.encode):
+            rec = d.detours.get(rid)
+            if rec is None or t < day_midnight(datetime.date.fromisoformat(rec.start).toordinal()):
+                continue
+            impl = d.impls[rid]
+            dates = []
+            for ordinal in range(today - back, (t + HORIZON - 1) // DAY + EPOCH + 1):
+                ymd = datetime.date.fromordinal(ordinal).isoformat()
+                if day_midnight(ordinal) >= t + HORIZON or not rec.window.applies(ymd):
+                    continue
+                sids = [sid for sid in self.active(ordinal) if rec.services is None or sid in rec.services]
+                if sids:
+                    dates.append((ordinal, sids))
+            alert = next((a.id for a in d.alerts.values() if a.attach == rid), None)
+            for route in self.schedule.routes:
+                for pattern in route.patterns:
+                    plan = impl.plan(pattern)
+                    if plan is None:
+                        continue
+                    ids, used = set(), []
+                    for ordinal, sids in dates:
+                        got = set().union(*(impl.trip_ids(pattern, sid, self.times.get(sid, ())) for sid in sids))
+                        if got:
+                            ids |= got
+                            used.append(start_date(ordinal))
+                    if ids:
+                        out.append(DetourAt(rec, plan, tuple(used), tuple(sorted(ids, key=str.encode)), alert))
+        return out
 
     def perturbation(self, profile, seed):
         """The profile's factors ready to apply, or None for a profile with none (baseline): no draws at all."""
@@ -385,12 +475,18 @@ class Model:
                 yield Run(x, x.arr, x.dep, (0,) * len(x.arr))
                 continue
             n = len(x.arr)
-            cancelled, skip = on[0].status(x, ymd, on[1])
+            cancelled, skip, y = on[0].trip(x, ymd, on[1])
             if cancelled:
                 yield Run(x, x.arr, x.dep, (0,) * n, True)
                 continue
             extra = on[0].extra(x, ymd, on[1])
             run = on[0].running(x, ymd, on[1])
+            if y is not x:
+                # The modified trip: draws by original stop, delays on original segments only.
+                o = y.orig
+                extra = [extra[i] if i is not None else 0 for i in o]
+                run = [run[o[k]] if o[k] is not None and o[k + 1] == o[k] + 1 else 0 for k in range(len(o) - 1)]
+                x, n = y, len(y.arr)
             late = [0 if prev is None else max(0, prev.late[-1] - (x.dep[0] - prev.x.arr[-1]))]
             alpha = [late[0]]                    # lateness arriving at each stop
             for i in range(1, n - 1):
@@ -453,7 +549,7 @@ class Model:
             nx = self.trip_times[trip.trip_id]
             if nx.dep[0] > s + WINDOW:
                 break
-            cancelled, skip = on[0].status(nx, ymd, on[1]) if on is not None else (False, None)
+            cancelled, skip, nx = on[0].trip(nx, ymd, on[1]) if on is not None else (False, None, nx)
             if cancelled:
                 preds.append(Prediction(nx, date, 0, cancelled=True))
                 continue
@@ -515,7 +611,7 @@ class Model:
                 dist = x.dist[i] + (x.dist[i + 1] - x.dist[i]) * (s - run.dep[i]) / span
                 i, status = i + 1, IN_TRANSIT_TO
             activity = ON_TRIP
-        lon, lat, bearing = point_along(x.trip.pattern, dist)
+        lon, lat, bearing = point_along(x.path, dist)
         return Vehicle(block, date, activity, x, i, status, dist, lat, lon, bearing, speed)
 
 
@@ -605,43 +701,132 @@ def vehicle_positions(model, st):
         vp.position.longitude = v.lon
         vp.position.bearing = v.bearing
         vp.position.speed = v.speed
-        vp.current_stop_sequence = v.stop + 1
-        vp.stop_id = v.trip.trip.stop_times[v.stop].stop.stop_id
-        vp.current_status = v.status
+        i, status = v.stop, v.status
+        if v.trip.orig is not None:
+            # A detoured vehicle reports its original trip's stops: on the path, in transit to the rejoin stop.
+            i = v.trip.orig[v.stop]
+            if i is None:
+                i, status = v.trip.mod.plan.last, IN_TRANSIT_TO
+        vp.current_stop_sequence = i + 1
+        vp.stop_id = v.trip.trip.stop_times[i].stop.stop_id
+        vp.current_status = status
         vp.timestamp = st.t
     return msg
 
 
+def _stop_update(tu, seq, stop_id, p, i, arr, dep, midnight):
+    """One stop time update: p's prediction at stop i of its trip, against the scheduled arr and dep."""
+    u = tu.stop_time_update.add()
+    u.stop_sequence = seq
+    u.stop_id = stop_id
+    if p.skip is not None and p.skip[i]:
+        u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
+        return                           # passes without stopping: no times
+    u.arrival.time = midnight + p.arr[i]
+    u.arrival.delay = p.arr[i] - arr
+    u.departure.time = midnight + p.dep[i]
+    u.departure.delay = p.dep[i] - dep
+    u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SCHEDULED
+
+
+def _trip_update(tu, p, t):
+    """The TripUpdate of a trip as scheduled; for a detoured trip, the fallback on its own trip id, with the
+    stops it does not serve SKIPPED until it leaves its shape (specs/behaviors/disruption.md#detours)."""
+    x = p.trip
+    _trip(tu.trip, x, p.date)
+    if p.cancelled:
+        tu.trip.schedule_relationship = rt.TripDescriptor.CANCELED
+        tu.timestamp = t
+        return                           # no vehicle, no delay and no stop time updates
+    if p.vehicle is not None and p.vehicle.in_service:
+        _vehicle_desc(tu.vehicle, x.block)
+    tu.timestamp = t
+    midnight = day_midnight(p.date)
+    if x.mod is None:
+        tu.delay = p.delay
+        for i in range(p.first, len(x.arr)):
+            _stop_update(tu, i + 1, x.stop(i).stop_id, p, i, x.arr[i], x.dep[i], midnight)
+        return
+    base, plan, rejoin = x.base, x.mod.plan, x.mod.rejoin
+    tu.delay = p.delay + (x.mod.record.delay if p.first >= rejoin else 0)
+    where = {o: k for k, o in enumerate(x.orig) if o is not None}
+    for i in range(len(base.arr)):
+        stop_id = base.trip.stop_times[i].stop.stop_id
+        if plan.first < i < plan.last:
+            if p.first <= plan.first:    # not served, and listed until it leaves its shape
+                u = tu.stop_time_update.add()
+                u.stop_sequence = i + 1
+                u.stop_id = stop_id
+                u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
+            continue
+        k = where[i]
+        if k >= p.first:
+            _stop_update(tu, i + 1, stop_id, p, k, base.arr[i], base.dep[i], midnight)
+
+
+def _modified_update(tu, p, t):
+    """The modified trip's TripUpdate: selected by modified_trip, numbered 1 to m over the modified trip."""
+    x = p.trip
+    sel = tu.trip.modified_trip
+    sel.modifications_id = x.mod.plan.entity_id
+    sel.affected_trip_id = x.trip.trip_id
+    sel.start_date = start_date(p.date)
+    tu.trip.schedule_relationship = rt.TripDescriptor.SCHEDULED
+    if p.vehicle is not None and p.vehicle.in_service:
+        _vehicle_desc(tu.vehicle, x.block)
+    tu.timestamp = t
+    tu.delay = p.delay
+    midnight = day_midnight(p.date)
+    for i in range(p.first, len(x.arr)):
+        _stop_update(tu, i + 1, x.stop(i).stop_id, p, i, x.arr[i], x.dep[i], midnight)
+
+
+def _trip_modifications(tm, d):
+    sel = tm.selected_trips.add()
+    sel.trip_ids.extend(d.trip_ids)
+    sel.shape_id = d.plan.shape.shape_id
+    tm.service_dates.extend(d.dates)
+    m = tm.modifications.add()
+    rec, plan = d.record, d.plan
+    m.start_stop_selector.stop_sequence = plan.first + 2
+    m.start_stop_selector.stop_id = plan.not_served[0].stop_id
+    m.end_stop_selector.stop_sequence = plan.last
+    m.end_stop_selector.stop_id = plan.not_served[-1].stop_id
+    m.propagated_modification_delay = rec.delay
+    for st, (_, travel) in zip(plan.rep_stops, rec.replacements):
+        r = m.replacement_stops.add()
+        r.travel_time_to_stop = travel
+        r.stop_id = st.stop_id
+    if d.alert is not None:
+        m.service_alert_id = d.alert
+    m.last_modified_time = day_midnight(datetime.date.fromisoformat(rec.added).toordinal())
+
+
 def trip_updates(model, st):
+    """TripUpdates, with the TripModifications and Shape entities of the detours in force or coming, all sorted
+    by entity id (specs/feeds/gtfs-realtime.md)."""
     msg = rt.FeedMessage()
     _header(msg, st.t)
+    out = []                             # (entity id, kind, item)
     for p in st.trips:
-        x = p.trip
+        out.append((trip_entity_id(p), "tu", p))
+        if p.trip.mod is not None:
+            out.append((f"{trip_entity_id(p)}/{p.trip.mod.record.id}", "modified", p))
+    for d in st.detours:
+        out.append((d.plan.entity_id, "tm", d))
+        out.append((d.plan.shape.shape_id, "shape", d))
+    for eid, kind, item in sorted(out, key=lambda o: o[0].encode()):
         e = msg.entity.add()
-        e.id = trip_entity_id(p)
-        tu = e.trip_update
-        _trip(tu.trip, x, p.date)
-        if p.cancelled:
-            tu.trip.schedule_relationship = rt.TripDescriptor.CANCELED
-            tu.timestamp = st.t
-            continue                     # no vehicle, no delay and no stop time updates
-        if p.vehicle is not None and p.vehicle.in_service:
-            _vehicle_desc(tu.vehicle, x.block)
-        tu.timestamp = st.t
-        tu.delay = p.delay
-        midnight = day_midnight(p.date)
-        for i in range(p.first, len(x.arr)):
-            u = tu.stop_time_update.add()
-            u.stop_sequence = i + 1
-            u.stop_id = x.trip.stop_times[i].stop.stop_id
-            if p.skip is not None and p.skip[i]:
-                u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
-                continue                 # passes without stopping: no times
-            u.arrival.time = midnight + p.arr[i]
-            u.arrival.delay = p.arr[i] - x.arr[i]
-            u.departure.time = midnight + p.dep[i]
-            u.departure.delay = p.dep[i] - x.dep[i]
-            u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SCHEDULED
+        e.id = eid
+        if kind == "tu":
+            _trip_update(e.trip_update, item, st.t)
+        elif kind == "modified":
+            _modified_update(e.trip_update, item, st.t)
+        elif kind == "tm":
+            _trip_modifications(e.trip_modifications, item)
+        else:
+            e.shape.shape_id = item.plan.shape.shape_id
+            e.shape.encoded_polyline = detours.encode_polyline(item.plan.shape.shape)
     return msg
 
 
