@@ -22,6 +22,7 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`behaviors/dwell-scatter.md`](behaviors/dwell-scatter.md) | The first disruption factor: dwell scatter, how lateness carries, and the predictions |
 | [`behaviors/disruption.md`](behaviors/disruption.md) | The disruption framework: factor kinds, disruption records, effective windows, composition, what each kind does to each feed |
 | [`screens/map-viewer.md`](screens/map-viewer.md) | The browser map viewer |
+| [`proposals/`](proposals/README.md) | Proposals for the owner to read. Not specs: nothing is built from one until it is accepted |
 
 ## Conventions
 
