@@ -6,6 +6,8 @@
 
 The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It sends no other feed parameter. The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
 
+The page also reads `resume`, a speed in the same form as `speed`, which the feeds never see. It names the speed that **Resume** plays at on a page that shows a fixed moment ([Time controls](#time-controls)). It counts only when `speed` is absent or `0`, and a value that is not a speed above 0 and at most 1000 is ignored. Without it, a fixed moment resumes at 1 time.
+
 The profile ([choosing the profile](../api/endpoints.md#choosing-the-profile)):
 
 - Under `/p/<profile>/` the page reads the feeds under the same prefix, so it shows that profile.
@@ -26,7 +28,7 @@ The viewer reads only public endpoints of the same service, the same ones any cl
 | Vehicles | `/gtfs-rt/vehicle-positions` in protobuf, the public feed |
 | Provisional buildings | `/viewer/buildings.geojson` ([Buildings](#buildings)) |
 
-The viewer reads the schedule zip in the browser and unpacks only the files above. It never unpacks `stop_times.txt`, the largest file, which drawing does not need. It decodes VehiclePositions with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets.
+The viewer reads the schedule zip in the browser and unpacks only the files above, plus `feed_info.txt` for the feed's first and last dates ([Time controls](#time-controls)). It never unpacks `stop_times.txt`, the largest file, which drawing does not need. It decodes VehiclePositions with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets.
 
 It makes no request to any other host: no third-party basemap, tile server, font service or analytics. Map glyphs and every script it loads are served by the service.
 
@@ -86,7 +88,7 @@ The base map has one building so far, Null Island City Hall, and how the rest en
 - **A trip is finished before the next begins.** The feed reports a vehicle that has reached the last stop of its trip on its next trip, at that trip's first stop, which is the same place ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). So when a vehicle's trip changed between updates and its new position lies on the rest of its previous trip's shape (within 1 m), it slides along the previous trip's shape to that point, like any other update. It is drawn on its new trip only once it has been drawn at that point, however many updates that takes. An update that arrives while it is still running in changes the position waiting on its new trip and never cuts the run short. Once it is in, it slides along the new trip's shape from its first stop toward the newest position: held at the terminal while the feed holds it there, then moving along the new trip. At 60 times one update is 60 simulated seconds, enough for a train to cover most of a trip's last stretch, so drawing the new position early would take the vehicle off the line well short of the terminal.
 - A vehicle whose new trip starts anywhere else is drawn at its new position without animation. A vehicle new to the feed appears; one gone from the feed is removed. A vehicle that leaves the feed at the end of its trip was last drawn where the feed last reported it, which at a high speed can be short of the terminal: the viewer does not draw it where the feed never put it.
 - A response with the same `header.timestamp` as the latest one, or an earlier one, is not a new update and changes nothing.
-- With `at` fixed and no `speed`, the feed never changes: the viewer reads it once and draws every vehicle where the feed puts it.
+- With `at` fixed and no `speed`, the feed never changes: the viewer reads it once and draws every vehicle where the feed puts it. A moment the time controls pause on or step to is shown the same way ([Time controls](#time-controls)).
 - When the feed has no vehicles, the panel says no vehicles are in service at that time. When a feed request fails, the panel shows the service's error message, and the viewer keeps polling.
 
 ### Details on hover or tap
@@ -101,12 +103,67 @@ Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows 
 
 A small clock shows the simulated date, weekday and time (UTC) of the vehicles as drawn, and the speed. It shows the drawn time ([the rule for smooth motion](#vehicles)), so the clock always matches the positions on screen. It updates with the animation. Beside it is the number of vehicles in the feed.
 
+The status line says `paused` while the time stands still, and the speed while it runs, so it never claims the map is moving when it is not.
+
 ## Actions
 
 - Pan, zoom, rotate and tilt the camera, by mouse, touch and keyboard.
-- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown. This is the only control besides the camera, and it only changes which moment is read from the feed ([Display only](../principles.md#display-only)).
+- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown, and with `Paused` as the speed while the time controls hold the map still. Besides the camera, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
+- Pause, resume, step and copy a link to the moment shown ([Time controls](#time-controls)).
 - Hover or tap for details ([Details on hover or tap](#details-on-hover-or-tap)).
 - Nothing else. There are no controls that change the world, the schedule or the vehicles.
+
+## Time controls
+
+A bar in the panel, always shown under the status line, holds four buttons: **Step back**, **Pause**, **Step forward** and **Copy link**, in that order, with the step size beside the step buttons (`±5 s`, `±1 min`). Each button has an icon and an accessible name. **Pause** is a toggle button: `aria-pressed` is `true` while the time stands still, and its icon is then a play triangle.
+
+### Pause and resume
+
+- **Pause** stops the drawn time where it is, rounded down to the feed's update step of 5 seconds, and the polling stops. That moment is the paused moment. The viewer reads the feed once at it, as a fixed moment (`at=<moment>`, no `speed`), and every vehicle settles onto the feed's position there in the short slide a step uses. Nothing moves after that. The rounding is what lets a link name the frame: the feed answers every second of a step with the same positions, and the drawn positions between updates are the viewer's own, which no link can bring back.
+- **Resume** plays on from the paused moment at the speed set before pausing: the speed the page was loaded at, else `resume` from the URL, else 1. The drawn time starts at the paused moment with every vehicle where it stands, and the feed is read from `at=<moment>&speed=<speed>&from=<the real time Resume was pressed>`. The next update slides each vehicle on by [the rule for smooth motion](#vehicles), so nothing jumps.
+- A page loaded on a fixed moment (`?at=…` with no `speed`, or `speed=0`) starts paused at the feed's moment, which is `at` rounded down to the step.
+
+### Steps
+
+- One step is the simulated time between two feed updates at the resume speed: `max(5, poll interval in seconds × speed)` simulated seconds, rounded to a whole number of 5 second feed steps, at least one. The poll interval is 5 seconds divided by the speed, but at least 1 second, so a step is the larger of 5 seconds and the speed in seconds. A step then moves the map exactly as far as one update moves it while playing, which is the frame a person saw tick by.
+
+  | Resume speed | One step |
+  |---|---|
+  | 1 time, or a page loaded paused with no `resume` | 5 s |
+  | 10 times | 10 s |
+  | 60 times | 1 min |
+  | 300 times | 5 min |
+
+- Step forward and step back move the paused moment by one step and show the feed at exactly that moment, read as a fixed moment. Stepping while playing pauses first, then steps from the paused moment.
+- Every vehicle that keeps its trip slides along its trip's shape, forward or back, from where it is drawn to its position at the new moment, in 250 milliseconds of real time; the clock runs through the same moments with it. A vehicle whose new position is on the rest of the shape it is drawn on (a train running into its terminal) slides along that shape and then takes its new trip; stepping back, a vehicle drawn at the start of its trip whose earlier position is on the earlier trip's shape slides back along that shape. Any other vehicle that changes trip is drawn at its new position at once; one new to the feed appears and one gone is removed. A step is one update interval, under the [long gap](#vehicles) of four, so it always slides. The slide is a fixed straight line in real time, so a test reads it at exact fractions.
+- Holding a step button, or a step key, steps again after 400 milliseconds and then every 250 milliseconds while held.
+- Each step reads the feed once. A step sent while the previous one is still being read cancels it, and a response that arrives after a newer step is ignored.
+- The step buttons stop at the feed's calendar range ([endpoints](../api/endpoints.md#time-parameters)): from 00:00:00Z on `feed_start_date` up to the last step before 00:00:00Z on the day after `feed_end_date`, read from `feed_info.txt`. A button that would leave it is disabled. If the service still refuses a moment, the map stays on the moment shown and the status line gives the service's message.
+
+### The address bar
+
+The URL stays the session: a reload, and a copy of the address bar, always says what is on screen.
+
+- While paused, after Pause and after every step, the viewer rewrites the address with `history.replaceState`, never a reload and never a new history entry: `?at=<moment>&resume=<speed>`, keeping `profile`, `seed`, the path and the camera hash. `<moment>` is ISO 8601 UTC to the second, `2027-03-01T08:03:15Z`, with its colons unescaped. With no `speed`, the URL names a fixed moment ([endpoints](../api/endpoints.md#time-parameters)). `resume` is written only when Resume would play at another speed than 1.
+- After Resume the address becomes `?at=<paused moment>&speed=<speed>`, the same URL the time form writes, so a reload plays from the moment Resume was pressed.
+- A reload while paused shows the same frame, paused, and Resume then plays at the same speed as before the reload.
+- Until a time control is pressed the address is left as it was loaded, so `?at=…&speed=60` and `?at=…` work as they always have.
+
+### Copy link
+
+- **Copy link** is enabled only while paused. It copies the full address of the paused moment, the same text the address bar holds: opening it draws the same clock and every vehicle at the same position.
+- In a secure context it uses the clipboard API. When that is missing or refuses, as on plain `http` from another host, a read-only field with the link appears under the bar with its text selected, the viewer tries the browser's copy command, and the status line says either `Link copied` or `Copy the selected link`. It never fails silently.
+- `Link copied` shows for 2 seconds over the status line, in the same box, so nothing below it moves.
+
+### Keyboard
+
+- Space pauses and resumes, unless the focus is in a form field or on another button or link, where Space keeps its usual meaning.
+- Comma steps back and full stop steps forward, as in common video players, unless the focus is in a form field. The arrow keys stay with the map, which pans with them; they step only while the focus is on a button in the time bar.
+- A hint under the bar names the keys on a screen with a mouse or trackpad. It is hidden on touch screens, where the buttons are the controls.
+
+### Layout
+
+The bar is one row that fits a 390 pixel wide phone screen beside the map controls. Its buttons are at least 40 pixels tall, with a visible focus ring. The legend keeps its toggle in view.
 
 ## Navigation
 
@@ -141,7 +198,7 @@ Measured with the prototype on 2026-12-12, 500 vehicles, no dropped frames on ei
 - [Display only](../principles.md#display-only): camera controls and the choice of time only. The details label reads; it never writes.
 - [One source of truth](../principles.md#one-source-of-truth): the viewer reads the same public feeds as any client, never a private channel.
 - [Legible over realistic](../principles.md#legible-over-realistic): plain looks, so the data stays readable.
-- [Deterministic](../principles.md#deterministic): the URL says which moment is shown, so two people with the same URL see the same vehicles.
+- [Deterministic](../principles.md#deterministic): the URL says which moment is shown, so two people with the same URL see the same vehicles. While paused the address bar is kept in step with the frame, so a copied address is the frame.
 
 **Local**
 - **Confirmed over current.** A vehicle is drawn one update late rather than drawn where it might be. A viewer used to check feed data must never show a position the feed did not report or pass through.
