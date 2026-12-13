@@ -184,6 +184,40 @@ def test_city_hall_is_drawn_by_its_parts_beside_the_station_label(base, browser)
         p.close()
 
 
+# The four 4th streets, inside the old ring and outside it (specs/world/streets.md, decision 6 of the traffic design).
+FOURTH_STREETS = [("West 4th Avenue", -0.00719, 0), ("West 4th Avenue", -0.00719, 0.0108),
+                  ("East 4th Avenue", 0.00719, 0), ("East 4th Avenue", 0.00719, -0.0108),
+                  ("North 4th Street", 0, 0.00719), ("North 4th Street", 0.0108, 0.00719),
+                  ("South 4th Street", 0, -0.00719), ("South 4th Street", -0.0108, -0.00719)]
+
+
+def test_the_4th_streets_are_drawn_secondary_end_to_end_with_their_names(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0300}#16/0/0/0/0")
+    try:
+        labelled = set()
+        for name, lon, lat in FOURTH_STREETS:
+            got = p.page.evaluate("""([lon, lat]) => new Promise((done) => {
+                const map = window.__viewer.state.map;
+                map.once('idle', () => {
+                    const at = map.project([lon, lat]);
+                    const box = [[at.x - 30, at.y - 30], [at.x + 30, at.y + 30]];
+                    const names = (layers) => [...new Set(map.queryRenderedFeatures(box, { layers })
+                        .map((f) => `${f.properties.name}|${f.properties.highway}`))];
+                    done({ road: names(['road']), grid: names(['road-grid']),
+                           labels: [...new Set(map.queryRenderedFeatures({ layers: ['label-road'] }).map((f) => f.properties.name))] });
+                });
+                map.jumpTo({ center: [lon, lat], zoom: 16, bearing: 0, pitch: 0 });
+            })""", [lon, lat])
+            assert f"{name}|secondary" in got["road"], (name, lon, lat, got)
+            assert not any(g.startswith(f"{name}|") for g in got["grid"]), (name, lon, lat, got)
+            labelled |= set(got["labels"])
+        # A line label is placed where it fits, so each street is named in at least one of its two views.
+        assert {name for name, _, _ in FOURTH_STREETS} <= labelled, labelled
+        p.clean(base)
+    finally:
+        p.close()
+
+
 def test_vehicles_move_between_updates_at_a_multiple(base, browser):
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
     try:
