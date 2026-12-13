@@ -1,10 +1,11 @@
 ---
-status: in-progress
+status: done
 depends: [named-places, map-viewer]
 specs:
   - specs/world/base-map.md
   - specs/world/validation.md
   - specs/screens/map-viewer.md
+pr: 24
 ---
 
 # Plan: a proper City Hall
@@ -31,12 +32,12 @@ Out: any other building, a label for the building, and any change to stops, rout
 
 ## Validation
 
-- [ ] `null-island validate` passes, and each of M7 and M8 fires on a world broken that way in `tests/test_rules.py`.
-- [ ] A test checks that City Hall exists with its parts, lies inside one block, clears the streets, the square and every alignment, that stacked parts agree on base and height, that the tower is the tallest structure in the building set, and that no provisional box touches its block.
-- [ ] A test checks that `tools/world/city_hall.py` reproduces the committed features.
-- [ ] `tests/test_frozen_history.py` passes unedited, and the baseline digest pinned in CI is unchanged.
-- [ ] The schedule zip differs from `main`'s only in `feed_version`.
-- [ ] The viewer's headless browser test passes, and the downtown screenshot shows City Hall's tower and Jarvus Square.
+- [x] `null-island validate` passes, and each of M7 and M8 fires on a world broken that way in `tests/test_rules.py`.
+- [x] A test checks that City Hall exists with its parts, lies inside one block, clears the streets, the square and every alignment, that stacked parts agree on base and height, that the tower is the tallest structure in the building set, and that no provisional box touches its block.
+- [x] A test checks that `tools/world/city_hall.py` reproduces the committed features.
+- [x] `tests/test_frozen_history.py` passes unedited, and the baseline digest pinned in CI is unchanged.
+- [x] The schedule zip differs from `main`'s only in `feed_version`.
+- [x] The viewer's headless browser test passes, and the downtown screenshot shows City Hall's tower and Jarvus Square.
 
 ## Risks / unknowns
 
@@ -46,4 +47,14 @@ Out: any other building, a label for the building, and any change to stops, rout
 
 ## Notes
 
+- The spec already put buildings in `world/map.geojson`, and the viewer already had a layer for them, so City Hall lives there as an OSM Simple 3D Buildings outline and parts, not in a separate landmarks file.
+- Parts: 4 wings at 32 m; 4 corner pavilions at 38 m with two slate roof steps to 49 m; entrance pavilions over 11 m portals at 42 m, with a slate roof to 47 m on three sides; the tower on the north entrance in seven stages to 158 m. 42 parts in all.
+- The building takes no label: the City Hall station label sits on its corner, and a second one would repeat it.
+- World buildings are drawn solid (opacity 1). At 0.9 the boxes behind showed through the tower.
+- The provisional box cap went from 130 m to 75 m so the tower is more than twice any box. The tallest box is now 61 m.
+- The schedule zip went from `07945f3e…7578` to `7dc9b7ac…de9b`: only `feed_version` changed (`0be419a59c75` to `3f31f4ae8f67`). The realtime digests held.
+- The sketch maps draw no buildings, so they were not redrawn.
+
 ## Follow-ups
+
+None.
