@@ -1,0 +1,108 @@
+# Null Island
+
+## What this is
+
+Null Island is a made-up island city at latitude 0, longitude 0. Its transit agency, SimTA, runs a subway, rail and buses. This repo defines the world as data and produces a GTFS Schedule feed, GTFS Realtime feeds, a map viewer and a container image that serves them all. Every output is a pure function of (time, profile, seed): any moment can be asked for directly and gives the same bytes every time. The repo is public and pre-release. People read it in [README.md](../README.md); this file is for you.
+
+## Where things live
+
+- `world/`: the island. `map.geojson` and `alignments.geojson`, plus gitsheets records under `transit/` and `service/`, declared in `.gitsheets/`.
+- `src/null_island/`: the package and the `null-island` command (`cli.py`). `world.py` and `validate.py` read and check the world, `geojson.py` writes canonical GeoJSON, `schedule.py` and `gtfs.py` build the schedule, `realtime.py` computes vehicle state and the feeds, `service.py` is the HTTP service, `profiles.py` holds named profiles and the factor registry, `keyed_random.py` makes every random draw, `dwell_scatter.py` is the first factor.
+- `src/null_island/viewer/`: the map viewer page and script (`static/`), its pinned third-party manifest (`vendor.json`) and the provisional buildings.
+- `tools/`: `check_links.py` (Markdown links), `factor_stats.py` (a day's lateness by mode), `gtfs-validator/` (the pinned validator and its gate), `image/check.py` (every endpoint of a running service), `viewer/screenshots.py`, `world/city_hall.py`, `sketch/` (old sketch images).
+- `tests/`: pytest, offline. `test_frozen_history.py` pins past feed bytes.
+- `specs/`: what should be true. Start at [specs/README.md](../specs/README.md).
+- `plans/`: work in flight, one file per chunk of work ([plans/README.md](../plans/README.md)).
+- `.agents/skills/`: the skills below, each linked into `.claude/skills/`.
+- `Dockerfile`, `.github/workflows/ci.yml`: the image and CI. `dist/` is generated and never committed.
+
+## Commands
+
+Python 3.12 or later. From the repo root:
+
+    python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+    .venv/bin/null-island validate          # every world rule; exits 1 on any problem
+    .venv/bin/null-island gtfs              # writes dist/gtfs/schedule.zip, same bytes every time
+    .venv/bin/null-island viewer-assets     # fetches the viewer's pinned files once, about 2.5 MB
+    .venv/bin/null-island serve             # http://127.0.0.1:8080; --port to change it
+    .venv/bin/pytest
+
+With the service running, open:
+
+- `http://127.0.0.1:8080/?at=2027-03-01T08:00:00Z&speed=60`: the viewer, a weekday 08:00 at 60 times speed.
+- `http://127.0.0.1:8080/p/baseline/`: the perfect schedule. `/p/realistic/` is the default profile.
+- `/gtfs/schedule.zip`, `/gtfs-rt/vehicle-positions?at=2027-03-01T07:30:00Z&format=json`, `/version`. All endpoints: [specs/api/endpoints.md](../specs/api/endpoints.md).
+
+Opt-in tests, each also run by CI:
+
+- `pytest tests/test_realtime.py --gtfs-rt-js -k another_library`: a second decoder. Needs Node.js and npm.
+- `pytest tests/test_viewer_browser.py --viewer`: the viewer in headless Chromium. Needs `pip install -e '.[dev,browser]'`, `python -m playwright install chromium` and `viewer-assets`.
+- `pytest tests/test_gtfs.py --gtfs-validator`, or `tools/gtfs-validator/run.sh` after `gtfs`: the pinned GTFS validator. Needs Docker, or Java 17+ with `GTFS_VALIDATOR_JAR`.
+
+Plans: `.agents/skills/specops/scripts/specops next` and `specops dag` (Node.js 20+). A day's lateness: `.venv/bin/python tools/factor_stats.py --profile realistic --against baseline`.
+
+Before you push, run what CI runs, in this order:
+
+1. `.venv/bin/null-island validate`
+2. `.venv/bin/pytest`, then `git status --porcelain` must print nothing
+3. `.venv/bin/null-island gtfs`
+4. `python3 tools/check_links.py`
+5. `.agents/skills/specops/scripts/specops next` and `dag`
+6. The opt-in tests above that your change touches
+
+CI also checks every record with the gitsheets command line, builds the zip twice and compares, smoke-tests the service and runs the image read-only with no network ([checks 1 to 10](../specs/architecture.md#continuous-integration)).
+
+## Rules that must not be broken
+
+- **Specs lead.** Change the spec first, then the code. Spec, plan and code ride in one PR; never a spec-only PR. Drift between them is a bug.
+- **A `done` plan is frozen.** Never edit one; follow-ups go in a new plan. A spec change ripples to its open plans: `grep -l '<spec-path>' plans/*.md`.
+- **History is frozen.** A past moment under a named profile keeps its bytes, because people build on past feeds. Named profiles are dated entries; a new or changed entry starts no earlier than the day its PR merges. Pinned digests in `tests/test_frozen_history.py` and CI are extended, never edited to make a test pass. ([determinism](../specs/behaviors/determinism.md#history-is-frozen))
+- **The one exception:** before the first public release, a world change may alter past output, and its PR says which outputs changed. ([open question 3](../specs/behaviors/determinism.md#open-questions))
+- **`baseline` bytes never change.** It is the perfect schedule consumers test against. ([perfect first](../specs/principles.md#perfect-first))
+- **Every random draw goes through `keyed_random`**, keyed by what it is about. Never `random`, `numpy.random` or the wall clock, so any moment replays on any machine. ([keyed randomness](../specs/behaviors/determinism.md#randomness-is-keyed-never-sequential))
+- **Any moment is computable without replay, and the service keeps no state.** Replicas must agree and any request must be fast. ([purity](../specs/behaviors/determinism.md#what-purity-means-here))
+- **A factor never changes the schedule feed.** Disruption shows only in realtime; the timetable is the promise. ([gtfs-realtime](../specs/feeds/gtfs-realtime.md#rule))
+- **Every realtime id exists in the schedule**, so any consumer can join the two.
+- **Out-of-service vehicles are filtered at the output; the model keeps them**, because later operational feeds report them. ([vehicles in service](../specs/feeds/gtfs-realtime.md#vehicles-in-service))
+- **World files change only through their tools** ([World files](#world-files)), so a change is a reviewable one-line diff.
+- **Third-party code is pinned by hash, actions by full commit SHA**, so builds are reproducible and nothing changes under us.
+- **Nothing private.** The repo is public: no deployment host, cluster name, credential or private detail. ([container and hosting](../specs/architecture.md#container-and-hosting))
+
+## World files
+
+- GeoJSON stays in [canonical form](../specs/world/format.md#canonical-geojson-form). Write it with `null_island.geojson`, never by hand-formatting.
+- Records are gitsheets TOML. Never hand-serialize TOML. After editing a record file by hand, run `npx -y gitsheets check <sheet> <file> --fix`. Put a bulk change in one gitsheets call, so it is one commit.
+- gitsheets commits to the branch but does not update your files, so after a gitsheets write run `git checkout HEAD -- world/`. Records stay on the code branch ([how records are written](../specs/world/format.md#how-records-are-written)).
+- Run `null-island validate` after any world change.
+
+## Which skill to use
+
+Invoke the matching skill before you start that kind of work. Each lives in `.agents/skills/<name>/` and is linked into `.claude/skills/`.
+
+- **specops** (`.agents/skills/specops/`): spec-driven development and the plans protocol. Triggers: any spec, plan or build, starting a feature, closing out a plan. Use it instead of built-in plan mode.
+- **gitsheets** (`.agents/skills/gitsheets/`): the git-backed record store and its command lines. Triggers: reading or writing any record under `world/transit/` or `world/service/`, or a `.gitsheets/` config.
+- **null-island-factors** (`.agents/skills/null-island-factors/`): building and reviewing disruption factors and named profiles with a transit analyst. Triggers: any factor or profile work, including requests that never say "factor": delays, bunching, breakdowns, "make it more realistic", tuning `realistic`.
+
+A new skill added to `.agents/skills/` is added to this list in the same pull request.
+
+## How to work here
+
+- Work on a branch and open a pull request against `main`. Never commit or push to `main`. Never force-push a shared branch; bring your own up to date with `git rebase origin/main`.
+- Never merge your own pull request unless the person you work for tells you to.
+- Conventional commits, as the log uses them: `docs(specs):` first, then `chore(plans):`, then `feat(<area>):`, `fix(<area>):`, `test(<area>):`, `docs:`, `ci:`. Areas include `world`, `realtime`, `service`, `viewer`, `tools`. Keep commits small.
+- A good PR body says what changed and why, links the plan and spec, lists the checks you ran, and names any changed digest or output with its reason.
+- Wait for CI. Fix a failing check; never weaken, skip or delete a test to get green. When a check fails, say in a sentence what it protects.
+- If you are stuck after an honest effort, stop. Write down where and why in the plan and the PR, and say a maintainer needs to look.
+
+## Working with someone who does not write code
+
+Transit analysts open this repo to design factors. Lead with the point. Use transit words, not software words: "the bus leaves 40 seconds late". Ask a few questions at a time, each with a default. Never hand them a stack trace or a diff. Before you call anything done, show it: the `factor_stats.py` table, viewer addresses to compare, or a screenshot. The full method is in the [null-island-factors skill](../.agents/skills/null-island-factors/SKILL.md).
+
+## Known limits today
+
+These change; check the specs before you promise anything.
+
+- A factor can only add or remove dwell at stops. Running time, early running, skipped stops, cancellations, detours and vehicles affecting each other need framework work first.
+- The Alerts feed is always empty.
+- Buildings are generated placeholders, except Null Island City Hall.
+- Viewer performance is measured on two devices only, with the motion prototype ([performance target](../specs/screens/map-viewer.md#performance-target)).
