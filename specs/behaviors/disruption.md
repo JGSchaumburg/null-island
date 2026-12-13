@@ -507,11 +507,11 @@ The sheet schemas check types, required fields, ranges and the cause and effect 
 
 ### What the map viewer needs
 
-Nothing for running-time delays: vehicles already move on the feeds' timeline. Follow-on work, in the [viewer plan](../../plans/disruption-viewer.md):
+Nothing for running-time delays: vehicles already move on the feeds' timeline. The viewer reads the trip updates and alerts feeds like any other client ([map viewer, disruptions](../screens/map-viewer.md#disruptions)):
 
-- an alert list, from `/gtfs-rt/alerts`, with the routes it informs highlighted,
-- a cancelled trip shown as missing (no vehicle), and skipped stops marked on the vehicle's info,
-- a detoured vehicle drawn along its modified shape, read from the `Shape` entity that the `TripModifications` entity in the trip updates feed names, the stops not served marked, and each temporary stop drawn from its `Stop` entity in the same feed. The viewer's pinned `gtfs-realtime.proto` already has `Stop` and `FeedEntity.stop`. Until then the viewer draws a detoured bus along its scheduled shape between feed updates ([the viewer plan](../../plans/disruption-viewer.md) says by how much it is off).
+- an alerts list from `/gtfs-rt/alerts`, filtered by the viewer's clock, with what each alert informs highlighted on request,
+- cancelled trips counted per route in that list, never drawn, and skipped stops named on the vehicle's card,
+- a detoured vehicle drawn along its modified shape, read from the `Shape` entity that the `TripModifications` entity in the trip updates feed names, with the detour path and the closed stretch drawn while it is in force, the stops not served marked, and each temporary stop drawn from its `Stop` entity in the same feed.
 
 ## Principles
 

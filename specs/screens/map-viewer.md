@@ -26,9 +26,11 @@ The viewer reads only public endpoints of the same service, the same ones any cl
 | Line and route alignments | `/world/alignments.geojson` |
 | Trip shapes, headsigns and trip to shape lookups | `/gtfs/schedule.zip` (`trips.txt`, `shapes.txt`) |
 | Vehicles | `/gtfs-rt/vehicle-positions` in protobuf, the public feed |
+| Delays, cancelled trips, skipped stops and detours | `/gtfs-rt/trip-updates` in protobuf, with its `TripModifications`, `Shape` and `Stop` entities ([Disruptions](#disruptions)) |
+| Alerts | `/gtfs-rt/alerts` in protobuf ([Disruptions](#disruptions)) |
 | Provisional buildings | `/viewer/buildings.geojson` ([Buildings](#buildings)) |
 
-The viewer reads the schedule zip in the browser and unpacks only the files above, plus `feed_info.txt` for the feed's first and last dates ([Time controls](#time-controls)). It never unpacks `stop_times.txt`, the largest file, which drawing does not need. It decodes VehiclePositions with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets.
+The viewer reads the schedule zip in the browser and unpacks only the files above, plus `feed_info.txt` for the feed's first and last dates ([Time controls](#time-controls)). It never unpacks `stop_times.txt`, the largest file, which drawing does not need. It decodes all three realtime feeds with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets. It decodes a detour's `encoded_polyline` itself, by Google's polyline algorithm at precision 5, as the [detours spec](../behaviors/disruption.md#detours) writes it.
 
 It makes no request to any other host: no third-party basemap, tile server, font service or analytics. Map glyphs and every script it loads are served by the service.
 
@@ -85,17 +87,55 @@ The base map has one building so far, Null Island City Hall, and how the rest en
   - **Missed** (a failed or skipped poll): as late. The next update is two or more intervals ahead, and the vehicles catch up along their shapes within the bound.
   - **A long gap:** when the newest update is more than four update intervals ahead of the drawn time (240 simulated seconds at 60 times, 20 at 1 time), as after a hidden tab, a machine that slept or a network that stopped, the viewer draws every vehicle at its newest position at once and the drawn time moves to the newest update's timestamp. Sliding across that much would show nothing true.
 - Positions are placed on the shape by projecting the reported point onto the trip's shape, searching forward from the previous distance so a loop or a doubled-back shape does not make the vehicle jump.
+- **A trip's shape is the path the feed puts it on.** It is the trip's scheduled shape from `shapes.txt`, or, for a detoured trip, the modified shape of its detour: the `Shape` entity that the `TripModifications` entity selecting the vehicle's `trip_id` and `start_date` names ([Disruptions](#disruptions)). The modified shape is the scheduled shape up to the point where the trip leaves it, the detour path, then the scheduled shape from the point where it rejoins, so a detoured bus slides along the street it is reported on, and every rule above holds on it unchanged.
+- **A trip whose shape changes between updates** (a detour read for the first time, or one taken out) takes the new shape at the next update. Where it is drawn on a part the two shapes share, such as before the point where a detour leaves the route, it carries on from that point along the new shape, so nothing jumps. Anywhere else it is drawn at its new position at once, as a vehicle on a new trip is. In the feeds a detour's `TripModifications` entity is in the trip updates feed from 00:00:00 on its first service date, before any detoured trip runs, and stays while a detoured trip can be on the road, so only a failed read of the trip updates feed can make a vehicle change shape while it is on the detour.
 - **A trip is finished before the next begins.** The feed reports a vehicle that has reached the last stop of its trip on its next trip, at that trip's first stop, which is the same place ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). So when a vehicle's trip changed between updates and its new position lies on the rest of its previous trip's shape (within 1 m), it slides along the previous trip's shape to that point, like any other update. It is drawn on its new trip only once it has been drawn at that point, however many updates that takes. An update that arrives while it is still running in changes the position waiting on its new trip and never cuts the run short. Once it is in, it slides along the new trip's shape from its first stop toward the newest position: held at the terminal while the feed holds it there, then moving along the new trip. At 60 times one update is 60 simulated seconds, enough for a train to cover most of a trip's last stretch, so drawing the new position early would take the vehicle off the line well short of the terminal.
 - A vehicle whose new trip starts anywhere else is drawn at its new position without animation. A vehicle new to the feed appears; one gone from the feed is removed. A vehicle that leaves the feed at the end of its trip was last drawn where the feed last reported it, which at a high speed can be short of the terminal: the viewer does not draw it where the feed never put it.
 - A response with the same `header.timestamp` as the latest one, or an earlier one, is not a new update and changes nothing.
 - With `at` fixed and no `speed`, the feed never changes: the viewer reads it once and draws every vehicle where the feed puts it. A moment the time controls pause on or step to is shown the same way ([Time controls](#time-controls)).
 - When the feed has no vehicles, the panel says no vehicles are in service at that time. When a feed request fails, the panel shows the service's error message, and the viewer keeps polling.
 
+### Reading the feeds
+
+Each poll reads VehiclePositions, and with it, with the same query (`at`, `speed`, `from`, `profile`, `seed`), so that all three describe one moment:
+
+- **Trip updates**, when the poll's moment is at least 30 simulated seconds after the moment of the last trip updates read and at least 5 seconds of real time have passed since it was sent, on the first poll, and on every poll while a vehicle card is pinned, so its delay is current. So every sixth poll reads them at 1 time and every fifth from 10 times up. The trip updates feed is the largest of the three (about 60 to 130 kB under `realistic`, against about 10 to 15 kB of positions), and decoding it and computing it cost the browser and the service far more than positions. What the viewer shows from it changes slowly: the trips cancelled at the moment shown, and its `TripModifications` and `Shape` entities, which change only between service dates. The cancelled trips counts are as of the last read.
+- **Alerts**, when the moment shown is before the moment of the last alerts read, or on a later UTC date, and on the first poll. The alerts feed at `t` holds every alert in force at any moment from `t` to the end of that date ([service alerts](../behaviors/disruption.md#service-alerts)), and the viewer filters it by the drawn time, so one read a simulated day is enough while time runs forward.
+- A fixed moment (a page loaded paused, Pause and each step) reads trip updates with the positions every time, and alerts by the rule above. A fixed moment's responses are cached by the browser ([caching](../api/endpoints.md#caching)).
+- The first poll draws the vehicles once its trip updates and alerts have been read or have failed, so a detoured bus is drawn on its detour from the first frame and the alerts badge is right from the start. After that the positions never wait for the other two: a trip updates or alerts response is used when it arrives, and the next positions update draws with it.
+- A failed or refused trip updates or alerts read changes no vehicle. The viewer keeps what it last read, says in the status line which feed it could not read (`Trip updates not read: delays and detours may be out of date`, `Alerts not read`), and reads it again at the next poll. The line clears with the next good read.
+
+### Disruptions
+
+The viewer shows what the trip updates and alerts feeds say, at the drawn time, and changes nothing ([disruption.md](../behaviors/disruption.md)). Under `baseline` the feeds have no disruptions and nothing below is drawn.
+
+- **A detour is drawn while it is in force at the drawn time**: while its `TripModifications` entity's attached alert (`service_alert_id`) is in force, or, without one, while the drawn time's UTC date is among its `service_dates`.
+  - The detour path is a dashed line in the route's colour, with a white casing, wider than the route line, above the route lines and under the stops and vehicles. It is the part of the modified shape that is not on the scheduled shape.
+  - The closed stretch is the part of the scheduled shape that the modified shape does not drive. It is covered by a wide pale grey line with dark grey dashes, so the route's colour no longer shows there.
+  - The viewer finds both by walking the modified shape and the trip's scheduled shape from each end while they agree within 3 m at the same distance along them. It needs no stop times.
+- **A temporary stop** of a detour in force, a `Stop` entity that a `replacement_stops` entry of its `TripModifications` names, is drawn at its `stop_lat` and `stop_lon` as a white disc with an amber ring and a bold amber `T`, at every zoom, so it is never taken for a stop of the schedule, which has a grey ring and no letter. Its details on hover or tap give its `stop_name`, `Temporary stop while the detour is in force`, and the header of the detour's alert. Its detour's entry in the alerts list names it (`Temporary stop: West 5th Avenue at Equator Street`). It is drawn only while its detour is.
+- **A stop not served at the drawn time** is marked by a red ring and a red cross on its stop or station, at every zoom, so a closed bus stop shows before the other bus stops are drawn. A stop is not served when an alert in force with effect `NO_SERVICE` or `DETOUR` informs it by `stop_id` (a platform marks its station), or when it is the first or last stop not served of a detour in force (its `start_stop_selector` and `end_stop_selector`). Its details say which routes do not stop there and why, from the alert's header.
+- **The alerts control** is a button labelled **Alerts** beside **Time** and **Legend**, with a count badge: the number of entries in its list at the drawn time. With no entry the badge is hidden and its space kept, so the button never changes width. It has `aria-expanded`, `aria-controls` and an accessible name that says the count (`Alerts, 3 in force`). It opens a list in the panel, as the legend opens, with one entry per alert in force at the drawn time, in feed order:
+  - the colour chip and ref of each informed route, and the header,
+  - the effect and the cause in plain words (`Detour · Construction`),
+  - the active period that holds the drawn time, in the clock's form (`Wed 2026-12-16 00:00 to Wed 2026-12-23 01:00 UTC`, or `Thu 2026-12-17 09:30 to 15:30 UTC` within a day),
+  - the description,
+  - for an informed route with cancelled trips, its cancellations line (below),
+  - a **Show on map** toggle button (`aria-pressed`).
+  With no entry the list says `No alerts in force at this time.` An alert is in force at `d` when one of its active periods holds it: `start <= d < end`, a missing `start` or `end` being open.
+- **Show on map** highlights what the alert informs: each informed route's alignment drawn wider with a light halo, each informed stop with a ring, and the detour whose alert it is, with its path and closed stretch drawn wider. It fits the camera to those things, keeping the pitch and bearing. Pressing it again, or another alert's button, takes the highlight away or moves it. Only one alert is highlighted at a time, and the highlight goes when the alert is no longer in force.
+- **Cancelled trips** are shown in the alerts list, never as vehicles. A trip is cancelled at `d` when the trip updates feed lists it with `schedule_relationship CANCELED` and its scheduled start (`start_date` and `start_time`) is at or before `d`. The feed lists a cancelled trip only until its scheduled last arrival, so such a trip would be running now. The trips it lists that start within the next hour are counted apart. Each route's line reads `Route 3: 1 trip cancelled now, 3 more in the next hour`. It sits in the entry of an alert in force that informs the route, else in an entry of its own, headed `Cancelled trips`, which counts in the badge. The counts are as of the last trip updates read ([Reading the feeds](#reading-the-feeds)).
+- The list and the badge follow the drawn time: stepping, pausing or playing across an alert's start or end changes them, and they are checked at most every 200 ms of real time, outside the frame's drawing.
+
 ### Details on hover or tap
 
-Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed.
+Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed. Clicking or tapping pins it as a card, at the bottom right, or across the bottom on a narrow screen, clear of the time controls, until its close button (at least 40 pixels square on a touch screen), a tap on empty map, or a tap on something else. A pinned vehicle card follows its vehicle: it is rewritten after each update and each trip updates read, and closes when the vehicle leaves the feed.
 
-- A vehicle: its label, its line or route (ref and name), its trip's headsign, whether it is stopped at or in transit to which stop (by name, from the feed's `current_status` and `stop_id`), and its vehicle and trip ids.
+- A vehicle: its label, its line or route (ref and name), its trip's headsign, whether it is stopped at or in transit to which stop (by name, from the feed's `current_status` and `stop_id`), its delay, and its vehicle and trip ids.
+  - **The delay** is the trip update's `delay` for the vehicle's trip and `start_date`, from the last trip updates read: `on time` at 0, `40 s late` under a minute, `2 min late` from a minute (rounded to the nearest minute), and `early` the same way. For a detoured trip it is the delay of the `modified_trip` update, against the detour's timetable. Without a trip update for the trip it is left out.
+  - A detoured trip says `Detoured` and the header of its detour's alert. Its next stop is the first stop of its `modified_trip` update, which may be a replacement or temporary stop, by name (`Next stop: Temporary stop: West 5th Avenue at Equator Street`). VehiclePositions cannot name a temporary stop: a vehicle on the detour is reported in transit to the stop where it rejoins its route. Every other alert in force that informs the trip's route, or the trip, adds its header.
+  - Stops its trip update marks `SKIPPED` are listed by name (`Skips Bridgehead`).
+  - There is no tint or ring for a late vehicle on the map: the marker colour is the route's, and the card carries the delay.
 - A station: its name, its id and the lines that call there (from its platforms in `stops.txt`).
 - A bus stop: its name and its id.
 
@@ -103,14 +143,15 @@ Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows 
 
 A small clock shows the simulated date, weekday and time (UTC) of the vehicles as drawn, and the speed. It shows the drawn time ([the rule for smooth motion](#vehicles)), so the clock always matches the positions on screen. It updates with the animation. Beside it is the number of vehicles in the feed.
 
-The status line says `paused` while the time stands still, and the speed while it runs, so it never claims the map is moving when it is not.
+The status line says `paused` while the time stands still, and the speed while it runs, so it never claims the map is moving when it is not. After it, in the error colour, it names a trip updates or alerts read that failed ([Reading the feeds](#reading-the-feeds)).
 
 ## Actions
 
 - Pan, zoom, rotate and tilt the camera, by mouse, touch and keyboard.
-- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown, and with `Paused` as the speed while the time controls hold the map still. Besides the camera, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
+- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown, and with `Paused` as the speed while the time controls hold the map still. Besides the camera and the alerts list, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
 - Pause, resume, step and copy a link to the moment shown ([Time controls](#time-controls)).
 - Hover or tap for details ([Details on hover or tap](#details-on-hover-or-tap)).
+- Open the alerts list and show an alert on the map ([Disruptions](#disruptions)). Showing an alert moves the camera only.
 - Nothing else. There are no controls that change the world, the schedule or the vehicles.
 
 ## Time controls
@@ -165,6 +206,8 @@ The URL stays the session: a reload, and a copy of the address bar, always says 
 
 The bar is one row that fits a 390 pixel wide phone screen beside the map controls. Its buttons are at least 40 pixels tall, with a visible focus ring. The legend keeps its toggle in view.
 
+The **Time**, **Legend** and **Alerts** buttons are one row at 390 pixels, at least 40 pixels tall on a touch screen, with the same focus ring. The alerts list scrolls inside the panel, which never runs off the screen, and each **Show on map** button is reached with Tab.
+
 ## Navigation
 
 The viewer is a single page. A link to the project repo sits beside the fictional-map note.
@@ -195,10 +238,10 @@ Measured with the prototype on 2026-12-12, 500 vehicles, no dropped frames on ei
 ## Principles
 
 **Inherited**
-- [Display only](../principles.md#display-only): camera controls and the choice of time only. The details label reads; it never writes.
+- [Display only](../principles.md#display-only): camera controls and the choice of time only. The details label and the alerts list read; they never write.
 - [One source of truth](../principles.md#one-source-of-truth): the viewer reads the same public feeds as any client, never a private channel.
 - [Legible over realistic](../principles.md#legible-over-realistic): plain looks, so the data stays readable.
-- [Deterministic](../principles.md#deterministic): the URL says which moment is shown, so two people with the same URL see the same vehicles. While paused the address bar is kept in step with the frame, so a copied address is the frame.
+- [Deterministic](../principles.md#deterministic): the URL says which moment is shown, so two people with the same URL see the same vehicles, detours and alerts. While paused the address bar is kept in step with the frame, so a copied address is the frame.
 
 **Local**
 - **Confirmed over current.** A vehicle is drawn one update late rather than drawn where it might be. A viewer used to check feed data must never show a position the feed did not report or pass through.
