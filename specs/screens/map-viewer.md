@@ -110,7 +110,7 @@ The target is 60 frames per second while animating a few hundred vehicles (the t
 
 ### Vehicle layer
 
-Vehicles are drawn with a deck.gl `IconLayer` interleaved in the MapLibre map (`MapboxOverlay` with `interleaved: true`), above the buildings and below the labels, with no depth test, so a building never hides a vehicle: the vehicles are the point of the map. Each frame the viewer interpolates every vehicle along its shape on the CPU, by the rule for smooth motion above, and updates only the position and angle attributes. It does not rebuild a MapLibre GeoJSON source per frame, and it does not use a path layer timed on the GPU.
+Vehicles are drawn with a deck.gl `IconLayer` interleaved in the MapLibre map (`MapboxOverlay` with `interleaved: true`), below the buildings. Each frame the viewer interpolates every vehicle along its shape on the CPU, by the rule for smooth motion above, and updates only the position and angle attributes. It does not rebuild a MapLibre GeoJSON source per frame, and it does not use a path layer timed on the GPU.
 
 ### What the motion prototype measured
 

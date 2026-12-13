@@ -492,7 +492,7 @@ function style(world, alignments, buildings, schedule) {
       { id: 'stations', type: 'circle', source: 'stations',
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 3.5, 16, 8], 'circle-color': '#ffffff',
           'circle-stroke-color': '#2b2b2b', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 16, 2.5] } },
-      // Vehicles are drawn by deck.gl above the buildings and below the labels.
+      // Vehicles are drawn here by deck.gl, below the buildings.
       { id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12,
         paint: { 'fill-extrusion-color': COLOURS.building, 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.9 } },
       // Base-map buildings, one layer, solid: a building with parts is drawn by its parts alone, each from
@@ -532,7 +532,7 @@ function style(world, alignments, buildings, schedule) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Vehicle layer: deck.gl IconLayer interleaved in MapLibre, above the buildings and below the labels, positions
+// Vehicle layer: deck.gl IconLayer interleaved in MapLibre, below the buildings, positions
 // interpolated on the CPU each frame (specs/screens/map-viewer.md#vehicle-layer)
 
 function markerAtlas() {
@@ -596,8 +596,7 @@ class VehicleLayer {
     const sizeScale = Math.min(2.5, Math.max(1, 2 ** ((this.map.getZoom() - 12.5) * 0.45)));
     const common = {
       data: { length: n }, iconAtlas: this.atlas, iconMapping: this.mapping, billboard: false, sizeUnits: 'pixels', sizeScale,
-      // Above every building and below the labels, never hidden by a building: the vehicles are the point of the map.
-      beforeId: 'label-road', parameters: { depthCompare: 'always', depthWriteEnabled: false },
+      beforeId: 'buildings',
       getPosition: (d, { index, target }) => { target[0] = pos[index * 2]; target[1] = pos[index * 2 + 1]; target[2] = 0; return target; },
       getAngle: (d, { index }) => -ang[index],
       getSize: (d, { index }) => size[index],
