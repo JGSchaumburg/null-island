@@ -88,7 +88,7 @@ The rules D1 to D8 of the [disruption framework](../behaviors/disruption.md#vali
 | D3 | `start` is not before `added`, and `end` is after the start. |
 | D4 | `profiles` names named profiles other than `baseline`, once each. |
 | D5 | `routes`, `services`, `periods` and `stops` name existing records, once each. |
-| D6 | `between` names two different stops served once by every listed route, and a loop takes no direction 1. |
+| D6 | `between` names two different stops served once by every listed route. A cancellation's `stops` are served once by every listed route and are not its first or last stop. A loop takes no direction 1. |
 | D7 | `low_s` is not more than `high_s`. |
 | D8 | Alerts are attached to an existing record, at most one per record, with no fields of their own window, or stand alone with a window, profiles and an informed entity. |
 
