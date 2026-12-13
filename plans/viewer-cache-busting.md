@@ -1,11 +1,12 @@
 ---
-status: in-progress
+status: done
 depends: [map-viewer, always-on-deployment, agent-instructions]
 specs:
   - specs/api/endpoints.md
   - specs/screens/map-viewer.md
   - specs/architecture.md
   - specs/behaviors/determinism.md
+pr: 28
 ---
 
 # Plan: Reloading the viewer always gets the current script
@@ -42,14 +43,23 @@ Out:
 
 ## Validation
 
-- [ ] Unit tests: the page is `no-cache`; a versioned file is `immutable`; no version and a stale version answer 200 with `max-age=300`; every reference in the page carries the current version; changing a file's bytes in a temporary copy changes its reference.
-- [ ] The browser test checks that every `/viewer/` request the page makes carries the current version.
-- [ ] Against a local service, curl shows the three header cases and the page's versioned references.
-- [ ] The link check covers `.agents/skills/null-island-factors/`, `.claude/CLAUDE.md` and `AGENTS.md`, and passes.
-- [ ] Every history digest, the CI baseline digest and the schedule zip are unchanged.
-- [ ] `null-island validate`, `pytest`, `null-island gtfs`, `check_links.py`, `specops next` and `dag`, and the `--viewer` browser test pass; the checkout is clean after the tests.
-- [ ] Nothing private in the added lines.
+- [x] Unit tests: the page is `no-cache`; a versioned file is `immutable`; no version and a stale version answer 200 with `max-age=300`; every reference in the page carries the current version; changing a file's bytes in a temporary copy changes its reference.
+- [x] The browser test checks that every `/viewer/` request the page makes carries the current version.
+- [x] Against a local service, curl shows the three header cases and the page's versioned references.
+- [x] The link check covers `.agents/skills/null-island-factors/`, `.claude/CLAUDE.md` and `AGENTS.md`, and passes.
+- [x] Every history digest, the CI baseline digest and the schedule zip are unchanged.
+- [x] `null-island validate`, `pytest`, `null-island gtfs`, `check_links.py`, `specops next` and `dag`, and the `--viewer` browser test pass; the checkout is clean after the tests.
+- [x] Nothing private in the added lines.
 
 ## Notes
 
+- Version form: a `?v=` query string with the first 12 hex digits of the file's SHA-256, chosen over a hashed path so old and plain addresses keep working with no new routes.
+- Unversioned vendor files now get `max-age=300` like every other unversioned `/viewer/` file, in place of `86400`.
+- The glyphs share one version made from all glyph files, because MapLibre builds their addresses from one template.
+- All existing pins were added on 2026-12-12, so `FROZEN` holds the 2026-12-01 and 2026-12-12 moments and `FORECAST` the 2026-12-13 and 2027-03-01 ones, `baseline` included. `baseline` never gains an entry, so its forecast pins hold like frozen ones.
+- The link check found one broken anchor in the factors skill once it was in scope: `#show-the-analyst` is `#7-show-the-analyst`.
+- `plans/always-on-deployment.md` still calls the hostname an open question. It is done and frozen, so it stays.
+
 ## Follow-ups
+
+- None.
