@@ -347,9 +347,14 @@ def test_realistic_before_its_start_is_the_baseline(model):
 
 
 def test_realistic_from_its_start_is_not(model):
-    for iso in ("2026-12-13T12:00:00", "2026-12-14T08:00:00", "2027-03-01T08:00:00"):
+    # realistic is dwell scatter from 2026-12-13, and from 2026-12-14 also its disruption records
+    # (specs/behaviors/disruption.md#how-profiles-pick-factors): the slow zone ends on 2027-02-01.
+    now = {"2026-12-13T12:00:00": "dwell-scatter",
+           "2026-12-14T08:00:00": "bus-7-west-congestion,dwell-scatter,r1-slow-zone",
+           "2027-03-01T08:00:00": "bus-7-west-congestion,dwell-scatter"}
+    for iso, same in now.items():
         assert feed_bytes(model, "realistic", [iso]) != feed_bytes(model, "baseline", [iso]), iso
-        assert feed_bytes(model, "realistic", [iso]) == feed_bytes(model, "dwell-scatter", [iso])
+        assert feed_bytes(model, "realistic", [iso]) == feed_bytes(model, profiles.parse(same, model.factors), [iso])
     # After midnight, trips of the start date's service run with the factor: some are late.
     t = ts("2026-12-14T00:30:00")
     tu = decode(realtime.feed(model, "trip-updates", t, profiles.REALISTIC))

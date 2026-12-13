@@ -110,11 +110,15 @@ def test_version(client, svc):
     body = client.get("/version").json()
     assert body == {"feed_version": gtfs.feed_version(REPO), "service_version": svc.service_version,
                     "profile": "realistic", "profile_source": "default", "seed": 0, "default_profile": "realistic",
-                    "profiles": ["baseline", "realistic"], "factors": ["dwell-scatter"],
+                    "profiles": ["baseline", "realistic"],
+                    "factors": ["bus-7-west-congestion", "dwell-scatter", "r1-slow-zone"],
                     "named_profiles": {
                         "baseline": {"pinned_seed": 0, "entries": []},
                         "realistic": {"pinned_seed": 0, "entries": [
-                            {"factor": "dwell-scatter", "settings": {}, "start": "2026-12-13", "end": None}]}}}
+                            {"factor": "dwell-scatter", "settings": {}, "start": "2026-12-13", "end": None},
+                            {"factor": "bus-7-west-congestion", "settings": {}, "start": "2026-12-14", "end": None},
+                            {"factor": "r1-slow-zone", "settings": {}, "start": "2026-12-14",
+                             "end": "2027-02-01"}]}}}
 
 
 def test_not_found_and_method_not_allowed(client):
@@ -136,7 +140,7 @@ def test_unknown_profile(client):
     assert r.status_code == 400
     assert r.json() == {"error": "unknown_factor", "parameter": "profile", "source": "query", "name": "storm",
                         "message": "no profile or factor named storm", "profiles": ["baseline", "realistic"],
-                        "factors": ["dwell-scatter"]}
+                        "factors": ["bus-7-west-congestion", "dwell-scatter", "r1-slow-zone"]}
     assert r.headers["access-control-allow-origin"] == "*"
 
 

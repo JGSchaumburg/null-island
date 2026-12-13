@@ -1,0 +1,12 @@
+added = "2026-12-13"
+between = ["transfer-hill", "peak-hour"]
+end = "2027-02-01"
+high_s = 120
+id = "r1-slow-zone"
+low_s = 60
+name = "Track work slow zone between Transfer Hill and Peak Hour"
+periods = ["am-peak", "pm-peak"]
+profiles = ["realistic"]
+routes = ["rail-r1"]
+services = ["weekday"]
+start = "2026-12-14"

@@ -1,0 +1,11 @@
+added = "2026-12-13"
+between = ["bus-0085", "bus-0088"]
+high_s = 40
+id = "bus-7-west-congestion"
+low_s = 10
+name = "Afternoon traffic on West 4th Avenue"
+periods = ["pm-peak"]
+profiles = ["realistic"]
+routes = ["bus-7"]
+services = ["weekday"]
+start = "2026-12-14"
