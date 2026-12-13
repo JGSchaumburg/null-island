@@ -55,7 +55,7 @@ It makes no request to any other host: no third-party basemap, tile server, font
 - Buildings are extruded to their height ([base-map.md](../world/base-map.md)), in one plain colour under MapLibre's default light, with no shadows. While the base map has no buildings, the viewer draws the provisional set ([Buildings](#buildings)) instead.
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
-- Labels come from `name`: islands, districts, stations, then streets and bus stops at higher zoom.
+- Labels come from `name`: islands, districts, water, stations, then parks, streets and bus stops at higher zoom.
 - A fixed note says the city is fictional and the map is not for navigation, says the buildings are provisional while they are, and gives the project's license and a link to the repo.
 - A legend lists every line and route with its colour, ref and name, grouped by mode, and shows the vehicle marker of each mode. On a narrow screen it starts folded.
 

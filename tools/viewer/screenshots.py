@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[2]
 QUERY = "?at=2027-03-01T08:00:00Z&speed=10"
 SHOTS = [
     ("viewer-island.png", "", False),
-    ("viewer-downtown.png", "#15.5/-0.0012/0.0032/-25/52", True),
+    ("viewer-downtown.png", "#15.9/-0.0004/0.0016/-25/52", True),
 ]
 LIMIT = 300 * 1024
 

@@ -2,7 +2,7 @@ id = "plumb-street"
 lat = 0.01437
 lon = 0
 mode = "subway"
-name = "Plumb Street"
+name = "Eichler Station"
 
 [tags]
 public_transport = "station"
