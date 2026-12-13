@@ -45,9 +45,27 @@ def test_a_broken_link_fails_with_file_and_line(repo, link, problem):
     assert out[0] == f"b.md:3: {link}: {problem}"
 
 
+LOCK = '{"skills": {"vendored": {"source": "example/vendored"}}, "version": 2}\n'
+
+
 def test_links_in_code_and_in_vendored_skills_are_ignored(repo):
     code, out = repo({
         "c.md": "`[a](missing.md)`\n\n```\n[b](missing.md)\n```\n",
-        ".agents/skills/x.md": "[c](missing.md)\n",
+        "skills-lock.json": LOCK,
+        ".agents/skills/vendored/SKILL.md": "[c](missing.md)\n",
     })
     assert code == 0, out
+
+
+def test_skills_written_here_and_agent_instructions_are_checked(repo):
+    code, out = repo({
+        "skills-lock.json": LOCK,
+        ".agents/skills/vendored/SKILL.md": "[c](missing.md)\n",
+        ".agents/skills/local/SKILL.md": "[d](missing.md)\n",
+        ".agents/skills/vendored-too/SKILL.md": "[e](missing.md)\n",
+        ".claude/CLAUDE.md": "[f](missing.md)\n",
+        "AGENTS.md": "[g](missing.md)\n",
+    })
+    assert code == 1
+    assert sorted(line.split(":")[0] for line in out[:-1]) == [
+        ".agents/skills/local/SKILL.md", ".agents/skills/vendored-too/SKILL.md", ".claude/CLAUDE.md", "AGENTS.md"]

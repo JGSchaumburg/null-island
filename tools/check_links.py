@@ -4,7 +4,8 @@
     python3 tools/check_links.py [ROOT]
 
 Reads every Markdown file git tracks under ROOT (default: the repo this script is in), except the
-vendored skills in .agents/. A relative link must name a file or directory that exists. If it names a
+vendored skills: those skills-lock.json pins, under .agents/skills/<name>/. Skills written in the repo
+are checked. A relative link must name a file or directory that exists. If it names a
 heading (`file.md#heading` or `#heading`), the target Markdown file must have a heading with that
 GitHub anchor, or an explicit `<a id="...">`. Links inside code are ignored, as are links with a scheme
 (https:, mailto:) and links starting with /.
@@ -12,6 +13,7 @@ GitHub anchor, or an explicit `<a id="...">`. Links inside code are ignored, as 
 Prints one line per broken link, `<file>:<line>: <link>: <what is wrong>`, and exits 1 if there is
 any. Standard library only.
 """
+import json
 import os
 import re
 import subprocess
@@ -19,7 +21,6 @@ import sys
 import unicodedata
 from urllib.parse import unquote
 
-EXCLUDE = (".agents/",)
 FENCE = re.compile(r"^\s{0,3}(```|~~~)")
 INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)+?\1")
 INLINE_LINK = re.compile(r"!?\[(?:[^\[\]]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
@@ -29,10 +30,21 @@ HTML_ANCHOR = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
+def vendored(root):
+    """The path prefixes of the vendored skills, from skills-lock.json; none if there is no lock file."""
+    try:
+        with open(os.path.join(root, "skills-lock.json"), encoding="utf-8") as fh:
+            skills = json.load(fh).get("skills", {})
+    except FileNotFoundError:
+        return ()
+    return tuple(f".agents/skills/{name}/" for name in skills)
+
+
 def tracked_markdown(root):
     out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", "*.md"],
                          check=True, capture_output=True, text=True).stdout
-    return sorted(p for p in out.split("\0") if p and not p.startswith(EXCLUDE))
+    skip = vendored(root)
+    return sorted(p for p in out.split("\0") if p and not p.startswith(skip))
 
 
 def lines_outside_code(text, blank_inline_code=True):
