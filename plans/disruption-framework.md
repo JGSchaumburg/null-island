@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [first-disruption-factor]
 specs:
   - specs/behaviors/disruption.md
@@ -9,6 +9,7 @@ specs:
   - specs/world/validation.md
   - specs/api/endpoints.md
   - specs/architecture.md
+pr: 33
 ---
 
 # Plan: The disruption framework core
@@ -45,15 +46,27 @@ Out:
 
 ## Validation
 
-- [ ] Every existing frozen and forecast digest in `tests/test_frozen_history.py` and the CI smoke digest are unchanged.
-- [ ] `baseline` gives the schedule exactly: no parts, no draws.
-- [ ] A record with no `start` starts on `added`. A record applies on service dates in `[start, end)` and not outside, including a trip after midnight.
-- [ ] Rules D1 to D5 and D8 each have a failing case, and the committed world passes.
-- [ ] A record is a factor name in a custom profile, with the seed override. An attached alert alone is an unknown name.
-- [ ] Composition: the result does not depend on the order of records, and the timeline equals the sum rule.
-- [ ] The frozen-history record check holds for every pin and fails for a back-dated record.
-- [ ] `pytest`, `null-island validate`, `null-island gtfs`, `tools/check_links.py`, `specops next` and `dag` pass, and the checkout is clean after the tests.
+- [x] Every existing frozen and forecast digest in `tests/test_frozen_history.py` and the CI smoke digest are unchanged.
+- [x] `baseline` gives the schedule exactly: no parts, no draws.
+- [x] A record with no `start` starts on `added`. A record applies on service dates in `[start, end)` and not outside, including a trip after midnight.
+- [x] Rules D1 to D5 and D8 each have a failing case, and the committed world passes.
+- [x] A record is a factor name in a custom profile, with the seed override. An attached alert alone is an unknown name.
+- [x] Composition: the result does not depend on the order of records, and the timeline equals the sum rule.
+- [x] The frozen-history record check holds for every pin and fails for a back-dated record.
+- [x] `pytest`, `null-island validate`, `null-island gtfs`, `tools/check_links.py`, `specops next` and `dag` pass, and the checkout is clean after the tests.
 
 ## Risks / unknowns
 
 - **The look-back.** Running-time delays make blocks late for longer. The bound covers them, and the peak request test guards speed.
+
+## Notes
+
+- **Code.** `src/null_island/disruptions.py` (records, windows, profile picking, alert periods), `realtime.Perturbation` (one list of parts with dwell and running-time hooks and a bound per trip), `Model.runs` (the actual timeline), `Model.perturbation` and `Model.factors`, rules D1 to D8 in `validate.py`, records among `factors` and `named_profiles` in `service.py`.
+- **Bytes.** Every frozen and forecast digest and the CI smoke digest are unchanged. The schedule zip differs from `main`'s only in `feed_info.txt`, because `feed_version` digests every world file (open question 2 in the spec).
+- **Alert periods are not merged** across service dates: consecutive all-day windows overlap by the hour after midnight, which keeps the list exact without looking past the horizon. The spec says so.
+- **Tests.** 477 collected against 387 on `main`: 456 passed, 21 skipped. The JavaScript decoder and the viewer's browser tests (19) pass locally.
+
+## Follow-ups
+
+- Tracked as: the open questions in [disruption.md](../specs/behaviors/disruption.md#open-questions), the world-change rule first.
+- Deferred to [cancellations](cancellations.md), [detours](detours.md) and [disruption-viewer](disruption-viewer.md).

@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [disruption-framework]
 specs:
   - specs/behaviors/disruption.md
   - specs/feeds/gtfs-realtime.md
+pr: 33
 ---
 
 # Plan: Service alerts
@@ -33,7 +34,12 @@ Out:
 
 ## Validation
 
-- [ ] The R1 alert is in the feed from 00:00 on its start date, lists the coming peak windows within seven days, and leaves after its last window.
-- [ ] Cause, effect, informed entities (the route, then the route and the stretch's platforms) and text are as the record says. Every id is in the schedule.
-- [ ] `baseline` Alerts stays empty, and `realistic` Alerts before the start is empty.
-- [ ] Alerts bytes are pinned in `tests/test_frozen_history.py`.
+- [x] The R1 alert is in the feed from 00:00 on its start date, lists the coming peak windows within seven days, and leaves after its last window.
+- [x] Cause, effect, informed entities (the route, then the route and the stretch's platforms) and text are as the record says. Every id is in the schedule.
+- [x] `baseline` Alerts stays empty, and `realistic` Alerts before the start is empty.
+- [x] Alerts bytes are pinned in `tests/test_frozen_history.py`.
+
+## Notes
+
+- The R1 alert lists 11 windows over seven days at 2026-12-14T08:00Z, the current am peak first. It is absent at 2026-12-13T23:59:55Z, present from 00:00 on 2026-12-14, and leaves at 18:30 on 2027-01-29, the end of its last window.
+- The JavaScript decoder reads the alert with the same cause, effect, periods and text.
