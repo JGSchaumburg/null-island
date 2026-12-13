@@ -5,6 +5,7 @@ The browser check of the page itself is tests/test_viewer_browser.py, outside th
 import io
 import json
 import re
+import shutil
 
 import pytest
 from starlette.testclient import TestClient
@@ -84,10 +85,10 @@ def test_the_page_and_its_files(client):
 
 def test_the_page_links_every_pinned_script_with_its_hash(client):
     page = client.get("/").text
-    versions = client.app.app.state.service.viewer.versions
+    viewer = client.app.app.state.service.viewer
     for entry in viewer_pkg.manifest():
         if entry["path"].endswith((".js", ".css")):
-            url = f'/viewer/vendor/{entry["path"]}?v={versions["vendor/" + entry["path"]]}'
+            url = viewer.url("vendor/" + entry["path"])   # versioned when the file is installed
             assert f'href="{url}" integrity="{entry["integrity"]}"' in page \
                 or f'src="{url}" integrity="{entry["integrity"]}"' in page
     for own in ("viewer.js", "viewer.css"):
@@ -98,6 +99,28 @@ def test_the_page_links_every_pinned_script_with_its_hash(client):
 
 # -- caching: the page is always revalidated, its files are addressed by content (specs/api/endpoints.md#caching)
 
+# Vendor files stand in for the pinned ones, so these tests run without `null-island viewer-assets`.
+VENDOR = {"lib.css": b"css", "lib.js": b"js", "gtfs-realtime.proto": b"proto",
+          "fonts/F R/0-255.pbf": b"regular", "fonts/F M/0-255.pbf": b"medium"}
+
+
+@pytest.fixture(scope="module")
+def installed(tmp_path_factory):
+    """A client over a copy of the world with every vendor file installed, and the manifest it used."""
+    root = tmp_path_factory.mktemp("installed")
+    shutil.copytree(REPO / "world", root / "world")
+    shutil.copytree(REPO / ".gitsheets", root / ".gitsheets")
+    for path, data in VENDOR.items():
+        p = root / "dist" / "viewer" / "vendor" / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    with pytest.MonkeyPatch.context() as mp:
+        entries = fake_manifest(mp, VENDOR)
+        c = TestClient(service.create_app(str(root)))
+    assert c.app.app.state.service.viewer.missing == []
+    return c, entries
+
+
 def page_refs(page):
     """Every /viewer/ address the page names: in its links and scripts, and in its viewer-assets block."""
     refs = re.findall(r'(?:src|href)="(/viewer/[^"]*)"', page)
@@ -105,17 +128,19 @@ def page_refs(page):
     return refs + list(json.loads(block.group(1)).values())
 
 
-def test_the_page_is_always_revalidated(client):
+def test_the_page_is_always_revalidated(installed):
+    client, _ = installed
     for path in ("/", "/p/baseline/", "/p/baseline"):
         r = client.get(path)
         assert r.headers["cache-control"] == "no-cache" and r.headers["etag"].startswith('"'), path
 
 
-def test_every_reference_in_the_page_carries_the_current_version(client):
+def test_every_reference_in_the_page_carries_the_current_version(installed):
+    client, entries = installed
     page = client.get("/").text
     refs = page_refs(page)
-    assert {"/viewer/viewer.js", "/viewer/viewer.css", "/viewer/buildings.geojson",
-            "/viewer/vendor/gtfs-realtime.proto"} <= {u.split("?")[0] for u in refs}
+    assert {"/viewer/viewer.js", "/viewer/viewer.css", "/viewer/buildings.geojson", "/viewer/vendor/lib.js",
+            "/viewer/vendor/lib.css", "/viewer/vendor/gtfs-realtime.proto"} <= {u.split("?")[0] for u in refs}
     for url in refs:
         path, _, query = url.partition("?")
         assert re.fullmatch(r"v=[0-9a-f]{12}", query), url
@@ -126,27 +151,29 @@ def test_every_reference_in_the_page_carries_the_current_version(client):
     glyphs = [u for u in refs if "{fontstack}" in u]
     assert len(glyphs) == 1
     fonts = {"vendor/" + e["path"]: client.get("/viewer/vendor/" + e["path"]).content
-             for e in viewer_pkg.manifest() if e["path"].startswith("fonts/")}
+             for e in entries if e["path"].startswith("fonts/")}
     assert glyphs[0].endswith("?v=" + viewer_pkg.glyphs_version(fonts))
 
 
-def test_a_versioned_file_is_cached_forever(client):
+def test_a_versioned_file_is_cached_forever(installed):
+    client, _ = installed
     for url in page_refs(client.get("/").text):
-        url = url.replace("{fontstack}", "Noto Sans Regular").replace("{range}", "0-255")
+        url = url.replace("{fontstack}", "F R").replace("{range}", "0-255")
         r = client.get(url)
         assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=31536000, immutable", url
         assert r.headers["etag"]
 
 
 @pytest.mark.parametrize("query", ["", "?v=000000000000", "?v=", "?x=1"])
-def test_an_unversioned_or_stale_request_gets_current_bytes_briefly(client, query):
+def test_an_unversioned_or_stale_request_gets_current_bytes_briefly(installed, query):
+    client, _ = installed
     current = client.get("/").text
     js = next(u for u in page_refs(current) if u.startswith("/viewer/viewer.js?"))
     want = client.get(js).content
     r = client.get("/viewer/viewer.js" + query)
     assert r.status_code == 200 and r.content == want and r.headers["cache-control"] == "public, max-age=300"
-    r = client.get("/viewer/vendor/maplibre-gl.js" + query)
-    assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=300"
+    r = client.get("/viewer/vendor/lib.js" + query)
+    assert r.status_code == 200 and r.content == b"js" and r.headers["cache-control"] == "public, max-age=300"
 
 
 def test_the_feeds_and_world_files_keep_their_caching(client):
