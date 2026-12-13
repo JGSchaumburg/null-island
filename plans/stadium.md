@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [city-hall-landmark, named-places]
 specs:
   - specs/world/base-map.md
   - specs/world/validation.md
+pr: 37
 ---
 
 # Plan: a stadium for event days
@@ -50,7 +51,7 @@ Out: any event modelling, any change to stops, routes, trips, times or alignment
 - Capacity is 32,000, a mid-size ground for a city with two subway lines, two rail lines and eight bus routes.
 - Gate A, the northwest gate, is 110 m from Easting station and 72 m from the Easting Station bus stop of routes 1, 4 and 5.
 - To rename the stadium, change `NAME` in `tools/world/stadium.py` and run the script. Ids do not change.
-- The schedule zip went from `80698285…3751` to `cc366113…ef34`: only `feed_version` changed (`aaf3b44a69db` to `34e564e1b70d`). The realtime digests held.
+- After rebasing on `main` at `c63afc7`, the schedule zip went from `317e99d4…6f16` to `7b401488…3568`: only `feed_version` changed (`adbb476d6f31` to `23883a3ed3d7`). The realtime digests held.
 - `specs/screens/map-viewer.md` and the provisional building generator's docstring still say the base map has one building. They are viewer files, changed in parallel by other work, so they are left for the viewer's next plan.
 
 ## Follow-ups
