@@ -517,7 +517,7 @@ BAD = [
     ("D11", detour_record(path=[[0.00719, -0.00719], [0.01078, 0], [0.00719, 0.00719]])),  # across the blocks
     ("D12", detour_record(direction=0, replacements=[{"stop": "bus-0047", "travel_s": 60}])),  # far from the path
     ("D12", detour_record(direction=0, replacements=[{"stop": "bus-0084", "travel_s": 60}])),  # route 7's own
-    ("R3", detour_record(direction=0, replacements=[{"stop": "bus-0084"}])),
+    ("R3", detour_record(direction=0, replacements=[{"stop": "bus-0084", "travel_s": 0}])),
 ]
 
 
@@ -529,7 +529,8 @@ def test_bad_records(w, code, record):
 
 
 def test_the_alert_rule(w):
-    w.write_record("world/disruptions/detours/test-detour.toml", detour_record(start="2027-01-04"))
+    # After both real route 7 detours (rule D13).
+    w.write_record("world/disruptions/detours/test-detour.toml", detour_record(start="2027-01-11"))
     assert "D8" in w.codes()                                                    # no alert
     w.write_record("world/disruptions/alerts/test-detour-alert.toml", alert_record(effect="SIGNIFICANT_DELAYS"))
     assert "D8" in w.codes()                                                    # not DETOUR
@@ -541,8 +542,11 @@ def test_two_detours_on_one_route_cannot_overlap(w):
     w.write_record("world/disruptions/detours/test-detour.toml", detour_record(start="2026-12-20", end="2026-12-24"))
     w.write_record("world/disruptions/alerts/test-detour-alert.toml", alert_record())
     assert "D13" in w.codes()                                                   # meets the real one on 20 to 22
-    w.write_record("world/disruptions/detours/test-detour.toml", detour_record(start="2026-12-23"))
+    # Between the two real ones.
+    w.write_record("world/disruptions/detours/test-detour.toml", detour_record(start="2026-12-23", end="2027-01-04"))
     assert w.problems() == []
+    w.write_record("world/disruptions/detours/test-detour.toml", detour_record(start="2026-12-23", end="2027-01-05"))
+    assert "D13" in w.codes()                                                   # meets the second on 4 January
 
 
 @pytest.mark.parametrize("times, ok", [([115, 240], True), ([10, 240], False), ([240, 115], False),
@@ -586,3 +590,367 @@ def test_detours_decode_with_another_library(model, tmp_path):
     mods = [e["tripUpdate"] for e in js.values() if "tripUpdate" in e and "modifiedTrip" in e["tripUpdate"]["trip"]]
     assert len(mods) == 6 and all("tripId" not in u["trip"] for u in mods)
     assert all(u["trip"]["modifiedTrip"]["modificationsId"] == TM_ID for u in mods)
+
+
+# -- temporary stops (specs/behaviors/disruption.md#replacement-stops)
+
+
+TEMP_DETOUR, TEMP_ALERT = "bus-7-west-4th-closure", "bus-7-west-4th-closure-alert"
+TEMP_ID = "temporary/bus-7-west-4th-closure/west-5th-at-equator"
+TEMP_NAME = "Temporary stop: West 5th Avenue at Equator Street"
+TEMP_POINT = (-0.00898, 0.0)
+TEMP_PATH = [(-0.00719, 0.00719), (-0.00898, 0.00719), (-0.00898, -0.00719), (-0.00719, -0.00719)]
+TEMP_TM_ID = f"{TEMP_DETOUR}/0"
+WEDNESDAY = datetime.date(2027, 1, 6).toordinal()
+TEMP_MOMENT = "2027-01-06T10:05:00"
+
+
+def schedule_stop_ids(m):
+    """Every stop_id of the schedule feed's stops.txt."""
+    s = m.schedule
+    return ({f"station/{r['id']}" for r in s.stations} | {f"station/{st['id']}/{ln['id']}" for st, ln in s.platforms}
+            | {f"stop/{r['id']}" for r in s.bus_stops})
+
+
+def updates(tu):
+    return {e.id: e.trip_update for e in tu.entity if kind(e) == "trip_update"}
+
+
+def test_the_temporary_stop_record(model):
+    r = model.disruptions.detours[TEMP_DETOUR]
+    assert (r.added, r.start, r.end, r.route, r.direction, r.leave, r.rejoin, r.delay) == (
+        "2026-12-13", "2027-01-04", "2027-01-09", ROUTE, 0, "bus-0085", "bus-0087", 60)
+    assert list(r.path) == TEMP_PATH
+    ((stop, travel),) = r.replacements
+    assert (stop.stop_id, stop.place, stop.name, stop.lon, stop.lat, travel) == (
+        TEMP_ID, TEMP_ID, TEMP_NAME, *TEMP_POINT, None)
+    assert r.temporary == (stop,)
+    assert model.disruptions.alerts[TEMP_ALERT].attach == TEMP_DETOUR
+
+
+def test_the_derived_travel_time(model):
+    # 199.3 m west on North 4th Street and 800.4 m south on West 5th Avenue: 999.7 m at 20 km/h is 180 s, after
+    # the 20 s dwell at North 4th Street & West 4th Avenue.
+    plan = model.disruptions.impls[TEMP_DETOUR].plan(model.trip_times["route/bus-7/weekday/0/100000"].trip.pattern)
+    assert plan.rep_travel == (200,)
+    assert detours.derived_travel(TEMP_PATH, *TEMP_POINT, 20, 20) == 20 + math.floor(999.6536 / (20 / 3.6) + 0.5)
+
+
+def test_the_stop_entity(model):
+    tu = feed(model, "trip-updates", TEMP_MOMENT)
+    (e,) = [e for e in tu.entity if kind(e) == "stop"]
+    assert e.id == e.stop.stop_id == TEMP_ID
+    assert [f.name for f, _ in e.stop.ListFields()] == ["stop_id", "stop_name", "stop_lat", "stop_lon"]
+    (tr,) = e.stop.stop_name.translation
+    assert (tr.text, tr.language) == (TEMP_NAME, "en")
+    assert abs(e.stop.stop_lon - TEMP_POINT[0]) * M < 0.1 and abs(e.stop.stop_lat - TEMP_POINT[1]) * M < 0.1
+    # Sorted with the rest by entity id, and only in the trip updates feed.
+    assert [x.id for x in tu.entity] == sorted((x.id for x in tu.entity), key=str.encode)
+    for name in ("vehicle-positions", "alerts"):
+        assert not any(kind(x) == "stop" for x in feed(model, name, TEMP_MOMENT).entity)
+
+
+def test_the_temporary_stop_id_never_collides(model):
+    ids = schedule_stop_ids(model)
+    assert ids and all(i.startswith(("stop/", "station/")) for i in ids)
+    assert TEMP_ID not in ids and not TEMP_ID.startswith(("stop/", "station/"))
+    assert detours.temporary_stop_id(TEMP_DETOUR, "west-5th-at-equator") == TEMP_ID
+    # Every realtime stop_id is in the schedule, but the temporary stop's, which is in the trip updates feed only.
+    seen = set()
+    for name in realtime.FEEDS:
+        msg = feed(model, name, TEMP_MOMENT)
+        for e in msg.entity:
+            if kind(e) == "trip_update":
+                seen |= {u.stop_id for u in e.trip_update.stop_time_update}
+            elif kind(e) == "vehicle":
+                assert e.vehicle.stop_id in ids
+            elif kind(e) == "alert":
+                assert all(s.stop_id in ids for s in e.alert.informed_entity if s.stop_id)
+    assert seen - ids == {TEMP_ID}
+
+
+def test_the_replacement_stop_entry(model):
+    tu = feed(model, "trip-updates", TEMP_MOMENT)
+    (tm,) = [e.trip_modifications for e in tu.entity if kind(e) == "trip_modifications" and e.id == TEMP_TM_ID]
+    (m,) = tm.modifications
+    assert [(s.stop_id, s.travel_time_to_stop) for s in m.replacement_stops] == [(TEMP_ID, 200)]
+    assert (m.start_stop_selector.stop_sequence, m.start_stop_selector.stop_id) == (4, "stop/bus-0086")
+    assert (m.end_stop_selector.stop_sequence, m.end_stop_selector.stop_id) == (4, "stop/bus-0086")
+    assert m.propagated_modification_delay == 60 and m.service_alert_id == TEMP_ALERT
+    assert tm.selected_trips[0].shape_id == f"{ROUTE}/0/{TEMP_DETOUR}"
+    assert list(tm.service_dates) == ["20270105", "20270106", "20270107", "20270108"]
+
+
+def test_predictions_at_the_temporary_stop(model):
+    us = updates(feed(model, "trip-updates", TEMP_MOMENT))
+    midnight = realtime.day_midnight(WEDNESDAY)
+    at_temp = 0
+    for k, u in us.items():
+        if not u.trip.HasField("modified_trip") or u.trip.modified_trip.modifications_id != TEMP_TM_ID:
+            continue
+        x = model.trip_times[u.trip.modified_trip.affected_trip_id]
+        fall = us[f"{x.trip.trip_id}@20270106"]
+        assert TEMP_ID not in {s.stop_id for s in fall.stop_time_update}
+        temp = [s for s in u.stop_time_update if s.stop_id == TEMP_ID]
+        if not temp:
+            assert u.stop_time_update[0].stop_sequence > 4          # already past it
+            continue
+        (s,) = temp
+        at_temp += 1
+        assert s.stop_sequence == 4 and s.schedule_relationship == SCHEDULED
+        assert s.arrival.time == s.departure.time
+        assert s.arrival.time - s.arrival.delay == midnight + x.arr[2] + 200            # the modified schedule
+        nxt = next(n for n in u.stop_time_update if n.stop_sequence == 5)
+        assert nxt.stop_id == "stop/bus-0087" and nxt.arrival.time > s.departure.time
+        assert nxt.arrival.time - nxt.arrival.delay == midnight + x.arr[4] + 60
+        # Until the bus leaves North 4th Street & West 4th Avenue, the fallback lists West Equator Station as
+        # skipped. It has the same time at the rejoin stop.
+        if u.stop_time_update[0].stop_sequence <= 3:
+            skipped = [f for f in fall.stop_time_update if f.stop_id == "stop/bus-0086"]
+            assert skipped[0].schedule_relationship == SKIPPED and not skipped[0].HasField("arrival")
+        rejoin = next(f for f in fall.stop_time_update if f.stop_id == "stop/bus-0087")
+        assert rejoin.stop_sequence == 5 and rejoin.arrival.time == nxt.arrival.time
+    assert at_temp >= 3
+
+
+def runs_on(model, profile, date=WEDNESDAY, service_id="weekday"):
+    return runs_of(model, profile, date=date, service_id=service_id)
+
+
+def test_the_bus_passes_the_temporary_stop_without_dwelling(model):
+    checked = 0
+    on = on_for(model, "realistic", WEDNESDAY)
+    for block, r in runs_on(model, "realistic")[:40]:
+        y = r.x
+        if y.mod is None or y.mod.record.id != TEMP_DETOUR:
+            continue
+        assert y.stops[3].stop_id == TEMP_ID and y.orig[3] is None
+        assert y.arr[3] == y.dep[3] == y.arr[2] + 200
+        assert r.arr[3] == r.dep[3]                                                 # no dwell in the timeline
+        for s in (r.arr[3] - 1, r.arr[3], r.arr[3] + 1):
+            v = model.vehicle_at(block, WEDNESDAY, s, on)
+            assert v.trip is y and v.status == IN_TRANSIT_TO
+            assert v.stop == (3 if s < r.arr[3] else 4)
+            assert math.dist((v.lon, v.lat), TEMP_POINT) * M < 7
+        v = model.vehicle_at(block, WEDNESDAY, r.arr[3], on)
+        assert math.dist((v.lon, v.lat), TEMP_POINT) * M < 0.5
+        checked += 1
+    assert checked > 5
+
+
+def test_the_vehicle_at_the_temporary_stop_in_positions(model):
+    # A moment when a bus is at the temporary stop: in the feed it is in transit to South 4th Street & West 4th
+    # Avenue, by its original stop sequence, because VehiclePosition.stop_id must be in stops.txt.
+    block, r = next((b, r) for b, r in runs_on(model, "realistic")
+                    if r.x.mod is not None and r.x.mod.record.id == TEMP_DETOUR and r.arr[3] % 5 == 0
+                    and r.arr[3] > 9 * 3600)
+    t = realtime.day_midnight(WEDNESDAY) + r.arr[3]
+    vp = decode(realtime.feed(model, "vehicle-positions", t, profiles.REALISTIC))
+    (v,) = [e.vehicle for e in vp.entity if e.id == block.block_id]
+    assert v.trip.trip_id == r.x.trip.trip_id and not v.trip.HasField("modified_trip")
+    assert v.current_status == IN_TRANSIT_TO
+    assert (v.current_stop_sequence, v.stop_id) == (5, "stop/bus-0087")
+    assert math.dist((v.position.longitude, v.position.latitude), TEMP_POINT) * M < 0.5
+    us = updates(decode(realtime.feed(model, "trip-updates", t, profiles.REALISTIC)))
+    mod = us[f"{r.x.trip.trip_id}@20270106/{TEMP_DETOUR}"]
+    assert mod.stop_time_update[0].stop_sequence == 5          # departed the temporary stop in that second
+    assert mod.stop_time_update[0].arrival.time == realtime.day_midnight(WEDNESDAY) + r.arr[4]
+
+
+def test_temporary_stops_are_deterministic(model):
+    other = realtime.Model(schedule.build(world.load(REPO)))
+    for iso in (TEMP_MOMENT, "2027-01-08T17:30:00"):
+        for name in realtime.FEEDS:
+            assert realtime.feed(model, name, ts(iso), profiles.REALISTIC) == realtime.feed(
+                other, name, ts(iso), profiles.REALISTIC)
+    for iso in ("2027-01-04T00:00:00", TEMP_MOMENT, "2027-01-08T23:00:00"):
+        assert [e.id for e in feed(model, "trip-updates", iso).entity if kind(e) == "stop"] == [TEMP_ID]
+
+
+@pytest.mark.parametrize("iso, there", [("2027-01-03T23:59:55", False), ("2027-01-04T00:00:00", True),
+                                        ("2027-01-09T00:30:00", True), ("2027-01-10T12:00:00", False)])
+def test_temporary_stop_window_edges(model, iso, there):
+    tu = feed(model, "trip-updates", iso)
+    assert (TEMP_TM_ID in {e.id for e in tu.entity}) == there
+    assert (TEMP_ID in {e.id for e in tu.entity if kind(e) == "stop"}) == there
+    assert (TEMP_ALERT in {e.id for e in feed(model, "alerts", iso).entity}) == (there and iso < "2027-01-09T01:00:00")
+
+
+def test_temporary_stop_window_by_service_date(model):
+    for date, want in (("2027-01-03", False), ("2027-01-04", True), ("2027-01-08", True), ("2027-01-09", False)):
+        ordinal = datetime.date.fromisoformat(date).toordinal()
+        sid = model.active(ordinal)[0]
+        assert all((r.x.mod is not None and r.x.mod.record.id == TEMP_DETOUR) == want
+                   for _, r in runs_of(model, "realistic", date=ordinal, service_id=sid))
+
+
+def test_the_temporary_stop_alert(model):
+    a = {e.id: e.alert for e in feed(model, "alerts", TEMP_MOMENT).entity}[TEMP_ALERT]
+    assert a.effect == rt.Alert.DETOUR and a.cause == rt.Alert.CONSTRUCTION
+    assert [(s.route_id, s.stop_id) for s in a.informed_entity] == [(ROUTE, ""), (ROUTE, "stop/bus-0086")]
+    assert TEMP_NAME in a.description_text.translation[0].text
+    assert a.header_text.translation[0].text == (
+        "Route 7: detour via West 5th Avenue from 4 to 8 January, temporary stop at Equator Street")
+
+
+def test_temporary_stop_composition_with_delays_and_dwell_scatter(model):
+    # Route 7's afternoon congestion on West 4th Avenue adds time to the segments the detour replaces, which
+    # does nothing, and to South 4th Street & West 4th Avenue to South Meridian Station, which still counts.
+    # Dwell scatter draws nothing at the temporary stop.
+    alone = {r.x.trip.trip_id: r for _, r in runs_on(model, TEMP_DETOUR)}
+    both = runs_on(model, f"{TEMP_DETOUR},bus-7-west-congestion,dwell-scatter")
+    scatter = {r.x.trip.trip_id: r for _, r in runs_on(model, f"{TEMP_DETOUR},dwell-scatter")}
+    pm = 0
+    for _, r in both:
+        y = r.x
+        assert y.mod is not None and y.stops[3].stop_id == TEMP_ID
+        assert r.late[3] == max(0, r.late[2])                     # no dwell and no draw at the temporary stop
+        assert alone[y.trip.trip_id].late == (0,) * len(y.arr)
+        s = scatter[y.trip.trip_id]
+        if 15 * 3600 + 1800 <= y.dep[2] < 18 * 3600 + 1800:       # the congestion's period
+            assert r.late[3] == s.late[3] and r.late[4] == s.late[4]    # replaced segments: nothing
+            pm += r.late[5] > s.late[5]
+    assert pm > 0
+
+
+def test_temporary_stop_composition_with_cancellations(w):
+    w.write_record("world/disruptions/cancellations/test-cancel.toml", {
+        "added": "2026-12-13", "id": "test-cancel", "name": "A test cancellation", "profiles": ["realistic"],
+        "routes": ["bus-7"], "rate": 0.5, "start": "2027-01-04"})
+    w.write_record("world/disruptions/cancellations/test-skip.toml", {
+        "added": "2026-12-13", "id": "test-skip", "name": "A test closure", "profiles": ["realistic"],
+        "routes": ["bus-7"], "stops": ["bus-0084"], "start": "2027-01-04"})
+    m = realtime.Model(schedule.build(world.load(w.root)))
+    profile = f"{TEMP_DETOUR},test-cancel,test-skip"
+    runs = [r for _, r in runs_of(m, profile, date=WEDNESDAY)]
+    assert any(r.cancelled for r in runs) and all(r.x.mod is None for r in runs if r.cancelled)
+    for r in runs:
+        if not r.cancelled:
+            assert r.x.stops[3].stop_id == TEMP_ID
+            assert r.skip == (False, True) + (False,) * 8
+    t = ts(TEMP_MOMENT)
+    tu = decode(realtime.feed(m, "trip-updates", t, parse(m, profile)))
+    ids = {e.id for e in tu.entity}
+    assert TEMP_ID in ids
+    for e in tu.entity:
+        if kind(e) == "trip_update" and e.trip_update.trip.schedule_relationship == rt.TripDescriptor.CANCELED:
+            assert f"{e.id}/{TEMP_DETOUR}" not in ids
+
+
+def test_baseline_has_no_temporary_stop(model):
+    tu = feed(model, "trip-updates", TEMP_MOMENT, profiles.BASELINE)
+    assert {kind(e) for e in tu.entity} == {"trip_update"}
+    assert all(u.stop_id.startswith("stop/") or u.stop_id.startswith("station/")
+               for e in tu.entity for u in e.trip_update.stop_time_update)
+    assert not feed(model, "alerts", TEMP_MOMENT, profiles.BASELINE).entity
+
+
+MIDWAY = [0.00838, -0.02322]          # on the last leg of REPLACED_PATH, on Test Detour Road
+
+
+def temporary(**over):
+    r = {"temporary": "midway", "name": "Temporary stop: Test Detour Road at Midway", "lat": MIDWAY[1],
+         "lon": MIDWAY[0]}
+    r.update(over)
+    return {k: v for k, v in r.items() if v is not None}
+
+
+def mixed_world(w, rep=None, description="Board at Temporary stop: Test Detour Road at Midway."):
+    """The route 1 detour of replacement_world, with a temporary stop after its two existing ones."""
+    replacement_world(w)
+    w.edit_record("world/disruptions/detours/test-detour.toml", lambda r: r["replacements"].append(
+        rep if rep is not None else temporary()))
+    w.write_record("world/disruptions/alerts/test-detour-alert.toml", alert_record(description=description))
+
+
+def test_existing_and_temporary_replacements(w):
+    mixed_world(w)
+    assert w.problems() == []
+    m = realtime.Model(schedule.build(world.load(w.root)))
+    monday = datetime.date(2026, 12, 21).toordinal()
+    impl = m.disruptions.impls["test-detour"]
+    block = next(b for b in m.blocks["weekday"] if b.trips[0].route_id == "route/bus-1")
+    x = m.trip_times[block.trips[0].trip_id]
+    plan = impl.plan(x.trip.pattern)
+    tid = "temporary/test-detour/midway"
+    assert [s.stop_id for s in plan.rep_stops] == ["stop/bus-0047", "stop/bus-0048", tid]
+    # Given, given, derived: the dwell at Southing and the metres along the path at 20 km/h.
+    line = metres(REPLACED_PATH)
+    want = 20 + math.floor(line.project(Point(MIDWAY[0] * M, MIDWAY[1] * M)) / (20 / 3.6) + 0.5)
+    assert plan.rep_travel == (115, 240, want) and 240 < want
+    on = on_for(m, "test-detour", monday)
+    r = next(r for r in m.runs(block, monday, on) if r.x.mod is not None)
+    t = realtime.day_midnight(monday) + r.x.dep[0] + 60
+    t -= t % 5
+    tu = decode(realtime.feed(m, "trip-updates", t, parse(m, "test-detour")))
+    (mod,) = [e.trip_modifications.modifications[0] for e in tu.entity if kind(e) == "trip_modifications"]
+    assert [(s.stop_id, s.travel_time_to_stop) for s in mod.replacement_stops] == [
+        ("stop/bus-0047", 115), ("stop/bus-0048", 240), (tid, want)]
+    assert [e.id for e in tu.entity if kind(e) == "stop"] == [tid]
+    upd = updates(tu)[f"{r.x.trip.trip_id}@20261221/test-detour"]
+    seqs = [s.stop_id for s in upd.stop_time_update]
+    i = seqs.index("stop/bus-0047")
+    assert seqs[i:i + 4] == ["stop/bus-0047", "stop/bus-0048", tid, "stop/bus-0022"]
+
+
+TEMP_BAD = [
+    ("R3", {"stop": "bus-0047", "temporary": "x", "name": "n", "lat": MIDWAY[1], "lon": MIDWAY[0]}),  # both
+    ("R3", temporary(name=None)),                                                   # no name
+    ("R3", temporary(travel_s=0)),
+    ("R3", temporary(temporary="Midway")),                                          # not a slug
+    ("D14", temporary(lat=-0.02292)),                                               # 33 m off the path
+    ("D14", temporary(lat=-0.023221)),                                              # 6 decimals
+    ("D14", temporary(lat=-0.02771, lon=0.00597)),                                  # on Shore Road at Southing
+    ("D12", temporary(travel_s=200)),                                               # before bus-0048's 240
+    ("D12", temporary(lat=-0.02718, lon=0.00298)),                                  # before bus-0048 on the path
+]
+
+
+@pytest.mark.parametrize("code, rep", TEMP_BAD, ids=[f"{c}-{i}" for i, (c, _) in enumerate(TEMP_BAD)])
+def test_bad_temporary_stops(w, code, rep):
+    mixed_world(w, rep)
+    assert code in w.codes()
+
+
+def test_temporary_stop_listed_twice(w):
+    mixed_world(w)
+    w.edit_record("world/disruptions/detours/test-detour.toml", lambda r: r["replacements"].append(
+        temporary(lat=-0.02095, lon=0.00961)))
+    assert "D14" in w.codes()
+
+
+def test_temporary_stop_off_the_streets(w):
+    # Take away the road the temporary stop stands on: the path is off the streets too.
+    mixed_world(w)
+    w.remove_feature(MAP, "road/test-detour")
+    assert {"D11", "D14"} <= w.codes()
+
+
+def test_the_alert_names_the_temporary_stop(w):
+    mixed_world(w, description="Board at Test Detour Road.")
+    assert "D15" in w.codes()
+    w.write_record("world/disruptions/alerts/test-detour-alert.toml", alert_record(
+        description="Board at Temporary stop: Test Detour Road at Midway."))
+    assert w.problems() == []
+
+
+@pytest.mark.skipif("not config.getoption('--gtfs-rt-js')", reason="needs --gtfs-rt-js, node and npm")
+def test_temporary_stops_decode_with_another_library(model, tmp_path):
+    """The JavaScript bindings read the Stop entity and the ReplacementStop that names it."""
+    subprocess.run(["npm", "install", "--prefix", str(tmp_path), "--no-save", "--silent",
+                    f"gtfs-realtime-bindings@{JS_VERSION}"], check=True)
+    (tmp_path / "decode.js").write_text(JS)
+    path = tmp_path / "trip-updates.pb"
+    path.write_bytes(realtime.feed(model, "trip-updates", ts(TEMP_MOMENT), profiles.REALISTIC))
+    out = subprocess.run(["node", str(tmp_path / "decode.js"), str(path)], cwd=tmp_path,
+                         capture_output=True, text=True, check=True).stdout
+    js = {e["id"]: e for e in json.loads(out)[str(path)]["entity"]}
+    assert list(js) == [e.id for e in decode(path.read_bytes()).entity]
+    stop = js[TEMP_ID]["stop"]
+    assert stop["stopId"] == TEMP_ID and stop["stopName"]["translation"] == [{"text": TEMP_NAME, "language": "en"}]
+    assert abs(stop["stopLon"] - TEMP_POINT[0]) * M < 0.1 and abs(stop["stopLat"] - TEMP_POINT[1]) * M < 0.1
+    rep = js[TEMP_TM_ID]["tripModifications"]["modifications"][0]["replacementStops"]
+    assert rep == [{"travelTimeToStop": 200, "stopId": TEMP_ID}]
+    at = [u for e in js.values() if "tripUpdate" in e for u in e["tripUpdate"].get("stopTimeUpdate", [])
+          if u.get("stopId") == TEMP_ID]
+    assert at and all(u["stopSequence"] == 4 for u in at)
