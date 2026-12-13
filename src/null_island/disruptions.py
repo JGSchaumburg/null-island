@@ -125,7 +125,12 @@ class DetourRecord:
     rejoin: str
     path: tuple                   # (lon, lat) points, in direction 0
     delay: int                    # delay_s: seconds added to every stop from the rejoin stop on
-    replacements: tuple = ()      # (schedule.Stop, travel_s), in the order the trip serves them
+    replacements: tuple = ()      # (schedule.Stop, travel_s or None to derive it), in the order the trip serves them
+
+    @property
+    def temporary(self):
+        """The schedule.Stop of each temporary stop, in the order the trip serves them."""
+        return tuple(s for s, _ in self.replacements if s.stop_id.startswith(f"{detours.TEMPORARY}/"))
 
     @property
     def routes(self):
@@ -173,6 +178,14 @@ def schedule_stop(r):
     """A bus stop record as the schedule model's Stop."""
     from .schedule import Stop
     return Stop(f"stop/{r['id']}", f"stop/{r['id']}", r["name"], r["lat"], r["lon"])
+
+
+def temporary_stop(record_id, rep):
+    """A detour's temporary stop as the schedule model's Stop. It is not a place of the world, so its place is its
+    stop_id."""
+    from .schedule import Stop
+    sid = detours.temporary_stop_id(record_id, rep["temporary"])
+    return Stop(sid, sid, rep["name"], rep["lat"], rep["lon"])
 
 
 def route_id(slug):
@@ -230,8 +243,11 @@ class Disruptions:
         for r in w.records("detours") if "detours" in w.sheets else ():
             reps = []
             for rep in r.get("replacements", ()):
-                st = stops[rep["stop"]]
-                reps.append((schedule_stop(st), rep["travel_s"]))
+                if "stop" in rep:
+                    st = schedule_stop(stops[rep["stop"]])
+                else:
+                    st = temporary_stop(r["id"], rep)
+                reps.append((st, rep.get("travel_s")))
             dets.append(DetourRecord(
                 r["id"], r["name"], r["added"], _window(r, periods), route_id(r["route"]), r.get("direction"),
                 r["leave"], r["rejoin"], tuple(tuple(p) for p in r["path"]), r["delay_s"], tuple(reps)))

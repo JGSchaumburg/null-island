@@ -3,7 +3,9 @@
 A `detours` record sends the trips of one bus route off their shape after the stop where they leave it, along
 a street path, to the stop where they rejoin it. Each detoured trip becomes a modified trip: the stops between
 are taken out, the replacement stops are put in at their travel times after the arrival at the leave stop,
-and every stop from the rejoin stop on is later by the record's delay. A record makes no draws.
+and every stop from the rejoin stop on is later by the record's delay. A replacement stop is an existing bus
+stop or a temporary stop, which the trip updates feed carries as a realtime Stop entity. A record makes no
+draws.
 
     from null_island import detours
     detours.encode_polyline([(0.00719, -0.00719), (0.01078, -0.00359)])     # '...'
@@ -69,6 +71,30 @@ def decode_polyline(text):
     return out
 
 
+# -- replacement stops
+
+
+TEMPORARY = "temporary"     # the first part of every temporary stop's stop_id, which no schedule stop_id has
+
+
+def temporary_stop_id(record_id, slug):
+    """The stop_id of a temporary stop: temporary/<record id>/<slug> (specs/behaviors/disruption.md#replacement-stops)."""
+    return f"{TEMPORARY}/{record_id}/{slug}"
+
+
+def round_half_up(x):
+    return math.floor(x + 0.5)
+
+
+def derived_travel(path, lon, lat, dwell, speed_kmh):
+    """A replacement stop's travel_s when the record gives none: the dwell at the stop where the trip leaves its
+    shape, plus the metres along the path (in the direction's order) to the point nearest the stop at the mode's
+    speed, rounded to the nearest second, halves up, as the schedule rounds its running times."""
+    line = LineString([(x * M_PER_DEG, y * M_PER_DEG) for x, y in path])
+    m = line.project(Point(lon * M_PER_DEG, lat * M_PER_DEG))
+    return dwell + round_half_up(m / (speed_kmh / 3.6))
+
+
 # -- the modified trip
 
 
@@ -109,8 +135,9 @@ class Plan:
     first: int            # index of the stop where the trip leaves its shape, the reference stop (L)
     last: int             # index of the stop where it rejoins (R)
     shape: ModShape
-    rep_stops: tuple      # schedule.Stop of each replacement stop, in trip order
+    rep_stops: tuple      # schedule.Stop of each replacement stop, in trip order; a temporary one's place is its id
     rep_dist: tuple       # published metres along the modified shape of each replacement stop
+    rep_travel: tuple     # travel_s of each replacement stop, given or derived
     offset: float         # metres added to the distance of every stop from R on
     not_served: tuple     # schedule.Stop of the stops strictly between L and R
     entity_id: str        # the TripModifications entity id: <record id>/<direction>
@@ -166,8 +193,11 @@ class Detour:
         reps = list(rec.replacements)                      # in the order the trip serves them (one direction)
         rep_dist = tuple(_published(start + line.project(Point(s.lon * M_PER_DEG, s.lat * M_PER_DEG)))
                          for s, _ in reps)
+        rep_travel = tuple(t if t is not None else
+                           derived_travel(path, s.lon, s.lat, pattern.dwell(first), pattern.speed_kmh)
+                           for s, t in reps)
         return Plan(d, first, last, ModShape(f"{pattern.shape_id}/{rec.id}", tuple(shape), tuple(mcum)),
-                    tuple(s for s, _ in reps), rep_dist, offset, tuple(pattern.stops[first + 1:last]),
+                    tuple(s for s, _ in reps), rep_dist, rep_travel, offset, tuple(pattern.stops[first + 1:last]),
                     f"{rec.id}/{d}")
 
     def applies(self, x):
@@ -198,7 +228,7 @@ class Detour:
             rec = self.rec
             stops = [st.stop for st in x.trip.stop_times]
             delay = rec.delay
-            travel = [t for _, t in rec.replacements]
+            travel = p.rep_travel
             ref = x.arr[p.first]
             keep_a, keep_b = range(0, p.first + 1), range(p.last, len(stops))
             orig = [*keep_a, *(None for _ in p.rep_stops), *keep_b]

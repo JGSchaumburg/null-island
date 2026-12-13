@@ -55,10 +55,16 @@ class Pattern:
     shape: list                   # (lon, lat) points in direction order
     shape_dist: list              # metres along the shape of each point
     headsign: str
+    dwell_s: int = 0              # the mode's scheduled dwell at an intermediate stop
+    speed_kmh: float = 0          # the mode's running speed
 
     @property
     def shape_id(self):
         return f"{self.route_id}/{self.direction_id}"
+
+    def dwell(self, i):
+        """The scheduled dwell at stop i: the mode's at an intermediate stop, none at the first and last."""
+        return self.dwell_s if 0 < i < len(self.stops) - 1 else 0
 
 
 @dataclass
@@ -145,24 +151,22 @@ def _patterns(route, stops, rows, coords, mode):
         run0.append(given if given is not None else round_half_up((d0[i + 1] - d0[i]) / speed))
     name = route.record["name"]
     p0 = Pattern(route.route_id, 0, stops, d0, run0, list(coords), _cumulative(coords),
-                 name if route.loop else stops[-1].name)
+                 name if route.loop else stops[-1].name, mode["dwell_s"], mode["speed_kmh"])
     if route.loop:
         return [p0]
     rev = list(reversed(coords))
     p1 = Pattern(route.route_id, 1, list(reversed(stops)), [length - d for d in reversed(d0)],
-                 list(reversed(run0)), rev, _cumulative(rev), stops[0].name)
+                 list(reversed(run0)), rev, _cumulative(rev), stops[0].name, mode["dwell_s"], mode["speed_kmh"])
     return [p0, p1]
 
 
-def _stop_times(pattern, departure, dwell):
+def _stop_times(pattern, departure):
     out, t = [], departure
-    last = len(pattern.stops) - 1
     for i, stop in enumerate(pattern.stops):
         if i:
             t += pattern.run_times[i - 1]
         arrival = t
-        if 0 < i < last:
-            t += dwell
+        t += pattern.dwell(i)
         out.append(StopTime(stop, arrival, t, pattern.dist[i]))
     return out
 
@@ -235,7 +239,7 @@ def build(w):
                 for dep in range(start, end, h * 60):
                     for p in route.patterns:
                         these.append(Trip(route.route_id, service["id"], p.direction_id, p,
-                                          _stop_times(p, dep, mode["dwell_s"])))
+                                          _stop_times(p, dep)))
             _blocks(these, mode["layover_s"])
             trips.extend(these)
     trips.sort(key=lambda t: t.trip_id.encode())
