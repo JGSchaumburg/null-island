@@ -6,8 +6,8 @@ Null Island is a made-up island city at latitude 0, longitude 0. Its transit age
 
 ## Where things live
 
-- `world/`: the island. `map.geojson` and `alignments.geojson`, plus gitsheets records under `transit/`, `service/` and `disruptions/` (running-time delays and alerts, picked by profiles), declared in `.gitsheets/`.
-- `src/null_island/`: the package and the `null-island` command (`cli.py`). `world.py` and `validate.py` read and check the world, `geojson.py` writes canonical GeoJSON, `schedule.py` and `gtfs.py` build the schedule, `realtime.py` computes vehicle state and the feeds, `service.py` is the HTTP service, `profiles.py` holds named profiles and the factor registry, `keyed_random.py` makes every random draw, `disruptions.py` reads disruption records and computes alerts, `running_time.py` is the running-time delay, `dwell_scatter.py` is the first rule factor.
+- `world/`: the island. `map.geojson` and `alignments.geojson`, plus gitsheets records under `transit/`, `service/` and `disruptions/` (running-time delays, cancellations and alerts, picked by profiles), declared in `.gitsheets/`.
+- `src/null_island/`: the package and the `null-island` command (`cli.py`). `world.py` and `validate.py` read and check the world, `geojson.py` writes canonical GeoJSON, `schedule.py` and `gtfs.py` build the schedule, `realtime.py` computes vehicle state and the feeds, `service.py` is the HTTP service, `profiles.py` holds named profiles and the factor registry, `keyed_random.py` makes every random draw, `disruptions.py` reads disruption records and computes alerts, `running_time.py` is the running-time delay, `cancellations.py` picks cancelled trips and skipped stops, `dwell_scatter.py` is the first rule factor.
 - `src/null_island/viewer/`: the map viewer page and script (`static/`), its pinned third-party manifest (`vendor.json`) and the provisional buildings.
 - `tools/`: `check_links.py` (Markdown links), `factor_stats.py` (a day's lateness by mode), `gtfs-validator/` (the pinned validator and its gate), `image/check.py` (every endpoint of a running service), `viewer/screenshots.py`, `world/city_hall.py`, `sketch/` (old sketch images).
 - `tests/`: pytest, offline. `test_frozen_history.py` pins past feed bytes.
@@ -82,7 +82,7 @@ Invoke the matching skill before you start that kind of work. Each lives in `.ag
 
 - **specops** (`.agents/skills/specops/`): spec-driven development and the plans protocol. Triggers: any spec, plan or build, starting a feature, closing out a plan. Use it instead of built-in plan mode.
 - **gitsheets** (`.agents/skills/gitsheets/`): the git-backed record store and its command lines. Triggers: reading or writing any record under `world/transit/` or `world/service/`, or a `.gitsheets/` config.
-- **null-island-factors** (`.agents/skills/null-island-factors/`): building and reviewing disruption factors, disruption records (slow zones, congestion, alerts) and named profiles with a transit analyst. Triggers: any factor or profile work, including requests that never say "factor": delays, slow zones, alerts, bunching, breakdowns, "make it more realistic", tuning `realistic`.
+- **null-island-factors** (`.agents/skills/null-island-factors/`): building and reviewing disruption factors, disruption records (slow zones, congestion, cancellations, skipped stops, alerts) and named profiles with a transit analyst. Triggers: any factor or profile work, including requests that never say "factor": delays, slow zones, alerts, bunching, breakdowns, "make it more realistic", tuning `realistic`.
 
 A new skill added to `.agents/skills/` is added to this list in the same pull request.
 
@@ -103,7 +103,7 @@ Transit analysts open this repo to design factors. Lead with the point. Use tran
 
 These change; check the specs before you promise anything.
 
-- Factors can add or remove dwell at stops (dwell scatter), add running time on chosen segments and hours (`delays` records) and post rider alerts (`alerts` records). Early running, skipped stops, cancellations, detours and vehicles affecting each other are specified in the [disruption framework](../specs/behaviors/disruption.md) or not yet, and are not built.
-- The Alerts feed is empty under `baseline`. Under `realistic` it holds the R1 slow zone alert from service date 2026-12-14 to 2027-02-01.
+- Factors can add or remove dwell at stops (dwell scatter), add running time on chosen segments and hours (`delays` records), cancel trips or skip stops (`cancellations` records) and post rider alerts (`alerts` records). Early running (except after a skipped stop), spares, detours and vehicles affecting each other are specified in the [disruption framework](../specs/behaviors/disruption.md) or not yet, and are not built. The viewer does not yet mark cancelled trips or skipped stops ([plan](../plans/disruption-viewer.md)).
+- The Alerts feed is empty under `baseline`. Under `realistic` it holds the R1 slow zone alert from service date 2026-12-14 to 2027-02-01, the route 3 operator shortage alert from 2026-12-15, and the Bridgehead closure alert from 2026-12-15 to 2026-12-19.
 - Buildings are generated placeholders, except Null Island City Hall.
 - Viewer performance is measured on two devices only, with the motion prototype ([performance target](../specs/screens/map-viewer.md#performance-target)).
