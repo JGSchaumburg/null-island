@@ -1,0 +1,53 @@
+# Typical street speeds: the usual speed of buses on street segments, by class, street, district or segment,
+# service and period. World data: the typical day of traffic. One record per rule of the cascade.
+# Spec: specs/behaviors/traffic.md#the-typical-day
+[gitsheet]
+root = 'world/traffic/street-speeds'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name', 'speed_kmh']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+maxLength = 32
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.class]
+enum = ['primary', 'secondary', 'residential']
+
+[gitsheet.schema.properties.streets]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9+-]*$' }
+
+[gitsheet.schema.properties.segments]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9+-]*/[a-z0-9][a-z0-9+-]*/[a-z0-9][a-z0-9+-]*$' }
+
+[gitsheet.schema.properties.areas]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9-]*$' }
+
+[gitsheet.schema.properties.services]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z]+$' }
+
+[gitsheet.schema.properties.periods]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z][a-z-]*$' }
+
+[gitsheet.schema.properties.speed_kmh]
+type = 'integer'
+minimum = 5
+maximum = 100
