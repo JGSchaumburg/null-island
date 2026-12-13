@@ -916,7 +916,7 @@ def s5_modes(ctx):
 # ---------------------------------------------------------------- Disruptions
 
 
-DISRUPTION_SHEETS = ("delays", "alerts")       # specs/behaviors/disruption.md#the-record-sheets, as built
+DISRUPTION_SHEETS = ("delays", "cancellations", "alerts")       # specs/behaviors/disruption.md#the-record-sheets, as built
 FACTOR_NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 WINDOW_FIELDS = ("name", "added", "start", "end", "profiles", "services", "periods")
 
@@ -1008,26 +1008,40 @@ def d5_references(ctx):
 
 @rule("D6")
 def d6_stretches(ctx):
-    for path, r in ctx.w.record_files("delays"):
-        routes = [x for x in r.get("routes") or [] if x in ctx.lines or x in ctx.routes]
-        between = r.get("between")
-        for route in routes:
-            key, sheet, fld = (("line", "line-stations", "station") if route in ctx.lines
-                               else ("route", "route-stops", "stop"))
-            listed = [row.get(fld) for _, row in ctx.stop_rows(sheet, key, route)]
-            loop = len(listed) > 2 and listed[0] == listed[-1]
-            if loop and r.get("direction") == 1:
-                yield path, f"{route} is a loop, with direction 0 only"
-            if not isinstance(between, list) or len(between) != 2:
-                continue
-            if between[0] == between[1]:
-                yield path, "between names the same stop twice"
-                continue
-            for s in between:
+    for sheet in ("delays", "cancellations"):
+        for path, r in ctx.w.record_files(sheet):
+            yield from _d6_record(ctx, path, r, r.get("between") if sheet == "delays" else None,
+                                  r.get("stops") if sheet == "cancellations" else None)
+
+
+def _d6_record(ctx, path, r, between, stops):
+    """A delay's `between` and a cancellation's `stops` on every listed route, and a loop's direction."""
+    routes = [x for x in r.get("routes") or [] if x in ctx.lines or x in ctx.routes]
+    for route in routes:
+        key, sheet, fld = (("line", "line-stations", "station") if route in ctx.lines
+                           else ("route", "route-stops", "stop"))
+        listed = [row.get(fld) for _, row in ctx.stop_rows(sheet, key, route)]
+        loop = len(listed) > 2 and listed[0] == listed[-1]
+        if loop and r.get("direction") == 1:
+            yield path, f"{route} is a loop, with direction 0 only"
+        if isinstance(stops, list):
+            for s in stops:
                 n = listed.count(s)
                 if n != 1:
-                    yield path, (f"between names {s!r}, which {route} serves {n} times, not once"
+                    yield path, (f"stops names {s!r}, which {route} serves {n} times, not once"
                                  + (" (a loop's first and last stop)" if n == 2 and loop else ""))
+                elif s in (listed[0], listed[-1]):
+                    yield path, f"stops names {s!r}, the first or last stop of {route}, which is never skipped"
+        if not isinstance(between, list) or len(between) != 2:
+            continue
+        if between[0] == between[1]:
+            yield path, "between names the same stop twice"
+            continue
+        for s in between:
+            n = listed.count(s)
+            if n != 1:
+                yield path, (f"between names {s!r}, which {route} serves {n} times, not once"
+                             + (" (a loop's first and last stop)" if n == 2 and loop else ""))
 
 
 @rule("D7")
@@ -1040,13 +1054,13 @@ def d7_amounts(ctx):
 
 @rule("D8")
 def d8_alerts(ctx):
-    parents = by_id(ctx.w.records("delays"))
+    parents = {**by_id(ctx.w.records("delays")), **by_id(ctx.w.records("cancellations"))}
     attached = {}
     for path, r in ctx.w.record_files("alerts"):
         parent = r.get("attach")
         if parent is not None:
             if parent not in parents:
-                yield path, f"attach names {parent!r}, which is not a delays record"
+                yield path, f"attach names {parent!r}, which is not a delays or cancellations record"
             attached.setdefault(parent, []).append(path)
             for key in WINDOW_FIELDS:
                 if key in r:

@@ -4,7 +4,8 @@ Records live under world/disruptions/, one sheet per kind. A record's id is its 
 named profiles in its `profiles` field, and a custom profile that names its id, and applies on the service
 dates of its effective window [start, end), where start defaults to `added`. This module reads the records
 of a world that passes the validator, decides which ones a profile picks, and computes the alerts in force
-at a moment. How a record changes the timeline is its kind's module (running_time) and realtime.Model.runs.
+at a moment. How a record changes the timeline is its kind's module (running_time, cancellations) and
+realtime.Model.runs.
 
     from null_island import disruptions, schedule, world
     d = schedule.build(world.load()).disruptions
@@ -13,10 +14,10 @@ at a moment. How a record changes the timeline is its kind's module (running_tim
 import datetime
 from dataclasses import dataclass
 
-from . import running_time
+from . import cancellations, running_time
 
-SHEETS = ("delays", "alerts")          # the record sheets this build knows, in validation order
-TIMELINE_SHEETS = ("delays",)          # the ones that change the timeline: a parent an alert may attach to
+SHEETS = ("delays", "cancellations", "alerts")   # the record sheets this build knows, in validation order
+TIMELINE_SHEETS = ("delays", "cancellations")    # the ones that change the timeline: a parent an alert may attach to
 HORIZON = 7 * 86400                    # an alert lists its windows that start within this many seconds
 DAY = 86400
 EPOCH = datetime.date(1970, 1, 1).toordinal()
@@ -80,6 +81,39 @@ class DelayRecord:
 
 
 @dataclass(frozen=True)
+class CancelRecord:
+    id: str
+    name: str
+    added: str
+    window: Window
+    routes: frozenset             # GTFS route ids: line/<id> or route/<id>
+    direction: int | None
+    rate: float                   # the share of matching trips picked; 1 is every one
+    stops: tuple | None           # the station or stop slugs skipped, as written; None cancels whole trips
+
+    @property
+    def start(self):
+        return self.window.start
+
+    @property
+    def end(self):
+        return self.window.end
+
+    @property
+    def services(self):
+        return self.window.services
+
+    @property
+    def periods(self):
+        return self.window.periods
+
+    def places(self, route_id):
+        """The world ids of the skipped stops on a route: station/<slug> on a line, stop/<slug> on a bus route."""
+        kind = "station" if route_id.startswith("line/") else "stop"
+        return tuple(f"{kind}/{s}" for s in self.stops)
+
+
+@dataclass(frozen=True)
 class AlertRecord:
     id: str
     attach: str | None
@@ -108,11 +142,22 @@ def _window(rec, periods):
 class Disruptions:
     """Every disruption record of a world, read once."""
 
-    def __init__(self, delays=(), alerts=(), span=DAY):
+    def __init__(self, delays=(), alerts=(), span=DAY, cancels=()):
         self.delays = {r.id: r for r in delays}           # id -> DelayRecord
+        self.cancellations = {r.id: r for r in cancels}   # id -> CancelRecord
         self.alerts = {a.id: a for a in alerts}           # id -> AlertRecord
         self.span = span                                  # the service day's length: the latest period end
         self.impls = {r.id: running_time.Delay(r) for r in delays}
+        self.impls.update({r.id: cancellations.Cancel(r) for r in cancels})
+
+    def timeline(self, rid):
+        """The delays or cancellations record with this id, or None: the records that change the timeline."""
+        return self.delays.get(rid) or self.cancellations.get(rid)
+
+    def records(self):
+        """Every record but an attached alert: the ones a profile picks."""
+        return [*self.delays.values(), *self.cancellations.values(),
+                *(a for a in self.alerts.values() if a.attach is None)]
 
     @classmethod
     def from_world(cls, w, patterns):
@@ -124,7 +169,12 @@ class Disruptions:
             delays.append(DelayRecord(
                 r["id"], r["name"], r["added"], _window(r, periods), frozenset(route_id(s) for s in r["routes"]),
                 tuple(r["between"]) if r.get("between") else None, r.get("direction"), r["low_s"], r["high_s"]))
-        by_id = {d.id: d for d in delays}
+        cancels = []
+        for r in w.records("cancellations") if "cancellations" in w.sheets else ():
+            cancels.append(CancelRecord(
+                r["id"], r["name"], r["added"], _window(r, periods), frozenset(route_id(s) for s in r["routes"]),
+                r.get("direction"), r.get("rate", 1), tuple(r["stops"]) if r.get("stops") else None))
+        by_id = {d.id: d for d in [*delays, *cancels]}
         stations = {}                                      # station slug -> platform stop ids, sorted
         for rid, p in sorted(patterns.items()):
             for st in p.stops:
@@ -136,27 +186,34 @@ class Disruptions:
             window = parent.window if parent is not None else _window(a, periods)
             ents = []
             routes = [route_id(s) for s in a.get("routes", ())] or (sorted(parent.routes) if parent else [])
-            for rid in sorted(set(routes), key=str.encode):
-                ents.append((rid, ""))
+            own = a.get("routes") or a.get("stops")
+            if own or getattr(parent, "stops", None) is None:
+                # A route-only selector, except for a cancellation's skipped stops: the route still runs.
+                for rid in sorted(set(routes), key=str.encode):
+                    ents.append((rid, ""))
             if a.get("stops"):
                 ids = set()
                 for s in a["stops"]:
                     ids |= stations.get(s, {f"stop/{s}"})
                 ents.extend(("", sid) for sid in sorted(ids, key=str.encode))
-            elif parent is not None and not a.get("routes") and parent.between is not None:
+            elif parent is not None and not a.get("routes") and getattr(parent, "between", None) is not None:
                 for rid in sorted(parent.routes, key=str.encode):
                     stops = patterns[rid].stops
                     places = [st.place for st in stops]
                     i, j = sorted(places.index(p) for p in parent.places(rid))
                     ents.extend((rid, st.stop_id) for st in stops[i:j + 1])
+            elif parent is not None and not a.get("routes") and getattr(parent, "stops", None) is not None:
+                for rid in sorted(parent.routes, key=str.encode):
+                    skipped = set(parent.places(rid))
+                    ents.extend((rid, st.stop_id) for st in patterns[rid].stops if st.place in skipped)
             alerts.append(AlertRecord(a["id"], a.get("attach"), a["cause"], a["effect"], a["header"],
                                       a["description"], a.get("url"), window, tuple(ents),
                                       a.get("added") or (parent.added if parent is not None else None)))
-        return cls(delays, alerts, span)
+        return cls(delays, alerts, span, cancels)
 
     def factor_names(self):
         """The record ids a custom profile may name: every record but an attached alert."""
-        return sorted([*self.delays, *(a.id for a in self.alerts.values() if a.attach is None)], key=str.encode)
+        return sorted((r.id for r in self.records()), key=str.encode)
 
     def picked(self, profile, named):
         """{record id: seed override or None} of the records a profile picks.
@@ -164,20 +221,17 @@ class Disruptions:
         named is the dict of named profiles: a named profile picks the records that list it; a custom profile
         the records it names."""
         if profile.canonical in named:
-            ids = [r for r in [*self.delays.values(), *self.alerts.values()]
-                   if profile.canonical in r.window.profiles and not getattr(r, "attach", None)]
-            return {r.id: None for r in ids}
+            return {r.id: None for r in self.records() if profile.canonical in r.window.profiles}
         out = {}
         for name, settings in profile.factors:
-            if name in self.delays or name in self.alerts:
+            if name in self.delays or name in self.cancellations or name in self.alerts:
                 s = dict(settings).get("seed")
                 out[name] = int(s) if s is not None else None
         return out
 
     def definitions(self, profile_name):
         """The records of a named profile, as /version reports them after its rule factors' entries."""
-        recs = [r for r in [*self.delays.values(), *self.alerts.values()]
-                if profile_name in r.window.profiles and not getattr(r, "attach", None)]
+        recs = [r for r in self.records() if profile_name in r.window.profiles]
         return [{"factor": r.id, "settings": {}, "start": r.window.start, "end": r.window.end}
                 for r in sorted(recs, key=lambda r: r.id.encode())]
 

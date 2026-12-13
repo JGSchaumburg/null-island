@@ -1,0 +1,6 @@
+attach = "bus-3-operator-shortage"
+cause = "OTHER_CAUSE"
+description = "Because of an operator shortage, about one in ten Route 3 trips that leave between 9:30 and 15:30 on weekdays does not run. Cancelled trips show in real-time arrivals. Allow extra time."
+effect = "REDUCED_SERVICE"
+header = "Route 3 South Shore: some weekday midday trips are cancelled"
+id = "bus-3-operator-shortage-alert"

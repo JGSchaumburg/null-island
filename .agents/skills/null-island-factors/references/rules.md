@@ -103,7 +103,7 @@ Today a factor is a module with two functions, called by `realtime.Perturbation`
 
 The framework then applies the shared rules: running time between stops is the schedule's, no departure before its scheduled time, lateness carries along the trip and into the next trip of the block minus the layover, predictions project current lateness. Several factors' extras are summed.
 
-So a rule factor may decide **extra dwell per stop**, and a `delays` record **extra running time per segment** (`running_time.Delay`: `running` and `bound`, summed by `Perturbation.running`). Neither may, without framework work: make a vehicle early, skip a stop, cancel or add a trip, move a vehicle off its shape, delay another vehicle, or post an alert. See [factor-types.md](factor-types.md#what-the-framework-supports-today).
+So a rule factor may decide **extra dwell per stop**, and a `delays` record **extra running time per segment** (`running_time.Delay`: `running` and `bound`, summed by `Perturbation.running`). A `cancellations` record cancels whole trips or skips stops (`cancellations.Cancel`: `cancels` and `skips`, combined by `Perturbation.status`), and an `alerts` record posts a notice. None of them may, without framework work: make a vehicle early except after a skipped stop, add a trip, move a vehicle off its shape or delay another vehicle. See [factor-types.md](factor-types.md#what-the-framework-supports-today).
 
 A factor never reads another factor's draws or results, and never changes `keyed_random`, the key encoding, or another factor's module.
 

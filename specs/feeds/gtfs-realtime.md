@@ -86,6 +86,7 @@ A factor can make a trip run at other times than scheduled: its **actual** arriv
 - `delay`, `arrival` and `departure` carry the predictions of the [disruption framework](../behaviors/disruption.md#what-each-kind-does-to-each-feed). `delay` is the predicted delay of the trip. Times stay absolute, and delays are predicted minus scheduled seconds.
 - Between two stops a vehicle moves at constant speed over its actual running time, `(s_(i+1) - s_i) / (A_(i+1) - D_i)`, so a vehicle on a slowed segment crawls.
 - Ids and `start_time` stay the schedule's.
+- A [cancellation](../behaviors/disruption.md#cancellations) takes trips out of the vehicle rules: a vehicle's trip is the first trip of its block that runs and whose actual last arrival is after `t`, and the short-turnaround clause holds only when the earlier trip is the one just before it in the block. So after a cancelled trip the vehicle comes back `pull_out_s` before the next trip that runs. A cancelled trip is in TripUpdates as `CANCELED` while `t` is before its scheduled last arrival, and a skipped stop's update is `SKIPPED`.
 
 ### Alerts
 

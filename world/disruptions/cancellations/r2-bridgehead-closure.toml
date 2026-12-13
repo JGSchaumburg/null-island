@@ -1,0 +1,8 @@
+added = "2026-12-13"
+end = "2026-12-19"
+id = "r2-bridgehead-closure"
+name = "Bridgehead station closed for platform repairs"
+profiles = ["realistic"]
+routes = ["rail-r2"]
+start = "2026-12-15"
+stops = ["bridgehead"]

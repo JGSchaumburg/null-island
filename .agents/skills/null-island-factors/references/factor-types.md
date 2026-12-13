@@ -15,7 +15,7 @@ For each kind of disruption an analyst is likely to ask for: the transit questio
 
 ## What the framework supports today
 
-A rule factor is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-factor-may-touch)): extra seconds of **dwell** at each stop of one trip on one service date. A `delays` record adds seconds of **running time** to chosen segments, and an `alerts` record posts a rider notice ([disruption-records.md](disruption-records.md)). The framework (`specs/behaviors/disruption.md`) turns dwell and running time into lateness that carries along the trip and through layovers, keeps vehicles in the feed while they are late, and writes predictions.
+A rule factor is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-factor-may-touch)): extra seconds of **dwell** at each stop of one trip on one service date. A `delays` record adds seconds of **running time** to chosen segments, a `cancellations` record cancels trips or skips stops, and an `alerts` record posts a rider notice ([disruption-records.md](disruption-records.md)). The framework (`specs/behaviors/disruption.md`) turns dwell and running time into lateness that carries along the trip and through layovers, keeps vehicles in the feed while they are late, and writes predictions.
 
 | Need | Today | What it would take |
 |---|---|---|
@@ -24,8 +24,8 @@ A rule factor is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-
 | Extra running time between stops | Yes, as a `delays` record: by route, stretch, direction, service and period, fixed or scattered | Nothing |
 | Running early | No. Every stop is a timepoint; no departure before schedule | A spec decision on timepoints, then a change to `Model.runs` |
 | A vehicle's state depending on another vehicle | No. Every block is computed alone | A shared, bounded rule over vehicles on a line, with its own spec (determinism.md, "Cause and effect between factors") |
-| `SKIPPED` stops | No. Every stop update is `SCHEDULED` | Specified in disruption.md, planned in `plans/cancellations.md` |
-| `CANCELED` trips | No. Every trip runs | Specified in disruption.md, planned in `plans/cancellations.md` |
+| `SKIPPED` stops | Yes, as a `cancellations` record with `stops`: by route, direction, service, period and a share | Nothing |
+| `CANCELED` trips | Yes, as a `cancellations` record without `stops`: by route, direction, service, period and a keyed share of trips. Not by block, and no spare covers the trip | A block-level draw for a run that never pulls out; depots for spares |
 | Service alerts | Yes, as an `alerts` record, attached to a record or standing alone | Nothing |
 | Detour shapes, new stops, added trips | No. Ids must all be in the schedule | Spec work on `ADDED` trips and shapes in GTFS Realtime; likely world data |
 | Depots, deadheads, pull-outs from a garage | No. There are no depots yet | World data (an operational extension in principles.md) |
@@ -93,7 +93,7 @@ If the analyst's factor needs a "No" row, see [Writing up a framework change](#w
 
 **Feeds:** `CANCELED` TripUpdates for the block's trips; no vehicle in VehiclePositions; an alert with cause `STRIKE` or `OTHER_CAUSE`, effect `REDUCED_SERVICE`.
 
-**Not supported yet:** cancellations, alerts, depots.
+**Supported now:** cancelled trips by route, period and a share (`cancellations` records), and alerts. **Not supported yet:** a whole block that never pulls out, depots.
 
 ## Weather days
 

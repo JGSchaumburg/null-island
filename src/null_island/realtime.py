@@ -6,9 +6,10 @@ own spec (specs/behaviors/dwell-scatter.md). The state is a pure function of the
 here reads the clock, does I/O or keeps state between calls: the same inputs give the same bytes, in any
 order, on any machine.
 
-Factors change how long vehicles dwell and how long they take between stops (specs/behaviors/disruption.md).
-Model.runs walks a block's trips on a service date and gives each one as it actually runs (Run); the vehicle
-and the predictions at `t` are read from those runs. Alerts are read from the records alone.
+Factors change how long vehicles dwell and how long they take between stops, cancel trips and skip stops
+(specs/behaviors/disruption.md). Model.runs walks a block's trips on a service date and gives each one as it
+actually runs (Run); the vehicle and the predictions at `t` are read from those runs. Alerts are read from
+the records alone.
 
     from null_island import realtime, schedule, world
     model = realtime.Model(schedule.build(world.load()))
@@ -88,6 +89,8 @@ class Run:
     arr: tuple            # actual arrival at each stop; at the first stop, its departure
     dep: tuple            # actual departure from each stop; at the last stop, its arrival
     late: tuple           # dep minus scheduled departure at each stop; at the last, the arrival lateness
+    cancelled: bool = False   # cancelled whole: no timeline, and arr, dep and late are the schedule's
+    skip: tuple = None    # a boolean per stop, True where the trip passes without stopping; None for none
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,8 @@ class Prediction:
     delay: int = 0        # the predicted delay of the stops not yet departed
     arr: tuple = None     # predicted arrival at each stop, seconds after midnight (from `first` on)
     dep: tuple = None     # predicted departure at each stop
+    cancelled: bool = False   # the trip is cancelled whole: no times
+    skip: tuple = None    # a boolean per stop, True where it is skipped
 
 
 class Perturbation:
@@ -127,8 +132,9 @@ class Perturbation:
 
     parts holds one (entry, impl, settings, seed) per factor: each rule factor's dated entry, and each
     disruption record the profile picks, as an entry with the record's effective window. An impl may change
-    dwell (extra and cap, per stop) or running time (running and bound, per segment). A part applies to a
-    trip when the trip's service date is in its entry's [start, end); the impl checks the rest."""
+    dwell (extra and cap, per stop), running time (running and bound, per segment) or the trip's status
+    (cancels and skips). A part applies to a trip when the trip's service date is in its entry's [start, end);
+    the impl checks the rest."""
 
     def __init__(self, profile, seed, registry=None, records=None):
         registry = profiles.FACTORS if registry is None else registry
@@ -142,7 +148,7 @@ class Perturbation:
                 raise NotImplementedError(f"the factor {e.factor} is not built")
             self.parts.append((e, factor.impl, dict(e.settings), profile.factor_seed(e.factor, seed)))
         for rid in sorted(picked, key=str.encode):
-            rec = records.delays.get(rid)
+            rec = records.timeline(rid)
             if rec is None:
                 continue                         # an alert: no part of the timeline
             own = picked[rid]
@@ -159,6 +165,22 @@ class Perturbation:
             ymd = datetime.date.fromordinal(date).isoformat()
             got = self._active[date] = tuple(k for k, (e, *_) in enumerate(self.parts) if e.applies(ymd))
         return got
+
+    def status(self, x, date, active):
+        """(cancelled, skip) for one trip on a service date (YYYYMMDD): whether any active cancellation cancels
+        it whole, and else the stops any of them skips, a boolean per stop, or None when none is skipped
+        (specs/behaviors/disruption.md#composition, steps 2 and 3)."""
+        skip = None
+        for k in active:
+            _, impl, _, seed = self.parts[k]
+            if not hasattr(impl, "cancels"):
+                continue
+            if impl.cancels(x, date, seed):
+                return True, None
+            got = impl.skips(x, date, seed)
+            if got is not None:
+                skip = got if skip is None else tuple(a or b for a, b in zip(skip, got))
+        return False, skip
 
     def extra(self, x, date, active):
         """Seconds added to each stop's dwell by the active factors together; date is YYYYMMDD."""
@@ -349,44 +371,61 @@ class Model:
         stop, and shrinks by a short dwell, never below zero: no vehicle leaves a stop before its scheduled
         departure (specs/behaviors/disruption.md#the-actual-timeline). The turnaround before the next trip
         absorbs lateness up to the scheduled gap; the rest carries into it. on is (Perturbation, its parts active on the date), or None for the schedule.
+        A cancelled trip is given with cancelled set and the schedule's times: it has no timeline, and the
+        next trip that runs takes its carry from the last one that ran, over the whole gap. A skipped stop
+        has no dwell: the vehicle passes it at its arrival, and its lateness may be below zero until the next
+        stop it serves.
         start is the index of the first trip to give, which must be a reset (Perturbation.bounds): it
         starts with no lateness carried in."""
         ymd = start_date(date)
-        prev = None
+        prev = None                              # the last trip that ran
         for trip in block.trips[start:]:
             x = self.trip_times[trip.trip_id]
             if on is None:
                 yield Run(x, x.arr, x.dep, (0,) * len(x.arr))
                 continue
             n = len(x.arr)
+            cancelled, skip = on[0].status(x, ymd, on[1])
+            if cancelled:
+                yield Run(x, x.arr, x.dep, (0,) * n, True)
+                continue
             extra = on[0].extra(x, ymd, on[1])
             run = on[0].running(x, ymd, on[1])
             late = [0 if prev is None else max(0, prev.late[-1] - (x.dep[0] - prev.x.arr[-1]))]
             alpha = [late[0]]                    # lateness arriving at each stop
             for i in range(1, n - 1):
                 alpha.append(late[-1] + run[i - 1])
-                late.append(max(0, alpha[-1] + max(extra[i], x.arr[i] - x.dep[i])))
+                if skip is not None and skip[i]:
+                    late.append(alpha[-1] - (x.dep[i] - x.arr[i]))     # passes without stopping
+                else:
+                    late.append(max(0, alpha[-1] + max(extra[i], x.arr[i] - x.dep[i])))
             alpha.append(late[-1] + run[n - 2])
             late.append(alpha[-1])
             arr = tuple(x.arr[i] + alpha[i] for i in range(n))
             dep = tuple(x.dep[i] + late[i] for i in range(n))
-            prev = Run(x, arr, dep, tuple(late))
+            prev = Run(x, arr, dep, tuple(late), False, skip)
             yield prev
 
     def block_at(self, block, date, s, on=None):
         """The block's vehicle at s seconds after its service date's midnight (None before its pull-out or
         after its last arrival), and the predictions for its trips not yet finished that start within the
-        window."""
+        window. A cancelled trip is predicted while s is before its scheduled last arrival."""
         prev = run = None
-        k = start = self.walk_start(block, s, on)
-        for r in self.runs(block, date, on, start):
-            if r.arr[-1] > s:
+        preds = []
+        k = self.walk_start(block, s, on)
+        for r in self.runs(block, date, on, k):
+            if r.cancelled:
+                if r.x.arr[-1] > s and r.x.dep[0] <= s + WINDOW:
+                    preds.append(Prediction(r.x, date, 0, cancelled=True))
+                prev = None                      # no turnaround across a cancelled trip
+            elif r.arr[-1] > s:
                 run = r
                 break
-            prev = r
+            else:
+                prev = r
             k += 1
         if run is None:
-            return None, []
+            return None, preds
         vehicle = self._vehicle(block, date, s, run, prev) if block.start <= s else None
         x = run.x
         n = len(x.arr)
@@ -402,19 +441,25 @@ class Model:
             # In transit: its lateness leaving the last stop plus the extra running time of the segment it
             # is on, which its speed shows: the actual arrival at the next stop.
             delay = run.arr[first] - x.arr[first]
-        preds = []
         if x.dep[0] <= s + WINDOW:
-            arr = [a + delay for a in x.arr]
+            arr, dep, end = project(x, run.skip, first, delay)
             if stopped:
                 arr[first] = run.arr[first]      # it has arrived: the actual time
-            preds.append(Prediction(x, date, first, vehicle, delay, tuple(arr), tuple(d + delay for d in x.dep)))
+            preds.append(Prediction(x, date, first, vehicle, delay, tuple(arr), tuple(dep), skip=run.skip))
+        else:
+            end = project(x, run.skip, first, delay)[2]
+        ymd = start_date(date)
         for trip in block.trips[k + 1:]:
             nx = self.trip_times[trip.trip_id]
             if nx.dep[0] > s + WINDOW:
                 break
-            delay = max(0, delay - (nx.dep[0] - x.arr[-1]))
-            preds.append(Prediction(nx, date, 0, None, delay, tuple(a + delay for a in nx.arr),
-                                    tuple(d + delay for d in nx.dep)))
+            cancelled, skip = on[0].status(nx, ymd, on[1]) if on is not None else (False, None)
+            if cancelled:
+                preds.append(Prediction(nx, date, 0, cancelled=True))
+                continue
+            delay = max(0, end - (nx.dep[0] - x.arr[-1]))
+            arr, dep, end = project(nx, skip, 0, delay)
+            preds.append(Prediction(nx, date, 0, None, delay, tuple(arr), tuple(dep), skip=skip))
             x = nx
         return vehicle, preds
 
@@ -425,9 +470,12 @@ class Model:
             return Vehicle(block, date, OUT_OF_SERVICE)
         prev = None
         for run in self.runs(block, date, on, self.walk_start(block, s, on)):
-            if run.arr[-1] > s:
+            if run.cancelled:
+                prev = None
+            elif run.arr[-1] > s:
                 return self._vehicle(block, date, s, run, prev)
-            prev = run
+            else:
+                prev = run
         return Vehicle(block, date, OUT_OF_SERVICE)
 
     def walk_start(self, block, s, on=None):
@@ -469,6 +517,25 @@ class Model:
             activity = ON_TRIP
         lon, lat, bearing = point_along(x.trip.pattern, dist)
         return Vehicle(block, date, activity, x, i, status, dist, lat, lon, bearing, speed)
+
+
+def project(x, skip, first, delay):
+    """Predicted ([arrival], [departure], lateness at the last stop) of a trip from the stop `first` on,
+    from the delay it has there (specs/behaviors/disruption.md#cancellations): scheduled dwells and running
+    times, except that a skipped stop has no dwell, and a served stop never departs before its schedule.
+    Entries before `first` are the scheduled times plus the delay, and are never reported."""
+    n = len(x.arr)
+    arr = [a + delay for a in x.arr]
+    dep = [d + delay for d in x.dep]
+    late = delay
+    for i in range(first, n):
+        arr[i] = x.arr[i] + late
+        if skip is not None and skip[i]:
+            late -= x.dep[i] - x.arr[i]          # passes without stopping
+        elif i < n - 1:
+            late = max(0, late)                  # a served stop holds it to its scheduled departure
+        dep[i] = x.dep[i] + late
+    return arr, dep, late
 
 
 def point_along(pattern, dist):
@@ -554,6 +621,10 @@ def trip_updates(model, st):
         e.id = trip_entity_id(p)
         tu = e.trip_update
         _trip(tu.trip, x, p.date)
+        if p.cancelled:
+            tu.trip.schedule_relationship = rt.TripDescriptor.CANCELED
+            tu.timestamp = st.t
+            continue                     # no vehicle, no delay and no stop time updates
         if p.vehicle is not None and p.vehicle.in_service:
             _vehicle_desc(tu.vehicle, x.block)
         tu.timestamp = st.t
@@ -563,6 +634,9 @@ def trip_updates(model, st):
             u = tu.stop_time_update.add()
             u.stop_sequence = i + 1
             u.stop_id = x.trip.stop_times[i].stop.stop_id
+            if p.skip is not None and p.skip[i]:
+                u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SKIPPED
+                continue                 # passes without stopping: no times
             u.arrival.time = midnight + p.arr[i]
             u.arrival.delay = p.arr[i] - x.arr[i]
             u.departure.time = midnight + p.dep[i]

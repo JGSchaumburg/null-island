@@ -30,7 +30,7 @@ The realtime state and the three GTFS Realtime feeds under every profile, the wo
 |---|---|---|---|
 | Dwell scatter | rule factor `dwell-scatter` | Seconds added to or taken from the dwell at each intermediate stop | Yes ([dwell-scatter.md](dwell-scatter.md)) |
 | Running-time delay | `delays` records | Seconds added to the running time of chosen segments | Yes |
-| Cancellation | `cancellations` records | A whole trip does not run, or chosen stops are skipped | No, [planned](../../plans/cancellations.md) |
+| Cancellation | `cancellations` records | A whole trip does not run, or chosen stops are skipped | Yes |
 | Detour | `detours` records | A trip leaves its shape between two stops, skips the stops between and follows another path | No, [planned](../../plans/detours.md) |
 | Service alert | `alerts` records | Nothing in the timeline. A rider-facing notice in the Alerts feed, alone or attached to a record of another kind | Yes |
 
@@ -44,7 +44,7 @@ Each record kind is one gitsheets sheet, declared by `.gitsheets/<sheet>.toml` l
 |---|---|---|---|
 | `delays` | `world/disruptions/delays` | `${{ id }}` | Yes |
 | `alerts` | `world/disruptions/alerts` | `${{ id }}` | Yes |
-| `cancellations` | `world/disruptions/cancellations` | `${{ id }}` | With its plan |
+| `cancellations` | `world/disruptions/cancellations` | `${{ id }}` | Yes |
 | `detours` | `world/disruptions/detours` | `${{ id }}` | With its plan |
 
 A record's `id` is its **factor name**. It follows the factor [name grammar](determinism.md#grammar) (at most 32 characters), it is unique across all four sheets, and it is not the name of a named profile or a rule factor. The id is the factor name field of every draw the record makes, so two records never share a draw.
@@ -145,35 +145,75 @@ start = "2026-12-14"
 
 ### Cancellations
 
-A `cancellations` record takes whole trips out of service, or skips chosen stops. Not built yet. This is its design.
+A `cancellations` record takes whole trips out of service, or skips chosen stops: an operator shortage, a station closure.
 
 | Field | Type | Required | Rule |
 |---|---|---|---|
 | common fields | | | as above |
 | `routes` | array of strings | yes | line or route slugs |
-| `direction` | integer | no | `0` or `1` |
+| `direction` | integer | no | `0` or `1`: only trips in that direction. Without it, both. A loop has only direction 0 |
 | `rate` | decimal | no | 0 to 1: the share of matching trips affected. Without it, `1`: every matching trip |
-| `stops` | array of strings | no | station or bus stop slugs served by every listed route. With it, the matching trips skip these stops and still run. Without it, the matching trips are cancelled whole. A trip's first and last stops may not be skipped |
+| `stops` | array of strings | no | station or bus stop slugs, each served once by every listed route and never its first or last stop. With it, the matching trips skip these stops and still run. Without it, the matching trips are cancelled whole |
 
-**The draw.** When `rate` is below 1, one Bernoulli draw per matching trip, keyed by the seed, the record id, the trip id and the service date: the trip is affected when `u0 < rate`.
+**Which trips.** A trip **matches** a record when its route is in `routes`, its direction is `direction` (when given), its service date is in the window, its service is in `services` (when given) and its scheduled first departure is inside one of the `periods` (when given). With `stops`, a trip skips those of them it serves. A trip is chosen by these fields and the draw, never by trip id: a record names a pattern of service, not single trips.
+
+**The draw.** When `rate` is below 1, one draw per matching trip, keyed ([the key](determinism.md#the-key)) by the seed, the record id as the factor name, then:
+
+1. the trip id, a string,
+2. the service date, the string `YYYYMMDD`.
+
+The trip is affected when its uniform 0 is below the rate: `u0 < rate`, with `rate` read as the double nearest the decimal written. With `rate` 1 or without it there is no draw, and every matching trip is affected. So a share is the same trips at every moment of a service date, and other trips on other dates.
+
+**Test vectors.** Computed by the reference module, `null_island.cancellations`, and checked by its tests:
+
+| Seed | Record | Trip id | Date | u0 | Rate | Affected |
+|---|---|---|---|---|---|---|
+| 0 | `bus-3-operator-shortage` | `route/bus-3/weekday/0/121500` | `20261215` | 0.06747436669342655 | 0.1 | yes |
+| 1 | `bus-3-operator-shortage` | `route/bus-3/weekday/0/121500` | `20261215` | 0.02096755786984328 | 0.1 | yes |
+| 0 | `bus-3-operator-shortage` | `route/bus-3/weekday/0/120000` | `20261215` | 0.2790896342041713 | 0.1 | no |
+
+**Settings.** A record has no settings but `seed`, the [factor seed override](determinism.md#factor-seed-override).
 
 **In the timeline.**
 
-- A **cancelled trip** has no timeline. Its block's vehicle is out of service from the end of the trip before it until the in-feed rule puts it back for the next one ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)): it is parked, so it is not in VehiclePositions. Lateness carries into the next trip that runs, from the last trip that ran, through the whole scheduled gap between them: `c = max(0, L_end(last run) - (d_1(next) - a_n(last run)))`.
-- A **skipped stop** has no dwell and is not a timepoint: the vehicle passes it without stopping, `D_i = A_i`, so its lateness after it is `α_i - w_i`, which may be below zero. The next stop it serves holds it to its scheduled departure as usual, so lateness is never below zero leaving a served stop. The vehicle is never `STOPPED_AT` a skipped stop.
+- A **cancelled trip** has no timeline. Its block's vehicle is out of service from the actual last arrival of the trip before it that ran until `pull_out_s` before the scheduled first departure of the next trip that runs. It is parked, so it is not in VehiclePositions. It does not drive the cancelled trip's path, and it is never in a turnaround across a cancelled trip: the [in-feed rule](../feeds/gtfs-realtime.md#vehicles-in-service) puts it back only by the pull-out. It then appears at the next trip's first stop, which may be the far end of the cancelled trip. Every trip is longer than every mode's `pull_out_s`, so the vehicle is out of the feed for a while before it appears there. When no later trip of the block runs, the vehicle's day ends with the last trip that ran.
+- Lateness carries into the next trip that runs, from the last trip that ran, through the whole scheduled gap between them: `c = max(0, L_n(last run) - (d_1(next) - a_n(last run)))`.
+- A **skipped stop** has no dwell and is not a timepoint: the vehicle passes it without stopping, `D_i = A_i`, so its lateness after it is `L_i = α_i - w_i`, which may be below zero. The next stop it serves holds it to its scheduled departure as usual, so lateness is never below zero leaving a served stop. Arriving at the last stop it may be early. The vehicle is never `STOPPED_AT` a skipped stop. While it approaches one it is `IN_TRANSIT_TO` it, by the position table, and once past it, `IN_TRANSIT_TO` the stop after.
+- **Bound.** A cancellation adds nothing to the bound. The bound of a block counts every trip as if it ran, which only overstates the carry across a cancelled trip, and a skipped stop only lowers lateness. So the resets stay sound, and a walk may still start at any of them.
 
-Example:
+**In TripUpdates.**
+
+- A cancelled trip is listed while `t` is before its scheduled last arrival and its scheduled first departure is no more than 3,600 s after `t`. Its entity has the trip descriptor with `schedule_relationship CANCELED`, and `timestamp`. It has no `vehicle`, no `delay` and no `stop_time_update`.
+- A skipped stop's update has `stop_sequence`, `stop_id` and `schedule_relationship SKIPPED`, and no `arrival` or `departure`.
+- **Predictions with skipped stops.** The prediction projects as usual, with one change: the skip is known, so a skipped stop has no dwell in it. From the predicted delay `P` at the first stop not yet departed, stop by stop: a served stop is predicted to arrive at `a_i + P`, and departs at `d_i + max(0, P)`, after which `P` is `max(0, P)`. A skipped stop lowers `P` by its scheduled dwell `w_i`. The last stop arrives and departs at `a_n + P` and `d_n + P`. So a vehicle with no other factor is predicted to the second, a predicted `arrival.delay` may be below zero at the first served stop after a skipped one, and a predicted `departure.delay` at a served intermediate stop never is. Predicted times still never go backwards along a trip. The block's next trips carry `max(0, P_n - g)`, as for every factor.
+
+**What the vehicle's block does next**, in short: the trips before a cancelled trip run as they would, the vehicle leaves the feed when the last of them ends, and the next trip that runs starts from its own first stop at its own scheduled time, with only the carry above. A cancelled trip leaves a gap in service, and nothing covers it.
+
+Example, `world/disruptions/cancellations/bus-3-operator-shortage.toml`:
 
 ```toml
-added = "2026-12-20"
+added = "2026-12-13"
 id = "bus-3-operator-shortage"
-name = "Early trips dropped for operator shortage"
-periods = ["early"]
+name = "Midday trips dropped for operator shortage"
+periods = ["midday"]
 profiles = ["realistic"]
 rate = 0.1
 routes = ["bus-3"]
 services = ["weekday"]
-start = "2026-12-21"
+start = "2026-12-15"
+```
+
+Example with `stops`, `world/disruptions/cancellations/r2-bridgehead-closure.toml`:
+
+```toml
+added = "2026-12-13"
+end = "2026-12-19"
+id = "r2-bridgehead-closure"
+name = "Bridgehead station closed for platform repairs"
+profiles = ["realistic"]
+routes = ["rail-r2"]
+start = "2026-12-15"
+stops = ["bridgehead"]
 ```
 
 ### Detours
@@ -225,7 +265,7 @@ An `alerts` record is a rider-facing notice. It changes nothing in the timeline.
 
 **Attached.** An attached alert has none of the common fields: it takes its window, profiles, services and periods from its record, and is on exactly when its record is on. A record has at most one attached alert. Without `routes` and `stops`, its informed entities come from its record (below).
 
-**Informed entities.** One `EntitySelector` per informed route, with `route_id` only, in `route_id` order. Then, for an attached alert whose record has a stretch (`between`, `stops`, or a detour's skipped stops), one selector per route and stop in it, with `route_id` and `stop_id` (the platform's stop id for a line, such as `station/peak-hour/rail-r1`), in route then trip order of direction 0. A standalone alert's `stops` give one selector per stop with `stop_id` only, a platform per line serving the station, in `stop_id` order. Every id is one the schedule feed has.
+**Informed entities.** One `EntitySelector` per informed route, with `route_id` only, in `route_id` order. Then, for an attached alert whose record has a stretch (`between`, `stops`, or a detour's skipped stops), one selector per route and stop in it, with `route_id` and `stop_id` (the platform's stop id for a line, such as `station/peak-hour/rail-r1`), in route then trip order of direction 0. An attached alert whose record is a cancellation with `stops` has no route-only selector unless it gives its own `routes` or `stops`: the route still runs, and a route-only selector would tell riders it does not. Its `NO_SERVICE` then means no service at those stops on those routes. A standalone alert's `stops` give one selector per stop with `stop_id` only, a platform per line serving the station, in `stop_id` order. Every id is one the schedule feed has.
 
 **Active periods.** An alert's **windows** are, for each service date `D` in its window whose service matches:
 
@@ -304,6 +344,7 @@ For a trip with stops `i = 1..n`, scheduled arrival `a_i`, departure `d_i`, sche
 - `L_1 = c`, the lateness carried in ([dwell-scatter.md](dwell-scatter.md#propagation)): `c = max(0, L_n(previous trip) - g)`, with `g` the scheduled layover.
 - `α_(i+1) = L_i + e_i`. The vehicle arrives as late as it left, plus the extra running time.
 - At an intermediate stop, `L_i = max(0, α_i + max(δ_i, -w_i))`. No departure is ever before its scheduled time.
+- At a skipped stop, `L_i = α_i - w_i`: it passes without stopping, `D_i = A_i` ([cancellations](#cancellations)).
 - At the last stop, `L_n = α_n`.
 - `A_i = a_i + α_i` and `D_i = d_i + L_i`. At the first stop `A_1 = D_1`.
 
@@ -317,7 +358,7 @@ With every `e_i = 0` this is the propagation of [dwell scatter](dwell-scatter.md
 |---|---|---|---|---|
 | Dwell scatter | Delays from its predictions ([dwell-scatter.md](dwell-scatter.md#predictions)) | Late vehicles, stopped longer or shorter | Nothing | Unchanged |
 | Running-time delay | Non-zero `delay`, `arrival.delay` and `departure.delay`, carried down the trip and into the block's next trip | Vehicles crawl: in transit for longer between the affected stops, at lower speed | Nothing, unless an alert is attached | Unchanged |
-| Cancellation | Whole trip: `schedule_relationship CANCELED`, no `stop_time_update`. Skipped stops: those updates `SKIPPED` with no times | The vehicle is not in the feed during a cancelled trip. It is never `STOPPED_AT` a skipped stop | Nothing, unless attached | Unchanged |
+| Cancellation | Whole trip: `schedule_relationship CANCELED`, no `stop_time_update`, listed until its scheduled last arrival. Skipped stops: those updates `SKIPPED` with no times, and the times after them without the skipped dwell | The vehicle is not in the feed from the end of the trip before a cancelled one until the pull-out of the next trip that runs. It passes a skipped stop and is never `STOPPED_AT` it | Nothing, unless attached | Unchanged |
 | Detour | Skipped stops `SKIPPED`. Times at later stops carry the detour's difference | The vehicle is drawn along the detour path between `leave` and `rejoin`, `IN_TRANSIT_TO` the `rejoin` stop | Nothing, unless attached | Unchanged |
 | Service alert | Nothing | Nothing | One entity, with cause, effect, informed entities, active periods and text | Unchanged |
 
@@ -340,7 +381,7 @@ The rules shared by all kinds:
 | D3 | `start` is not before `added`, and `end` is after the start (or after `added` when there is no `start`). |
 | D4 | Every name in `profiles` is a named profile other than `baseline`, and none is listed twice. |
 | D5 | Every name in `routes`, `services`, `periods` and `stops` names an existing record, with no repeats. |
-| D6 | `between` names two different stations or stops, each served once by every listed route (so not a loop's first and last stop). A loop takes no `direction` 1. |
+| D6 | `between` names two different stations or stops, each served once by every listed route (so not a loop's first and last stop). A cancellation's `stops` are each served once by every listed route and are none of its first or last stops. A loop takes no `direction` 1. |
 | D7 | `low_s` is not more than `high_s`. |
 | D8 | An alert's `attach` names an existing `delays`, `cancellations` or `detours` record, and no record has two alerts. An attached alert has none of `name`, `added`, `start`, `end`, `profiles`, `services` and `periods`. A standalone alert has `name`, `added` and `profiles`, and at least one route or stop. |
 

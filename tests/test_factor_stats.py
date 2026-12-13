@@ -22,10 +22,14 @@ def test_realistic_against_baseline(capsys):
     for mode in ("subway", "rail", "bus"):
         base = got[(mode, "baseline")]
         assert base[4:7] == ["0 s", "0 s", "0 s"] and base[7] == "100%", "baseline runs exactly on schedule"
-        assert got[(mode, "realistic")][2:4] == base[2:4], "the same trips and stop events"
-    # On 2027-03-01 realistic is dwell scatter and the route 7 afternoon congestion
-    # (specs/behaviors/disruption.md): a second more on the bus mean, rail and subway unchanged.
+        if mode != "bus":
+            assert got[(mode, "realistic")][2:4] == base[2:4], "the same trips and stop events"
+    # On 2027-03-01 realistic is dwell scatter, the route 7 afternoon congestion and the route 3 midday
+    # operator shortage (specs/behaviors/disruption.md): a second more on the bus mean, five route 3 trips
+    # (75 stop events) not run, rail and subway unchanged.
+    assert got[("bus", "realistic")][2:4] == ["1,057", "15,765"] and got[("bus", "baseline")][2:4] == ["1,062", "15,820"]
     assert got[("bus", "realistic")][4:8] == ["45 s", "121 s", "215 s", "71%"]
+    assert got[("bus", "realistic")][-2:] == ["5", "0"], "trips cancelled and stops skipped"
     assert got[("subway", "realistic")][4:8] == ["11 s", "30 s", "48 s", "100%"]
 
 
@@ -44,9 +48,11 @@ def test_a_factor_may_add_columns(monkeypatch):
     model = realtime.Model(schedule.build(world.load(REPO)))
     out = factor_stats.table(model, [(profiles.REALISTIC, 0), (profiles.BASELINE, 0)],
                              factor_stats.datetime.date(2027, 3, 1).toordinal())
-    assert out.splitlines()[0].endswith("| Long dwells |")
+    header = [c.strip() for c in out.splitlines()[0].strip("|").split("|")]
+    k = header.index("Long dwells")
+    assert header[k:] == ["Long dwells", "Trips cancelled", "Stops skipped"], "in the order of the parts"
     got = rows(out)
-    assert int(got[("bus", "realistic")][-1]) > 0 and got[("bus", "baseline")][-1] == ""
+    assert int(got[("bus", "realistic")][k]) > 0 and got[("bus", "baseline")][k] == ""
 
 
 @pytest.mark.parametrize("argv, says", [

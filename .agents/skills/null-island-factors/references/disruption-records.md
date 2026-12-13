@@ -1,14 +1,15 @@
-# Disruption records: running-time delays and alerts
+# Disruption records: running-time delays, cancellations and alerts
 
 Most disruptions an analyst names are "this place, these hours, this much": a slow zone, a congested corridor, a notice to riders. Those are **records**, not code. Write one TOML file under `world/disruptions/`, run the checks, show the analyst. No spec of its own and no new module. The framework is in `specs/behaviors/disruption.md`. Read its sections on windows, running-time delays and service alerts before you write a record.
 
-Write code (a new rule factor, the build steps in [build-steps.md](build-steps.md)) only when the disruption is a new **kind**: random everywhere by a rule (like dwell scatter), or something no record kind can say yet (cancellations, detours, bunching). See [factor-types.md](factor-types.md#what-the-framework-supports-today).
+Write code (a new rule factor, the build steps in [build-steps.md](build-steps.md)) only when the disruption is a new **kind**: random everywhere by a rule (like dwell scatter), or something no record kind can say yet (detours, bunching). See [factor-types.md](factor-types.md#what-the-framework-supports-today).
 
 ## Contents
 
 - Which one it is
 - The windows rule
 - A running-time delay
+- A cancellation or a closed stop
 - An alert
 - Checks
 - Show the analyst
@@ -21,7 +22,9 @@ Write code (a new rule factor, the build steps in [build-steps.md](build-steps.m
 | "Route 7 gets stuck in traffic downtown every afternoon" | `delays`, scattered: `low_s` below `high_s` |
 | "Tell riders about it" | an `alerts` record attached to the delay |
 | "Post a notice for the holiday" with no change in service | a standalone `alerts` record |
-| "Cancel trips", "skip a stop", "detour" | Not built yet: `plans/cancellations.md`, `plans/detours.md` |
+| "Some trips do not run", "operator shortage", "we drop every tenth trip" | `cancellations` without `stops`, with a `rate` |
+| "The station is closed", "trains run through X", "skip that stop" | `cancellations` with `stops`, usually with an `end` |
+| "Detour" | Not built yet: `plans/detours.md` |
 
 ## The windows rule
 
@@ -60,6 +63,39 @@ Tell the analyst this in one breath: "A disruption starts on a service date no e
 
 Ask the analyst for the per-segment number, and how many segments the stretch has. A 1 km slow zone at 15 km/h instead of 50 km/h costs about 170 s. Lateness carries down the trip and into the next trip of the vehicle, minus the layover.
 
+## A cancellation or a closed stop
+
+`world/disruptions/cancellations/<id>.toml`. Without `stops` it cancels whole trips:
+
+    added = "2026-12-13"
+    id = "bus-3-operator-shortage"
+    name = "Midday trips dropped for operator shortage"
+    periods = ["midday"]
+    profiles = ["realistic"]
+    rate = 0.1
+    routes = ["bus-3"]
+    services = ["weekday"]
+    start = "2026-12-15"
+
+With `stops` the trips still run and pass those stops without stopping:
+
+    added = "2026-12-13"
+    end = "2026-12-19"
+    id = "r2-bridgehead-closure"
+    name = "Bridgehead station closed for platform repairs"
+    profiles = ["realistic"]
+    routes = ["rail-r2"]
+    start = "2026-12-15"
+    stops = ["bridgehead"]
+
+- **Which trips.** A trip of a listed route matches when its direction is `direction` (if given), its service is in `services` and its **scheduled first departure** is in one of the `periods`. You cannot name single trips: a record is a pattern of service.
+- `rate`: the share of matching trips affected, 0 to 1. Each trip gets one keyed draw per service date, so the same trips are cancelled all day and other trips on another day. Leave it out to affect every matching trip. About `rate` times the number of matching trips go each day: count them for the analyst with `factor_stats.py`, which has "Trips cancelled" and "Stops skipped" columns.
+- `stops`: station ids (lines) or bus stop ids (routes), each served once by every listed route, never a first or last stop (rule D6).
+- **What riders see.** A cancelled trip is `CANCELED` in TripUpdates, with no stop updates, from an hour before it would leave until it would have arrived. Its bus or train is not in VehiclePositions: it leaves the feed when its trip before ends and comes back five minutes (the mode's pull-out) before its next trip, at that trip's first stop. Nothing covers the trip. A skipped stop is `SKIPPED` with no times. The vehicle passes it without dwelling, so it runs early until the next stop it serves, which holds it to schedule. Predictions after the stop leave out its dwell.
+- Delays on a cancelled trip do nothing. A delay on a trip with a skipped stop still counts, minus the dwell it no longer has.
+- **Alerts.** Attach one so riders know. A trip cancellation usually takes `REDUCED_SERVICE` and informs the route. A closed stop takes `NO_SERVICE` and informs only the route and stop pairs, never the whole route, because the route still runs. Its active periods come from the record's window, like any attached alert.
+- Pick windows that do not reach an existing forecast pin's moment if you can: a new record on a future date moves no pin.
+
 ## An alert
 
 `world/disruptions/alerts/<id>.toml`. Attached to a record, it has no window of its own:
@@ -80,6 +116,7 @@ Ask the analyst for the per-segment number, and how many segments the stretch ha
 ## Checks
 
     npx -y gitsheets check delays world/disruptions/delays/<id>.toml --fix
+    npx -y gitsheets check cancellations world/disruptions/cancellations/<id>.toml --fix
     npx -y gitsheets check alerts world/disruptions/alerts/<id>.toml --fix
     .venv/bin/null-island validate
     .venv/bin/pytest
@@ -91,6 +128,6 @@ Tests that compare `realistic` with a custom profile at a future moment (`test_r
 ## Show the analyst
 
 - Statistics with and without it: `.venv/bin/python tools/factor_stats.py --profile realistic --against dwell-scatter --date <a date in its window>`.
-- Its trips: `/gtfs-rt/trip-updates?at=<a moment in a period>Z&format=json`, the `delay` of the route's trips.
+- Its trips: `/gtfs-rt/trip-updates?at=<a moment in a period>Z&format=json`, the `delay` of the route's trips, `CANCELED` trips and `SKIPPED` stops.
 - Its alert: `/gtfs-rt/alerts?at=<a moment on or after the start>Z&format=json`.
 - The record alone, before it joins a profile: `/p/<id>/?at=...&speed=60` in the viewer, or `profile=<id>` on any feed.
