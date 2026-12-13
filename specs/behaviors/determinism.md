@@ -74,7 +74,7 @@ So every moment before service date 2026-12-13 gives the same bytes under `reali
 A named profile's past does not change. A moment that has happened gives the bytes under a named profile that it gave when it happened:
 
 - A pull request that adds a factor to a named profile, changes a named profile's settings, or takes a factor out gives the change a `start` (or `end`) **no earlier than the day it merges**, and never edits an entry that has started.
-- The tests pin the bytes of fixed past moments under every named profile as committed digests (`tests/test_frozen_history.py`). They never change. A change to them is a change to history and needs its own reason, stated in the pull request.
+- The tests pin the bytes of fixed moments under every named profile as committed digests (`tests/test_frozen_history.py`), in two groups. A **frozen** pin is a moment on or before the day it was pinned: it never changes, and a change to it is a change to history that needs its own reason, stated in the pull request. A **forecast** pin is a moment after the day it was pinned: it is expected to change when a named profile gains a dated entry that reaches it, and is then updated in the same pull request, with the reason.
 - A change to the world or to a factor's code that would change those bytes is a change to history too. Prefer a new dated entry, or a new factor, over changing what an existing one does.
 
 A profile changes only what GTFS Realtime reports. The GTFS Schedule feed and the world files are the same under every profile.

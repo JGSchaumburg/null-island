@@ -71,12 +71,12 @@ Every pull request and every push to `main` runs these checks. Any failure fails
 4. The GTFS Schedule zip passes the validator gate in [feeds/gtfs-schedule.md](feeds/gtfs-schedule.md#validator-gate): the pinned validator runs from its release jar, checked against its SHA-256, and the gate allows only the notice codes in `tools/gtfs-validator/allowed-notices.txt`. The zip and the validator's JSON and HTML reports are kept as run artifacts.
 5. Unit tests pass on the oldest and the newest Python version the package supports, including the vehicle state rules in [feeds/gtfs-realtime.md](feeds/gtfs-realtime.md) and the parameter rules in [api/endpoints.md](api/endpoints.md).
 6. The container image builds from the repo's `Dockerfile` and runs the way [Container and hosting](#container-and-hosting) says it must, checked in two runs of the built image:
-   - **As documented.** `docker run --read-only -p 8080:8080 <image>`: read-only root filesystem, no environment variables, no volume, no tmpfs, a port mapping only. From the runner, every endpoint in [api/endpoints.md](api/endpoints.md) answers status 200 with its content type for a fixed `at`: the three feeds, also as JSON and with `from` and `speed`; `/p/baseline/` and `/p/realistic/` in front of each profiled path; `/gtfs/schedule.zip`, `/world/map.geojson`, `/world/alignments.geojson`; `/version`; `/healthz`; the viewer page at `/` and under the prefix; `/viewer/viewer.js`, `/viewer/viewer.css`, `/viewer/buildings.geojson`; and every file in the viewer's manifest under `/viewer/vendor/`. The `baseline` VehiclePositions bytes match the pinned digest of check 10. The process runs as a user other than root, the image's configured user is not root, and the log has no line about missing viewer files.
+   - **As documented.** `docker run --read-only -p 8080:8080 <image>`: read-only root filesystem, no environment variables, no volume, no tmpfs, a port mapping only. From the runner, every endpoint in [api/endpoints.md](api/endpoints.md) answers status 200 with its content type for a fixed `at`: the three feeds, also as JSON and with `from` and `speed`; `/p/baseline/` and `/p/realistic/` in front of each profiled path; `/gtfs/schedule.zip`, `/world/map.geojson`, `/world/alignments.geojson`; `/version`; `/healthz`; the viewer page at `/` and under the prefix; `/viewer/viewer.js`, `/viewer/viewer.css`, `/viewer/buildings.geojson`; and every file in the viewer's manifest under `/viewer/vendor/`. The page references each of its own files with a `?v=` version, and a versioned file carries `immutable`. The `baseline` VehiclePositions bytes match the pinned digest of check 10. The process runs as a user other than root, the image's configured user is not root, and the log has no line about missing viewer files.
    - **With no network.** The same image with `--network none` and `PORT` set to another port, read-only, checked by the same script from a second container that shares only the first one's loopback interface. The service answers everything above on that port, so it needs no network at run time and honors `PORT`.
 7. No generated file is committed outside `docs/images/`: nothing tracked under `dist/` or `build/`, no Python caches or package metadata. Running the build and the tests leaves the checkout unchanged.
-8. Every relative link in Markdown files resolves, to a file and to a heading when it names one, outside the vendored skills in `.agents/`; and `specops next` and `specops dag` parse the plans.
+8. Every relative link in Markdown files resolves, to a file and to a heading when it names one, outside the vendored skills (those `skills-lock.json` pins); the skills written here, `.claude/CLAUDE.md` and `AGENTS.md` are checked. And `specops next` and `specops dag` parse the plans.
 9. The map viewer loads in headless Chromium from the real service with its pinned files, with no console errors and no request to another host; it draws as many vehicles as the feed has at a fixed weekday 08:00, moves them between updates when the clock runs faster, and draws none at 03:00. Playwright and its Chromium are pinned, and the check is its own job.
-10. History is frozen ([determinism](behaviors/determinism.md#history-is-frozen)): fixed past moments under every named profile give their committed digests (part of the unit tests), and the service smoke test fetches `realistic` and `baseline` at a fixed moment after `realistic` starts, checks they differ, and checks the `baseline` bytes against a pinned digest.
+10. History is frozen ([determinism](behaviors/determinism.md#history-is-frozen)): fixed moments under every named profile, frozen and forecast pins, give their committed digests (part of the unit tests), and the service smoke test fetches `realistic` and `baseline` at a fixed moment after `realistic` starts, checks they differ, and checks the `baseline` bytes against a pinned digest.
 
 The checks run as separate jobs in one workflow, `.github/workflows/ci.yml`, so a pull request shows every failure at once. The workflow follows these rules:
 
@@ -107,6 +107,8 @@ The image's base is pinned by digest. It carries the OCI labels `org.opencontain
 
 The maintainer runs the always-on instance in a Kubernetes cluster it operates. Nothing in this repo may depend on that cluster: no cluster-specific manifests, annotations, secrets or service names are required to run the image. Deployment manifests for a particular cluster live outside this repo.
 
+The always-on instance is public at `https://www.ridesimta.org`. It runs a recent `main` image, so it tracks `main` closely but may lag a release.
+
 ## License
 
 Apache License 2.0 for code and data. Jarvus Innovations maintains the project.
@@ -120,5 +122,5 @@ Apache License 2.0 for code and data. Jarvus Innovations maintains the project.
 ## Open questions
 
 1. Whether to also publish each `main` build's GTFS zip as a GitHub release asset, so a fixed version can be downloaded without the service.
-2. The public hostname of the always-on instance.
+2. Resolved: the always-on instance is public at `https://www.ridesimta.org` ([container and hosting](#container-and-hosting)).
 3. Whether CI should also run the validator over a GTFS Realtime sample (MobilityData's realtime validator) or whether unit tests are enough at first.

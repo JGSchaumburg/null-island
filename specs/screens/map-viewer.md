@@ -42,7 +42,8 @@ It makes no request to any other host: no third-party basemap, tile server, font
 - Every third-party file is pinned to an exact version and a SHA-384 hash in one manifest in the package. The page loads each script and style sheet with that hash as its subresource integrity.
 - Third-party files are not committed. `null-island viewer-assets` downloads them from the URLs in the manifest into `dist/viewer/vendor/` under the repo root, checks every hash, and writes nothing that fails. The container image runs it when it is built, so the running service makes no network call ([architecture](../architecture.md#container-and-hosting)).
 - The service loads the vendor files at startup and serves only those whose hash matches. Without them `/` still answers, and the page says the viewer's libraries are not installed and how to install them. The feeds are not affected.
-- Unknown paths under `/viewer/` answer `404` like any unknown path. Viewer files carry an `ETag` of their content hash and `Cache-Control: public, max-age=300`; vendor files, fixed by their hash, `max-age=86400`.
+- Unknown paths under `/viewer/` answer `404` like any unknown path.
+- The page is always revalidated, and every file it loads from `/viewer/` is addressed by its content, `/viewer/<file>?v=<version>`, and cached forever ([caching](../api/endpoints.md#caching)). The page links its scripts and style sheets with their versions. The script fetches three kinds of file itself: `gtfs-realtime.proto`, `buildings.geojson` and the glyphs. It reads their versioned addresses from a JSON block in the page, `<script type="application/json" id="viewer-assets">`, and falls back to the plain addresses without it.
 
 ## Display Rules
 
