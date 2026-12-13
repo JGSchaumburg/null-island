@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [stadium]
 specs:
   - specs/screens/map-viewer.md
