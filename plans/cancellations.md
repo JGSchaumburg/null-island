@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [disruption-framework]
 specs:
   - specs/behaviors/disruption.md
