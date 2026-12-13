@@ -28,7 +28,8 @@ A rule factor is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-
 | `CANCELED` trips | Yes, as a `cancellations` record without `stops`: by route, direction, service, period and a keyed share of trips. Not by block, and no spare covers the trip | A block-level draw for a run that never pulls out; depots for spares |
 | Service alerts | Yes, as an `alerts` record, attached to a record or standing alone | Nothing |
 | Detours along another street path, with stops not served and existing stops served instead | Yes, as a `detours` record: GTFS Realtime trip modifications, with a new shape in the trip updates feed | Nothing |
-| Temporary stops, added trips | No. Stop and trip ids must all be in the schedule | Spec work on the realtime `Stop` entity and on `NEW` trips |
+| Temporary stops on a detour, at a corner that is not normally a stop | Yes, as a `temporary` replacement in a `detours` record: a realtime `Stop` entity in the trip updates feed | Nothing |
+| Temporary stops outside a detour, added trips | No. Trip ids must all be in the schedule, and a stop outside the schedule exists only as a detour's replacement | Spec work on `NEW` trips |
 | Depots, deadheads, pull-outs from a garage | No. There are no depots yet | World data (an operational extension in principles.md) |
 | Different behaviour by time of day | Yes, from the trip's scheduled times (`x.arr`, `x.dep`) | Nothing |
 | Per line, route or stop | Yes, from `x.trip.route_id` and `x.trip.stop_times` | Nothing; cite the list in the spec |
@@ -78,9 +79,9 @@ If the analyst's factor needs a "No" row, see [Writing up a framework change](#w
 
 **Build it as:** a closed stop on an unchanged path is a `cancellations` record with `stops`. A bus that takes another street is a `detours` record with its path, `delay_s` and an attached `DETOUR` alert ([disruption-records.md](disruption-records.md#a-detour)). A planned detour makes no draws. A random closure would be a new kind: Bernoulli on `(route id, service date, period)` or `(stop id, service date)`.
 
-**Feeds:** for a detour, a `TripModifications` and a `Shape` entity in TripUpdates (experimental in GTFS Realtime), an update by `modified_trip` and a fallback update with the stops not served `SKIPPED` per trip, the bus on the path in VehiclePositions, and the alert with cause `CONSTRUCTION` or `ACCIDENT`, effect `DETOUR`, informed entities on the route and stops not served, active periods, header and description text.
+**Feeds:** for a detour, a `TripModifications` and a `Shape` entity in TripUpdates (experimental in GTFS Realtime), a `Stop` entity per temporary stop, an update by `modified_trip` and a fallback update with the stops not served `SKIPPED` per trip, the bus on the path in VehiclePositions, and the alert with cause `CONSTRUCTION` or `ACCIDENT`, effect `DETOUR`, informed entities on the route and stops not served, active periods, header and description text.
 
-**Not supported yet:** temporary stops (the realtime `Stop` entity), detours on rail and subway lines, random closures.
+**Not supported yet:** a dwell at a temporary stop (the specification says departure equals arrival there), detours on rail and subway lines, random closures.
 
 ## Operator shortage and missed pull-outs
 

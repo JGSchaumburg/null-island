@@ -118,11 +118,37 @@ With `stops` the trips still run and pass those stops without stopping:
 - `path`: the street path as `[lon, lat]` points, from the `leave` stop to the `rejoin` stop (within 3 m of each), 5 decimals, along roads of `world/map.geojson` (no more than 1 m in all farther than 10 m from a road, rule D11). Draw it corner to corner on the street grid. Read the road coordinates from the map file.
 - `delay_s`: how much later the bus is at `rejoin` and every stop after it, 0 to 1,800. Work it out with the analyst: the extra distance at the mode's speed (buses run 20 km/h), less the dwell of the stops no longer served, plus something for the turns. Route 7's detour adds 800 m (144 s) and drops two 20 s dwells, so 120 s.
 - `direction`: `0` or `1` for one direction only. A loop has only direction 0.
-- `replacements`: existing bus stops on the path that the route does not serve, as `{stop, travel_s}` tables in the order the bus meets them, where `travel_s` is the scheduled arrival in seconds after the scheduled arrival at the stop where it leaves its street. Needs `direction`. A new stop that exists only during the detour is not supported: every stop in the feed must be in the schedule.
+- `replacements`: the stops the bus serves on the path instead, in the order it meets them. Needs `direction`. Each is one of two kinds (below). The bus has no dwell at either kind: the specification says a replacement stop's departure equals its arrival.
 - `services` and `periods` narrow it like any record, by the scheduled departure from the stop where the bus leaves its street.
 - Only one detour per route at a time (rule D13). Every detour needs an attached alert with effect `DETOUR` (rule D8), which tells riders and lets the bus be far from its scheduled shape.
 - **What riders see.** In TripUpdates, a `TripModifications` entity per direction lists the trips and service dates, the stops not served, the replacement stops and `delay_s`, and names a `Shape` entity with the whole new path as an encoded polyline. Each detoured trip has an update by `modified_trip`, renumbered over the new stop list, and a fallback update on its own trip id with the stops not served `SKIPPED`. In VehiclePositions the bus keeps its trip id and is drawn on the detour path, `IN_TRANSIT_TO` the `rejoin` stop. The map viewer still slides it along its old street between updates until the [viewer plan](../../../../plans/disruption-viewer.md) is built.
 - Dwell scatter and delays still apply to the stops and segments the bus keeps. A delay on a replaced segment does nothing. A cancelled trip is not detoured.
+
+### Replacement stops
+
+An **existing stop** is a bus stop of the world on the path (within 3 m) that the route does not serve:
+
+    [[replacements]]
+    stop = "bus-0047"
+
+A **temporary stop** is a corner that is not normally a stop, where riders board only during the detour. Ask the analyst for the corner and the name riders will see, and write it in the record:
+
+    [[replacements]]
+    lat = 0
+    lon = -0.00898
+    name = "Temporary stop: West 5th Avenue at Equator Street"
+    temporary = "west-5th-at-equator"
+
+- `temporary`: a short slug, unique in the record. The feed's `stop_id` is `temporary/<record id>/<slug>`, which no schedule stop can have.
+- `name`: what riders see in their app, 1 to 100 characters. Start it with "Temporary stop:" and name the two streets.
+- `lat`, `lon`: the corner, 5 decimals, within 3 m of the path and within 10 m of a road (rule D14). Read the street coordinates from `world/map.geojson`: avenues run north and south at a fixed `lon`, streets east and west at a fixed `lat`, so a corner is one of each. If a bus stop of the world is within 3 m, name it with `stop` instead.
+- The attached alert's `description` must contain the `name` word for word (rule D15), and say where the corner is. Riders whose app does not read trip modifications learn about the stop only from the alert.
+
+Either kind may give `travel_s`, its scheduled arrival in seconds after the scheduled arrival at the stop where the bus leaves its street. Leave it out and it is derived: the dwell there (20 s for a bus) plus the metres along the path to the stop at 20 km/h. Leave it out unless the analyst has a reason, so nobody hand-tunes times. `null-island validate` checks that the times only go forward (rule D12).
+
+Route 7's West 4th Avenue detour is the worked example: `world/disruptions/detours/bus-7-west-4th-closure.toml`. Its temporary stop is 999.7 m along the path, so it gets 20 + 180 = 200 s.
+
+**What riders see at a temporary stop.** In TripUpdates, a `Stop` entity with its id, name and position (experimental in GTFS Realtime), the `ReplacementStop` that names it in the `TripModifications` entity, and a prediction at it in each trip's `modified_trip` update. The fallback update cannot name it, because it is not in the schedule: there the stops not served are `SKIPPED` and nothing more. In VehiclePositions a bus at the temporary stop is `IN_TRANSIT_TO` the `rejoin` stop, because a vehicle's `stop_id` must be in the schedule. Check it with `/gtfs-rt/trip-updates?at=<a moment in the window>Z&format=json`: look for the `stop` entity and the stop time update with its id.
 
 ## An alert
 
