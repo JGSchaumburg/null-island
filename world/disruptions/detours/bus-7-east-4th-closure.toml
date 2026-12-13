@@ -1,0 +1,11 @@
+added = "2026-12-13"
+delay_s = 120
+end = "2026-12-23"
+id = "bus-7-east-4th-closure"
+leave = "bus-0089"
+name = "Water main work on East 4th Avenue near Origin"
+path = [[0.00719, -0.00719], [0.00719, -0.00359], [0.01078, -0.00359], [0.01078, 0.00359], [0.00719, 0.00359], [0.00719, 0.00719]]
+profiles = ["realistic"]
+rejoin = "bus-0083"
+route = "bus-7"
+start = "2026-12-16"
