@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -84,8 +84,8 @@ def browser():
 class Page:
     """One page load, with its console errors and every URL it requested."""
 
-    def __init__(self, browser, url, width=1024, height=700):
-        self.page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
+    def __init__(self, browser, url, width=1024, height=700, **options):
+        self.page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1, **options)
         self.errors, self.requests = [], []
         self.page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
@@ -545,6 +545,297 @@ def test_a_phone_screen_folds_the_legend_and_offers_the_time_form(base, browser)
         p.page.wait_for_url(re.compile(r"/\?at=2027-03-01T17%3A30%3A00Z&speed=60(#|$)"), timeout=30000)
         p.page.wait_for_function("window.__viewer && window.__viewer.updates >= 1", timeout=120000)
         assert p.js("document.getElementById('clock').textContent").startswith("Mon 2027-03-01 17:3")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+# The time controls (specs/screens/map-viewer.md#time-controls).
+
+SETTLED = ("!window.__viewer.time.playing && !window.__viewer.time.pending"
+           " && window.__viewer.state.fleet.tweenLeft(performance.now()) === 0")
+
+# The frame on screen: the drawn time, the clock and every vehicle's drawn position.
+FRAME = """() => {
+  const f = window.__viewer.state.fleet, now = performance.now();
+  f.interpolate(now);
+  return { d: f.drawnTime(now), clock: document.getElementById('clock').textContent,
+           v: Object.fromEntries(f.list.map((v, i) => [v.id, [f.positions[i * 2], f.positions[i * 2 + 1]]])) };
+}"""
+
+
+def settle(p):
+    p.page.wait_for_function(SETTLED, timeout=60000)
+    p.page.wait_for_timeout(100)   # a frame or two, so the clock is drawn
+    return p.js(FRAME)
+
+
+def utc(t):
+    return datetime.fromtimestamp(t, timezone.utc)
+
+
+def clock_text(t):
+    d = utc(t)
+    return f"{d:%a %Y-%m-%d %H:%M:%S} UTC"
+
+
+def farthest_m(a, b):
+    """The largest distance in metres between two frames' positions of the same vehicles."""
+    assert set(a["v"]) == set(b["v"]), "different vehicles"
+    return max(math.hypot(a["v"][k][0] - b["v"][k][0], a["v"][k][1] - b["v"][k][1]) * 111320 for k in a["v"])
+
+
+def vehicle_reads(p):
+    return len([u for u in p.requests if "/gtfs-rt/vehicle-positions" in u])
+
+
+def test_pause_freezes_the_map_and_resume_plays_on_without_a_jump(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.updates(3)
+        assert p.js("document.getElementById('copy-link').disabled"), "Copy link works only while paused"
+        assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "false"
+        p.page.click("#play-pause")
+        paused = settle(p)
+        moment = p.js("window.__viewer.time.moment")
+        assert moment % 5 == 0 and paused["d"] == moment
+        assert paused["clock"] == clock_text(moment)
+        assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "true"
+        assert not p.js("document.getElementById('copy-link').disabled")
+        assert "paused" in p.js("document.getElementById('status').textContent")
+        reads = vehicle_reads(p)
+        p.page.wait_for_timeout(2000)
+        later = p.js(FRAME)
+        assert later["d"] == moment and later["clock"] == paused["clock"]
+        assert farthest_m(paused, later) == 0, "a vehicle moved while paused"
+        assert vehicle_reads(p) == reads, "the feed was read while paused"
+        # Resume: the drawn time starts at the paused moment, every vehicle where it stands.
+        updates = p.js("window.__viewer.updates")
+        p.page.click("#play-pause")
+        resumed = p.js(FRAME)
+        assert resumed["d"] == moment and farthest_m(paused, resumed) < 0.01
+        assert p.js("location.search") == f"?at={utc(moment):%Y-%m-%dT%H:%M:%S}Z&speed=60"
+        assert "60x" in p.js("document.getElementById('status').textContent")
+        assert p.js("document.getElementById('copy-link').disabled")
+        p.js("window.__viewer.state.fleet.check(performance.now())")
+        p.js(SAMPLER)
+        p.updates(updates + 4)
+        p.page.wait_for_timeout(500)
+        w = p.js("window.__jumps")
+        assert w["frames"] > 10 and w["jumps"] == [], w["jumps"][:10]
+        assert w["ahead"] == 0 and w["behind"] == 0 and w["fast"] == 0, w
+        assert p.js("window.__viewer.state.fleet.drawnTime(performance.now())") > moment + 60
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_step_forward_then_back_returns_every_vehicle(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.updates(2)
+        assert p.js("document.getElementById('step-size').textContent") == "±1 min"
+        p.page.click("#step-forward")   # pauses, then steps
+        first = settle(p)
+        moment = p.js("window.__viewer.time.moment")
+        assert moment % 5 == 0 and first["d"] == moment and first["clock"] == clock_text(moment)
+        assert p.js("window.__viewer.state.fleet.tCur") == moment
+        p.page.click("#step-forward")
+        ahead = settle(p)
+        assert ahead["d"] == moment + 60 and ahead["clock"] == clock_text(moment + 60)
+        assert farthest_m(first, ahead) > 100, "nothing moved in a step"
+        # Half way through the slide back, the clock and the vehicles are half way.
+        p.page.click("#step-back")
+        p.page.wait_for_function(f"window.__viewer.state.fleet.tCur === {moment}")
+        mid = p.js("""(() => { const f = window.__viewer.state.fleet, tw = f.tween;
+                        return f.drawnTime(tw.at + tw.ms / 2); })()""")
+        assert mid == pytest.approx(moment + 30)
+        back = settle(p)
+        assert back["d"] == moment and back["clock"] == first["clock"]
+        assert farthest_m(first, back) < 0.5, "a vehicle is not where it was before the step"
+        # Steps sent faster than the feed answers: one read per step, and the last one wins.
+        reads = vehicle_reads(p)
+
+        def slow(route):
+            time.sleep(0.4)
+            route.continue_()
+        p.page.route("**/gtfs-rt/vehicle-positions*", slow)
+        for _ in range(3):
+            p.page.click("#step-forward")
+        settle(p)
+        assert vehicle_reads(p) - reads == 3
+        assert p.js("window.__viewer.state.fleet.tCur") == moment + 180
+        assert p.js("window.__viewer.time.moment") == moment + 180
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_step_size_follows_the_speed(base, browser):
+    for query, expected, text in [("&speed=1", 5, "±5 s"), ("&speed=10", 10, "±10 s"), ("&speed=60", 60, "±1 min"),
+                                  ("", 5, "±5 s"), ("&resume=60", 60, "±1 min")]:
+        p = Page(browser, f"{base}/?at={WEEKDAY_0800}{query}")
+        try:
+            p.updates(1)
+            assert p.js("window.__viewer.stepS()") == expected, query
+            assert p.js("document.getElementById('step-size').textContent") == text
+            if "speed" not in query:   # loaded paused: the address is left as it was loaded
+                assert p.js("location.search") == f"?at={WEEKDAY_0800}{query}"
+                assert p.js("window.__viewer.time.playing") is False
+            p.page.click("#step-forward")
+            settle(p)
+            moment = p.js("window.__viewer.time.moment")
+            if "speed" not in query:
+                assert moment == epoch(60) + expected
+            assert p.js("window.__viewer.state.fleet.tCur") == moment
+            p.clean(base)
+        finally:
+            p.close()
+    p = Page(browser, f"{base}/?at=2026-01-01T00:00:00Z")   # the feed's first moment
+    try:
+        p.updates(1)
+        assert p.js("stepS(300)") == 300
+        assert p.js("document.getElementById('step-back').disabled")
+        assert not p.js("document.getElementById('step-forward').disabled")
+        reads = vehicle_reads(p)
+        p.page.keyboard.press(",")
+        p.page.wait_for_timeout(300)
+        assert vehicle_reads(p) == reads and p.js("window.__viewer.time.moment") == 1767225600
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_address_bar_is_the_copied_link_and_opens_the_same_frame(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60&seed=7#14/0/0/0/50",
+             permissions=["clipboard-read", "clipboard-write"])
+    try:
+        p.updates(2)
+        entries = p.js("history.length")
+        p.page.click("#play-pause")
+        settle(p)
+        assert p.js("location.href") == p.js("window.__viewer.link()")
+        p.page.click("#step-forward")
+        frame = settle(p)
+        link = p.js("window.__viewer.link()")
+        assert p.js("location.href") == link
+        moment = p.js("window.__viewer.time.moment")
+        assert re.fullmatch(re.escape(base) + r"/\?at=2027-03-01T\d\d:\d\d:\d\dZ&resume=60&seed=7#[\d.\-/]+", link), link
+        assert f"at={utc(moment):%Y-%m-%dT%H:%M:%S}Z" in link
+        assert p.js("history.length") == entries, "a step added a history entry"
+        before = p.js("document.getElementById('transport').getBoundingClientRect().top")
+        p.page.click("#copy-link")
+        p.page.wait_for_function("document.getElementById('flash').textContent === 'Link copied'")
+        assert p.js("navigator.clipboard.readText()") == link
+        assert p.js("document.getElementById('transport').getBoundingClientRect().top") == before
+        # The link in a fresh page: the same frame, paused, resuming at the same speed.
+        q = Page(browser, link)
+        try:
+            q.updates(1)
+            again = settle(q)
+            assert again["clock"] == frame["clock"] and again["d"] == frame["d"]
+            assert farthest_m(frame, again) < 2
+            assert q.js("window.__viewer.time.playing") is False and q.js("window.__viewer.stepS()") == 60
+            assert q.js("location.href") == link
+            q.clean(base)
+        finally:
+            q.close()
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_copy_link_falls_back_to_a_field_without_the_clipboard(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        # The test origin is localhost, a secure context: stand in for plain http from another host.
+        p.js("Object.defineProperty(window, 'isSecureContext', { value: false })")
+        p.js("Object.defineProperty(navigator, 'clipboard', { value: undefined })")
+        assert not p.js("document.getElementById('copy-link').disabled")
+        p.page.click("#copy-link")
+        p.page.wait_for_function("document.getElementById('flash').textContent !== ''")
+        assert p.js("document.getElementById('flash').textContent") in ("Link copied", "Copy the selected link")
+        assert not p.js("document.getElementById('link-box').hidden")
+        field = p.js("(() => { const f = document.getElementById('link-field');"
+                     " return [f.value, document.activeElement === f, f.selectionStart, f.selectionEnd]; })()")
+        assert field[0] == p.js("window.__viewer.link()") and field[1]
+        assert field[2] == 0 and field[3] == len(field[0])
+        assert field[0].startswith(f"{base}/?at=2027-03-01T08:00:00Z")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_keys_pause_resume_and_step(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.updates(2)
+        assert p.js("getComputedStyle(document.getElementById('transport-hint')).display") != "none"
+        p.js("document.activeElement.blur()")
+        p.page.keyboard.press(" ")
+        settle(p)
+        moment = p.js("window.__viewer.time.moment")
+        p.page.keyboard.press(".")
+        settle(p)
+        assert p.js("window.__viewer.time.moment") == moment + 60
+        p.page.keyboard.press(",")
+        settle(p)
+        assert p.js("window.__viewer.time.moment") == moment
+        # Arrows step on the bar; on the map they pan and do not step.
+        p.page.focus("#step-forward")
+        p.page.keyboard.press("ArrowRight")
+        settle(p)
+        assert p.js("window.__viewer.time.moment") == moment + 60
+        p.page.focus(".maplibregl-canvas")
+        p.page.keyboard.press("ArrowLeft")
+        p.page.wait_for_timeout(300)
+        assert p.js("window.__viewer.time.moment") == moment + 60
+        # Space on another button keeps its meaning; typing in the time form never steps.
+        p.page.focus("#time-toggle")
+        p.page.keyboard.press(" ")
+        assert not p.js("document.getElementById('time-form').hidden")
+        assert p.js("window.__viewer.time.playing") is False
+        p.page.focus("#time-time")
+        p.page.keyboard.press(".")
+        p.page.wait_for_timeout(300)
+        assert p.js("window.__viewer.time.moment") == moment + 60
+        assert p.js("document.getElementById('time-speed').value") == "0"
+        # Holding full stop: a step, then another after 400 ms and every 250 ms.
+        p.js("document.activeElement.blur()")
+        p.page.keyboard.down(".")
+        p.page.wait_for_timeout(1000)
+        p.page.keyboard.up(".")
+        steps = (p.js("window.__viewer.time.moment") - (moment + 60)) // 60
+        assert 3 <= steps <= 5, steps
+        settle(p)
+        p.page.keyboard.press(" ")
+        assert p.js("window.__viewer.time.playing") is True
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_time_bar_fits_a_phone(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60", width=390, height=844, has_touch=True, is_mobile=True)
+    try:
+        p.updates(1)
+        boxes = p.js("""[...document.querySelectorAll('#transport > *')].map((e) => {
+                          const r = e.getBoundingClientRect(); return [e.id, r.left, r.top, r.right, r.bottom]; })""")
+        panel = p.js("(() => { const r = document.getElementById('panel').getBoundingClientRect();"
+                     " return [r.left, r.right, r.bottom]; })()")
+        buttons = [b for b in boxes if b[0] != "step-size"]
+        assert all(b[4] - b[2] >= 40 for b in buttons), boxes
+        assert len({round((b[2] + b[4]) / 2) for b in boxes}) == 1, f"the bar wraps: {boxes}"
+        assert max(b[3] for b in boxes) <= panel[1]
+        legend = p.js("document.getElementById('legend-toggle').getBoundingClientRect().bottom")
+        assert legend < 844 and panel[2] < 844 / 2
+        assert p.js("getComputedStyle(document.getElementById('transport-hint')).display") == "none"
+        p.page.tap("#step-forward")
+        settle(p)
+        assert p.js("window.__viewer.time.playing") is False
+        p.page.tap("#play-pause")
+        assert p.js("window.__viewer.time.playing") is True
         p.clean(base)
     finally:
         p.close()
