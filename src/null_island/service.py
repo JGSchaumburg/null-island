@@ -63,14 +63,15 @@ class BadParameter(Exception):
 
 
 class UnknownFactor(Exception):
-    def __init__(self, name, source):
+    def __init__(self, name, source, factors=None):
         super().__init__(name)
         self.name, self.source = name, source
+        self.factors = profiles.FACTORS if factors is None else factors
 
     def body(self):
         return {"error": "unknown_factor", "parameter": "profile", "source": self.source, "name": self.name,
                 "message": f"no profile or factor named {self.name}",
-                "profiles": sorted(profiles.NAMED), "factors": sorted(profiles.FACTORS)}
+                "profiles": sorted(profiles.NAMED), "factors": sorted(self.factors)}
 
 
 @dataclass(frozen=True)
@@ -109,11 +110,12 @@ def collect(params, names):
     return given
 
 
-def resolve_profile(given, prefix=None, cookie=None):
+def resolve_profile(given, prefix=None, cookie=None, factors=None):
     """The profile and the seed, and where the profile came from (specs/api/endpoints.md#choosing-the-profile).
 
     given holds the query's profile and seed, if any; prefix is the /p/<profile> segment, percent-decoded;
-    cookie is the raw value of the null-island-profile cookie. Raises BadParameter or UnknownFactor.
+    cookie is the raw value of the null-island-profile cookie. factors is what a profile may name: the rule
+    factors and the world's disruption records (realtime.Model.factors). Raises BadParameter or UnknownFactor.
     """
     if "profile" in given and prefix is not None:
         raise BadParameter("profile", "give the profile in the path or in the query, not both", "path")
@@ -129,11 +131,11 @@ def resolve_profile(given, prefix=None, cookie=None):
         profile = profiles.default()
     else:
         try:
-            profile = profiles.parse(text)
+            profile = profiles.parse(text, factors)
         except profiles.BadProfile as e:
             raise BadParameter("profile", str(e), source)
         except profiles.UnknownName as e:
-            raise UnknownFactor(e.name, source)
+            raise UnknownFactor(e.name, source, factors)
     if "seed" in given:
         v = given["seed"]
         if not INTEGER.fullmatch(v) or int(v) > profiles.SEED_MAX:
@@ -169,7 +171,7 @@ def resolve_time(params, now_ns, model, prefix=None, cookie=None):
     elif frm is not None:
         raise BadParameter("from", "from is only used with speed")
 
-    profile, source, seed = resolve_profile(given, prefix, cookie)
+    profile, source, seed = resolve_profile(given, prefix, cookie, getattr(model, "factors", None))
     fmt = given.get("format", "pb")
     if fmt not in ("pb", "json"):
         raise BadParameter("format", "format must be json, or absent for protobuf")
@@ -233,7 +235,7 @@ class Service:
         self.viewer = viewer.Viewer(w)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
 
     def _feed(self, name, t, profile, seed, fmt):
-        return realtime.feed(self.model, name, t, profiles.parse(profile), seed, fmt)
+        return realtime.feed(self.model, name, t, profiles.parse(profile, self.model.factors), seed, fmt)
 
     # -- handlers
 
@@ -245,7 +247,7 @@ class Service:
         """Under /p/<profile>, the schedule and world files check the profile and otherwise ignore it."""
         prefix = request.path_params.get("profile")
         if prefix is not None:
-            resolve_profile({}, prefix)
+            resolve_profile({}, prefix, factors=self.model.factors)
 
     async def schedule_zip_handler(self, request):
         try:
@@ -281,14 +283,21 @@ class Service:
     async def version_handler(self, request):
         try:
             given = collect(request.query_params.multi_items(), VERSION_PARAMS)
-            profile, source, seed = resolve_profile(given, *request_profile(request))
+            profile, source, seed = resolve_profile(given, *request_profile(request), self.model.factors)
         except (BadParameter, UnknownFactor) as e:
             return error(400, e.body())
         return JSONResponse({"feed_version": self.feed_version, "service_version": self.service_version,
                              "profile": profile.canonical, "profile_source": source, "seed": seed,
                              "default_profile": profiles.DEFAULT, "profiles": sorted(profiles.NAMED),
-                             "factors": sorted(profiles.FACTORS), "named_profiles": profiles.definitions()},
+                             "factors": sorted(self.model.factors), "named_profiles": self.definitions()},
                             headers=produced_by(profile, source, seed))
+
+    def definitions(self):
+        """The named profiles' committed definitions: the rule factors' dated entries, then their records."""
+        out = profiles.definitions()
+        for name, d in out.items():
+            d["entries"] = d["entries"] + self.model.disruptions.definitions(name)
+        return out
 
     async def healthz_handler(self, request):
         return PlainTextResponse("ok")

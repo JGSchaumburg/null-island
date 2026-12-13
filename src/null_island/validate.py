@@ -913,6 +913,155 @@ def s5_modes(ctx):
             yield f"world/service/modes/{m}.toml", f"route_type is {got[0].get('route_type')!r}, {m} is {rt}"
 
 
+# ---------------------------------------------------------------- Disruptions
+
+
+DISRUPTION_SHEETS = ("delays", "alerts")       # specs/behaviors/disruption.md#the-record-sheets, as built
+FACTOR_NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
+WINDOW_FIELDS = ("name", "added", "start", "end", "profiles", "services", "periods")
+
+
+def _disruption_records(ctx):
+    for sheet in DISRUPTION_SHEETS:
+        for path, r in ctx.w.record_files(sheet):
+            yield sheet, path, r
+
+
+def _date(v):
+    try:
+        return date.fromisoformat(v) if isinstance(v, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", v) else None
+    except ValueError:
+        return None
+
+
+@rule("D1")
+def d1_record_ids(ctx):
+    from . import profiles
+    seen = {}
+    for sheet, path, r in _disruption_records(ctx):
+        rid = r.get("id")
+        if not isinstance(rid, str) or len(rid) > 32 or not FACTOR_NAME.match(rid):
+            yield path, f"id {rid!r} is not a factor name: a to z first, then a to z, 0 to 9 and single hyphens, at most 32"
+            continue
+        if rid in profiles.NAMED or rid in profiles.FACTORS:
+            yield path, f"id {rid!r} is the name of a named profile or a rule factor"
+        seen.setdefault(rid, []).append(path)
+    for rid, paths in seen.items():
+        if len(paths) > 1:
+            for path in paths[1:]:
+                yield path, f"id {rid!r} is also used by {paths[0]}"
+
+
+@rule("D2")
+def d2_dates(ctx):
+    for _, path, r in _disruption_records(ctx):
+        for key in ("added", "start", "end"):
+            if key in r and _date(r[key]) is None:
+                yield path, f"{key} {r[key]!r} is not a date YYYY-MM-DD"
+
+
+@rule("D3")
+def d3_windows(ctx):
+    for _, path, r in _disruption_records(ctx):
+        added, start, end = _date(r.get("added")), _date(r.get("start")), _date(r.get("end"))
+        if added and start and start < added:
+            yield path, f"starts on {start}, before it was added on {added}: a record never reaches back before its added date"
+        first = start or added
+        if first and end and not first < end:
+            yield path, f"ends on {end}, not after its start {first}"
+
+
+@rule("D4")
+def d4_profiles(ctx):
+    from . import profiles
+    for _, path, r in _disruption_records(ctx):
+        names = r.get("profiles")
+        if not isinstance(names, list):
+            continue
+        for n in names:
+            if n == "baseline":
+                yield path, "joins baseline, which runs exactly on schedule and has no factors"
+            elif n not in profiles.NAMED:
+                yield path, f"profiles names {n!r}, which is not a named profile"
+        if len(set(map(str, names))) != len(names):
+            yield path, "profiles lists a profile twice"
+
+
+@rule("D5")
+def d5_references(ctx):
+    services = by_id(ctx.w.records("services"))
+    periods = by_id(ctx.w.records("periods"))
+    owners = {**ctx.lines, **ctx.routes}
+    places = {**ctx.stations, **ctx.stops}
+    for _, path, r in _disruption_records(ctx):
+        for key, known, what in (("routes", owners, "line or route"), ("services", services, "service"),
+                                 ("periods", periods, "period"), ("stops", places, "station or stop")):
+            got = r.get(key)
+            if not isinstance(got, list):
+                continue
+            for v in got:
+                if v not in known:
+                    yield path, f"{key} names {v!r}, which is not a {what}"
+            if len(set(map(str, got))) != len(got):
+                yield path, f"{key} lists something twice"
+
+
+@rule("D6")
+def d6_stretches(ctx):
+    for path, r in ctx.w.record_files("delays"):
+        routes = [x for x in r.get("routes") or [] if x in ctx.lines or x in ctx.routes]
+        between = r.get("between")
+        for route in routes:
+            key, sheet, fld = (("line", "line-stations", "station") if route in ctx.lines
+                               else ("route", "route-stops", "stop"))
+            listed = [row.get(fld) for _, row in ctx.stop_rows(sheet, key, route)]
+            loop = len(listed) > 2 and listed[0] == listed[-1]
+            if loop and r.get("direction") == 1:
+                yield path, f"{route} is a loop, with direction 0 only"
+            if not isinstance(between, list) or len(between) != 2:
+                continue
+            if between[0] == between[1]:
+                yield path, "between names the same stop twice"
+                continue
+            for s in between:
+                n = listed.count(s)
+                if n != 1:
+                    yield path, (f"between names {s!r}, which {route} serves {n} times, not once"
+                                 + (" (a loop's first and last stop)" if n == 2 and loop else ""))
+
+
+@rule("D7")
+def d7_amounts(ctx):
+    for path, r in ctx.w.record_files("delays"):
+        lo, hi = r.get("low_s"), r.get("high_s")
+        if isinstance(lo, int) and isinstance(hi, int) and lo > hi:
+            yield path, f"low_s {lo} is more than high_s {hi}"
+
+
+@rule("D8")
+def d8_alerts(ctx):
+    parents = by_id(ctx.w.records("delays"))
+    attached = {}
+    for path, r in ctx.w.record_files("alerts"):
+        parent = r.get("attach")
+        if parent is not None:
+            if parent not in parents:
+                yield path, f"attach names {parent!r}, which is not a delays record"
+            attached.setdefault(parent, []).append(path)
+            for key in WINDOW_FIELDS:
+                if key in r:
+                    yield path, f"is attached to {parent!r} and takes its window from it, so it has no {key}"
+        else:
+            for key in ("name", "added", "profiles"):
+                if key not in r:
+                    yield path, f"stands alone, so it needs {key}"
+            if not r.get("routes") and not r.get("stops"):
+                yield path, "stands alone, so it needs at least one route or stop"
+    for parent, paths in attached.items():
+        for path in paths[1:]:
+            yield path, f"{parent!r} already has an alert, {paths[0]}"
+
+
 # ---------------------------------------------------------------- Counts
 
 

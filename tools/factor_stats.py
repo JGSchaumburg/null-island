@@ -32,7 +32,7 @@ BASE_COLUMNS = ("Trips", "Stop events", "Mean", "95th pct", "Worst", "On time (6
 def day_runs(model, profile, seed, date):
     """Every trip of the service date as it runs under the profile: {mode: [Run]}, and the active parts."""
     from null_island import realtime
-    perturb = realtime.Perturbation(profile, seed) if profile.entries else None
+    perturb = model.perturbation(profile, seed)
     active = perturb.active(date) if perturb is not None else ()
     on = (perturb, active) if active else None
     out = {}
