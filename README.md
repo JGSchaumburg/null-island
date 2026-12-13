@@ -95,9 +95,9 @@ The feed has two named profiles. `baseline` runs exactly on schedule. `realistic
     .venv/bin/null-island viewer-assets
     .venv/bin/null-island serve
 
-It reads the same public endpoints as any client and draws every vehicle in VehiclePositions, moving along its trip's shape one feed update behind. **Time** picks a date, a time of day and a speed (try a weekday at 08:00, 60x); the choice goes in the URL, so `/?at=2027-03-01T08:00:00Z&speed=60` can be shared. Hover or tap a vehicle or station for what it is. `/p/<profile>/` shows a profile. The downtown buildings are provisional, generated until the base map has real ones. It is display only: nothing in it changes the world. See [specs/screens/map-viewer.md](specs/screens/map-viewer.md).
+It reads the same public endpoints as any client and draws every vehicle in VehiclePositions, moving along its trip's shape one feed update behind. **Time** picks a date, a time of day and a speed (try a weekday at 08:00, 60x); the choice goes in the URL, so `/?at=2027-03-01T08:00:00Z&speed=60` can be shared. Hover or tap a vehicle or station for what it is. `/p/<profile>/` shows a profile. Null Island City Hall, a courtyard block with a clock tower beside Jarvus Square, is the base map's first building. The grey boxes around it are provisional, generated until the base map has the rest. It is display only: nothing in it changes the world. See [specs/screens/map-viewer.md](specs/screens/map-viewer.md).
 
-![Downtown in the map viewer at 08:02 on a weekday: extruded provisional buildings on the street grid, the downtown circulator and rail lines, a rail train at Origin Terminal](docs/images/viewer-downtown.png)
+![Downtown in the map viewer at 08:02 on a weekday: Null Island City Hall with its courtyard and clock tower, Jarvus Square beyond it, and grey provisional buildings on the street grid](docs/images/viewer-downtown.png)
 
 The headless check of the viewer needs the `browser` extra and Playwright's Chromium: `.venv/bin/pip install -e '.[dev,browser]'`, `.venv/bin/python -m playwright install chromium`, then `.venv/bin/pytest tests/test_viewer_browser.py --viewer`. `tools/viewer/screenshots.py` redraws the two viewer images.
 
