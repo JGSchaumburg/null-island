@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [cancellations, service-alerts]
 specs:
   - specs/behaviors/disruption.md
@@ -8,6 +8,7 @@ specs:
   - specs/world/format.md
   - specs/world/validation.md
   - specs/behaviors/determinism.md
+pr: 36
 ---
 
 # Plan: Detours
@@ -42,15 +43,25 @@ Out:
 
 ## Validation
 
-- [ ] The real detour: route 7 trips from 2026-12-16 to 2026-12-22 leave at East 4th Avenue & South 4th Street, run on the path and rejoin at their last stop 120 s later than scheduled. Origin Terminal Station and East 4th Avenue at Origin are not served.
-- [ ] `TripModifications`, `Shape`, the `modified_trip` update and the fallback update carry every field the spec lists. The encoded polyline decodes to within 1 m of the modified shape.
-- [ ] Positions lie on the path during the detour, more than 200 m from the scheduled shape at some point, and agree with the updates.
-- [ ] Trip selection is consistent between `service_dates`, `trip_ids` and the updates present across the feed horizon.
-- [ ] Composition with dwell scatter, delays and cancellations follows the spec. A cancelled trip is not detoured.
-- [ ] Window edges, determinism, rule breaks D8 to D13. `baseline` unchanged. Every existing pin unchanged, new forecast pins inside the window.
-- [ ] The JavaScript bindings decode a trip updates feed with the new entities. The viewer tests pass unchanged.
+- [x] The real detour: route 7 trips from 2026-12-16 to 2026-12-22 leave at East 4th Avenue & South 4th Street, run on the path and rejoin at their last stop 120 s later than scheduled. Origin Terminal Station and East 4th Avenue at Origin are not served.
+- [x] `TripModifications`, `Shape`, the `modified_trip` update and the fallback update carry every field the spec lists. The encoded polyline decodes to within 1 m of the modified shape.
+- [x] Positions lie on the path during the detour, more than 200 m from the scheduled shape at some point, and agree with the updates.
+- [x] Trip selection is consistent between `service_dates`, `trip_ids` and the updates present across the feed horizon.
+- [x] Composition with dwell scatter, delays and cancellations follows the spec. A cancelled trip is not detoured.
+- [x] Window edges, determinism, rule breaks D8 to D13. `baseline` unchanged. Every existing pin unchanged, new forecast pins inside the window.
+- [x] The JavaScript bindings decode a trip updates feed with the new entities. The viewer tests pass unchanged.
 
 ## Risks / unknowns
 
 - `TripModifications` and `Shape` are experimental in GTFS Realtime and may change.
 - The viewer draws vehicles along the scheduled shape, so a detoured bus is drawn off its feed position between updates until the viewer plan is built.
+
+## Notes
+
+- **Bindings.** `gtfs-realtime-bindings` 3.0.0 (already pinned, with protobuf 7.37.0) has `TripModifications`, `Shape`, `FeedEntity.trip_modifications`, `FeedEntity.shape`, `TripDescriptor.modified_trip` and `ReplacementStop`. No dependency changed. The viewer's vendored `gtfs-realtime.proto` has them too.
+- **The feed.** `TripModifications` and `Shape` ride in the trip updates feed, because `modifications_id` and `SelectedTrips.shape_id` name entities "in the same GTFS-RT feed". VehiclePositions keeps the trip's own descriptor so `trip_id` still joins.
+- **Measured** at 2026-12-17T10:05Z under `realistic`: 1 `TripModifications` and 1 `Shape` entity, 6 `modified_trip` updates and 6 fallback updates. Route 7 bus #2 is on East 6th Avenue, 0.0 m from the path and 399.6 m from its scheduled shape, `IN_TRANSIT_TO` its last stop.
+- **The viewer.** It projects each feed position onto the trip's scheduled shape, so between updates it draws the detoured bus on East 4th Avenue. Measured in headless Chromium at 10 times speed through the detour: at most 399.8 m between the drawn and the feed position, 0.0 m outside it. The motion check stays clean (on its shape, never ahead, never back, never too fast). A new browser test keeps that.
+- **Pins.** Every existing pin is unchanged. New forecast pins at 2026-12-17T10:05Z, all three feeds, both profiles.
+- **Statistics** on 2026-12-17: 102 route 7 trips detoured. Lateness for them is measured against the modified schedule, as the spec says.
+- If the pull request merges after 2026-12-15, move the record's `added` to the merge day and, if needed, `start` and the 2026-12-17 forecast pins later.
