@@ -506,6 +506,24 @@ def test_no_vehicle_jumps_when_feed_responses_take_uneven_times(base, browser):
         p.close()
 
 
+def test_no_vehicle_jumps_through_cancellations_and_a_skipped_stop(base, browser):
+    """Realistic on 2026-12-15 from 12:10 at 60 times for 30 s: route 3 trips are cancelled, so their buses
+    stay parked, and Epsilon Line trains pass Bridgehead without stopping. No vehicle jumps, and Fleet.check
+    finds nothing ahead, behind or too fast (specs/behaviors/disruption.md#cancellations)."""
+    p = Page(browser, f"{base}/?at=2026-12-15T12:10:00Z&speed=60")
+    try:
+        p.updates(2)
+        p.js(SAMPLER)
+        p.page.wait_for_timeout(30000)
+        w = p.js("window.__jumps")
+        assert w["frames"] > 30 and w["rail"] > 0
+        assert w["jumps"] == [], w["jumps"][:10]
+        assert w["ahead"] == 0 and w["behind"] == 0 and w["fast"] == 0, w
+        p.clean(base)
+    finally:
+        p.close()
+
+
 def test_the_island_is_empty_at_three_in_the_morning(base, browser):
     assert feed_count(base, WEEKDAY_0300) == 0
     p = Page(browser, f"{base}/?at={WEEKDAY_0300}")

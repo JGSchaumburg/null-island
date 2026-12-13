@@ -585,3 +585,24 @@ def test_feeds_decode_with_another_library(model, tmp_path):
     tu = decoded[str(paths["trip-updates"])]["entity"][0]["tripUpdate"]
     first = decode(paths["trip-updates"].read_bytes()).entity[0].trip_update
     assert len(tu["stopTimeUpdate"]) == len(first.stop_time_update)
+
+
+@pytest.mark.skipif("not config.getoption('--gtfs-rt-js')", reason="needs --gtfs-rt-js, node and npm")
+def test_cancellations_decode_with_another_library(model, tmp_path):
+    """The JavaScript bindings read a CANCELED trip and a SKIPPED stop as the Python bindings wrote them."""
+    subprocess.run(["npm", "install", "--prefix", str(tmp_path), "--no-save", "--silent",
+                    f"gtfs-realtime-bindings@{JS_VERSION}"], check=True)
+    (tmp_path / "decode.js").write_text(JS)
+    t = ts("2026-12-15T12:20:00")            # route 3 trips cancelled and Bridgehead skipped under realistic
+    path = tmp_path / "trip-updates.pb"
+    path.write_bytes(realtime.feed(model, "trip-updates", t, profiles.REALISTIC))
+    out = subprocess.run(["node", str(tmp_path / "decode.js"), str(path)], cwd=tmp_path,
+                         capture_output=True, text=True, check=True).stdout
+    js = {e["id"]: e["tripUpdate"] for e in json.loads(out)[str(path)]["entity"]}
+    py = {e.id: e.trip_update for e in decode(path.read_bytes()).entity}
+    assert list(js) == list(py)
+    cancelled = [k for k, u in js.items() if u["trip"].get("scheduleRelationship") == "CANCELED"]
+    assert cancelled and all("stopTimeUpdate" not in js[k] and "vehicle" not in js[k] for k in cancelled)
+    skipped = [s for u in js.values() for s in u.get("stopTimeUpdate", []) if s.get("scheduleRelationship") == "SKIPPED"]
+    assert skipped and all("arrival" not in s and "departure" not in s for s in skipped)
+    assert {s["stopId"] for s in skipped} == {"station/bridgehead/rail-r2"}
