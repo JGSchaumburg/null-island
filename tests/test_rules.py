@@ -176,6 +176,30 @@ def building_on_a_road(w):
                         "geometry": {"type": "Polygon", "coordinates": [ring]}})
 
 
+@breaks("M7")
+def part_of_no_building(w):
+    f = w.feature(MAP, "building-part/city-hall-tower-finial")
+    f["id"] = f["properties"]["id"] = "building-part/town-hall-finial"
+    w.add_feature(MAP, f)
+    w.remove_feature(MAP, "building-part/city-hall-tower-finial")
+
+
+@breaks("M7")
+def part_base_above_its_top(w):
+    w.edit_feature(MAP, "building-part/city-hall-tower-finial", lambda f: f["properties"].update(min_height=160))
+
+
+@breaks("M7")
+def part_colour_not_hex(w):
+    w.edit_feature(MAP, "building-part/city-hall-tower-dome",
+                   lambda f: f["properties"].update({"building:colour": "green"}))
+
+
+@breaks("M8")
+def stacked_parts_share_height(w):
+    w.edit_feature(MAP, "building-part/city-hall-tower-clock", lambda f: f["properties"].update(min_height=80))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -310,4 +334,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 34
+    assert len(validate.RULES) == 36
