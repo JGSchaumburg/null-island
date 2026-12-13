@@ -1,4 +1,4 @@
-# Disruption records: running-time delays, cancellations, detours and alerts
+# Disruption records: running-time delays, cancellations, detours, slowdowns, waits and alerts
 
 Most disruptions an analyst names are "this place, these hours, this much": a slow zone, a congested corridor, a notice to riders. Those are **records**, not code. Write one TOML file under `world/disruptions/`, run the checks, show the analyst. No spec of its own and no new module. The framework is in `specs/behaviors/disruption.md`. Read its sections on windows, running-time delays, cancellations, detours and service alerts before you write a record.
 
@@ -11,6 +11,7 @@ Write code (a new rule factor, the build steps in [build-steps.md](build-steps.m
 - A running-time delay
 - A cancellation or a closed stop
 - A detour
+- A slowdown or a wait on the streets
 - An alert
 - Checks
 - Show the analyst
@@ -26,6 +27,8 @@ Write code (a new rule factor, the build steps in [build-steps.md](build-steps.m
 | "Some trips do not run", "operator shortage", "we drop every tenth trip" | `cancellations` without `stops`, with a `rate` |
 | "The station is closed", "trains run through X", "skip that stop" | `cancellations` with `stops`, usually with an `end` |
 | "Detour", "the bus goes around", "street closed", "the stop is not served while they dig" | `detours`, with an attached `DETOUR` alert |
+| "Buses crawl along West 4th Avenue in the afternoon", "the downtown core is slow at rush hour" | `slowdowns`, on street segments (records only for now, below) |
+| "Buses sit at that corner for ages", "a long red", "a queue at the light" | `waits`, at intersections (records only for now, below) |
 
 ## The windows rule
 
@@ -150,6 +153,58 @@ Route 7's West 4th Avenue detour is the worked example: `world/disruptions/detou
 
 **What riders see at a temporary stop.** In TripUpdates, a `Stop` entity with its id, name and position (experimental in GTFS Realtime), the `ReplacementStop` that names it in the `TripModifications` entity, and a prediction at it in each trip's `modified_trip` update. The fallback update cannot name it, because it is not in the schedule: there the stops not served are `SKIPPED` and nothing more. In VehiclePositions a bus at the temporary stop is `IN_TRANSIT_TO` the `rejoin` stop, because a vehicle's `stop_id` must be in the schedule. Check it with `/gtfs-rt/trip-updates?at=<a moment in the window>Z&format=json`: look for the `stop` entity and the stop time update with its id.
 
+## A slowdown or a wait on the streets
+
+Bus traffic is inputs, never a simulation ([traffic](../../../../specs/behaviors/traffic.md)). A **slowdown** sets the speed of buses on chosen street segments. A **wait** holds buses at chosen intersections. A queue, a crowd or an incident is baked into a lower speed or a longer, more frequent wait for the hours it lasts. Rail and subway do not run on streets: their slow zones stay `delays` records.
+
+**What works today.** The records are read, windowed, picked by profiles and checked, and an attached alert reaches the Alerts feed. They do not move a bus yet: the timeline under traffic is plan `traffic-motion`. Tell the analyst so before they write one, and offer a `delays` record if they need lateness in the feed now. The typical day under `world/traffic/` is neutral: every street at 20 km/h, the bus speed, and no signals. It is world data, not a factor, and changing it rewrites the bus timetable, so it is not yours to change from this skill.
+
+**Names.** Places are street model ids, never coordinates. `null-island streets --route bus-7` lists a route's segments and the intersections it crosses. A segment id is `<road>/<from>/<to>`, such as `grid-x-4/grid-y+0/grid-y+1` (West 4th Avenue between two side streets). An intersection id is its roads joined by `--`, such as `grid-x-4--grid-y+1`. A street is a road slug, such as `grid-x-4`. An area is a district slug, such as `origin`: every segment whose midpoint, or every intersection whose point, is inside it.
+
+A slowdown, `world/disruptions/slowdowns/<id>.toml`:
+
+    added = "2027-01-04"
+    high_kmh = 14
+    id = "west-4th-pm-slowdown"
+    low_kmh = 11
+    name = "Afternoon traffic on West 4th Avenue"
+    periods = ["pm-peak"]
+    profiles = ["realistic"]
+    services = ["weekday"]
+    start = "2027-01-05"
+    streets = ["grid-x-4"]
+
+- Exactly one of `segments`, `streets` and `areas` (rule D17). It must cover a segment a bus route or a detour path runs on (rule D18), or it would do nothing.
+- `low_kmh` and `high_kmh`: the slowed speed, 5 to 100 km/h. Equal means fixed. Different means a keyed draw per trip, day, segment and pass, once the motion is built.
+- `frequency`: the share of passes slowed, 0 to 1. Leave it out to slow every pass.
+
+A wait, `world/disruptions/waits/<id>.toml`:
+
+    added = "2027-01-04"
+    frequency = 0.8
+    high_s = 75
+    id = "w4th-soo-pm-wait"
+    intersections = ["grid-x-4--grid-y-1"]
+    low_s = 30
+    name = "Long reds at West 4th Avenue and Soo Street"
+    periods = ["pm-peak"]
+    profiles = ["realistic"]
+    services = ["weekday"]
+    start = "2027-01-05"
+
+- Exactly one of `intersections`, `streets` and `areas` (rule D17). It must cover an intersection a bus crosses mid-trip (rule D18): a corner where a trip only starts or ends never holds a bus.
+- `frequency` (required): the share of passes held. `low_s` and `high_s`: how long, 0 to 300 s. A wait applies even where the typical day has no signal.
+
+**How a record wins.** A record replaces the typical speed or signal where it matches, for the passes it affects. Between two records of one kind, the more specific wins (`segments` or `intersections`, then `streets`, then `areas`), then the first id by bytes. `periods` select by the scheduled departure of the leg, as for delays. The windows rule above holds as for every record.
+
+**Check it before it affects anything.** Run, with the record's dates and period:
+
+    .venv/bin/null-island traffic --route bus-7 --period pm-peak --date 2027-01-05
+
+It prints every segment of the route with its speed and every intersection it crosses mid-trip with its wait, each with the record that decided it. Name a custom profile with `--profile <record id>` to see a record that joins no named profile yet. Read the lines back to the analyst in transit terms: "On West 4th Avenue between Soo Street and Equator Street, buses run 11 to 14 km/h on every afternoon peak pass, set by the slowdown."
+
+**Alerts.** Congestion is not news by default. If the analyst wants one, attach an `alerts` record: it informs every bus route that uses the record's segments or intersections, route only.
+
 ## An alert
 
 `world/disruptions/alerts/<id>.toml`. Attached to a record, it has no window of its own:
@@ -172,6 +227,8 @@ Route 7's West 4th Avenue detour is the worked example: `world/disruptions/detou
     npx -y gitsheets check delays world/disruptions/delays/<id>.toml --fix
     npx -y gitsheets check cancellations world/disruptions/cancellations/<id>.toml --fix
     npx -y gitsheets check detours world/disruptions/detours/<id>.toml --fix
+    npx -y gitsheets check slowdowns world/disruptions/slowdowns/<id>.toml --fix
+    npx -y gitsheets check waits world/disruptions/waits/<id>.toml --fix
     npx -y gitsheets check alerts world/disruptions/alerts/<id>.toml --fix
     .venv/bin/null-island validate
     .venv/bin/pytest
