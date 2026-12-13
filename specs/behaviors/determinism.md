@@ -67,7 +67,7 @@ The committed definitions are reported by `/version` ([endpoints](../api/endpoin
 |---|---|---|---|---|
 | `realistic` | `dwell-scatter` | defaults | 2026-12-13 | none |
 
-Disruption records join named profiles by their own `profiles` field and carry their own window ([effective windows](disruption.md#effective-windows)). Today `realistic` has five: `r1-slow-zone` (2026-12-14 to 2027-02-01) and `bus-7-west-congestion` (from 2026-12-14), `bus-3-operator-shortage` (from 2026-12-15) and `r2-bridgehead-closure` (2026-12-15 to 2026-12-19), and the detour `bus-7-east-4th-closure` (2026-12-16 to 2026-12-23), with four attached alerts.
+Disruption records join named profiles by their own `profiles` field and carry their own window ([effective windows](disruption.md#effective-windows)). Today `realistic` has six: `r1-slow-zone` (2026-12-14 to 2027-02-01) and `bus-7-west-congestion` (from 2026-12-14), `bus-3-operator-shortage` (from 2026-12-15) and `r2-bridgehead-closure` (2026-12-15 to 2026-12-19), and the detours `bus-7-east-4th-closure` (2026-12-16 to 2026-12-23) and `bus-7-west-4th-closure` (2027-01-04 to 2027-01-09, with a temporary stop), with five attached alerts.
 
 So every moment before service date 2026-12-13 gives the same bytes under `realistic` as under `baseline`. On service date 2026-12-13, VehiclePositions and TripUpdates under `realistic` are those of `dwell-scatter` alone.
 
