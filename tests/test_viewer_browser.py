@@ -157,6 +157,27 @@ def test_weekday_morning_draws_every_vehicle_in_the_feed(base, browser):
         p.close()
 
 
+def test_city_hall_is_drawn_by_its_parts_beside_the_station_label(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}#17/-0.0005/0.0009/-25/60")
+    try:
+        p.updates(1)
+        p.page.wait_for_timeout(1500)
+        drawn = p.js("[...new Set(window.__viewer.state.map.queryRenderedFeatures({layers: ['buildings-world']})"
+                     ".map((f) => f.properties.id))]")
+        assert "building/city-hall" not in drawn, "a building with parts is drawn by its parts alone"
+        assert len([i for i in drawn if i.startswith("building-part/city-hall-")]) >= 20
+        assert "building-part/city-hall-tower-dome" in drawn
+        colours = p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['buildings-world']})"
+                       ".map((f) => f.properties['building:colour'])")
+        assert len(set(colours)) >= 3
+        labels = p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['label-station']})"
+                      ".map((f) => f.properties.name)")
+        assert "City Hall" in labels
+        p.clean(base)
+    finally:
+        p.close()
+
+
 def test_vehicles_move_between_updates_at_a_multiple(base, browser):
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
     try:

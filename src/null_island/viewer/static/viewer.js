@@ -389,6 +389,14 @@ function networkSources(alignments, schedule) {
   return { lines: fc(lines), stations: fc(stations), busStops: fc(busStops) };
 }
 
+// The ids of base-map buildings drawn in parts: a part's slug is its building's slug, a hyphen and more
+// (specs/world/base-map.md#rules-per-kind).
+function withParts(world) {
+  const slugs = world.features.filter((f) => f.id.startsWith('building-part/')).map((f) => f.id.slice('building-part/'.length));
+  return world.features.filter((f) => f.id.startsWith('building/'))
+    .filter((f) => slugs.some((s) => s.startsWith(`${f.id.slice('building/'.length)}-`))).map((f) => f.id);
+}
+
 function style(world, alignments, buildings, schedule) {
   const kind = (k) => ['==', ['slice', ['get', 'id'], 0, k.length + 1], `${k}/`];
   const net = networkSources(alignments, schedule);
@@ -447,8 +455,12 @@ function style(world, alignments, buildings, schedule) {
       // Vehicles are drawn here by deck.gl, below the buildings.
       { id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12,
         paint: { 'fill-extrusion-color': COLOURS.building, 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.9 } },
-      { id: 'buildings-world', type: 'fill-extrusion', source: 'world', filter: kind('building'),
-        paint: { 'fill-extrusion-color': COLOURS.building, 'fill-extrusion-opacity': 0.9,
+      // Base-map buildings, one layer, solid: a building with parts is drawn by its parts alone, each from
+      // its min_height to its height, in its building:colour if it has one.
+      { id: 'buildings-world', type: 'fill-extrusion', source: 'world',
+        filter: ['any', kind('building-part'), ['all', kind('building'), ['!', ['in', ['get', 'id'], ['literal', withParts(world)]]]]],
+        paint: { 'fill-extrusion-color': ['coalesce', ['get', 'building:colour'], COLOURS.building], 'fill-extrusion-opacity': 1,
+          'fill-extrusion-base': ['to-number', ['coalesce', ['get', 'min_height'], 0]],
           'fill-extrusion-height': ['to-number', ['coalesce', ['get', 'height'], ['*', 3, ['to-number', ['get', 'building:levels']]]]] } },
       { id: 'label-road', type: 'symbol', source: 'world', minzoom: 15, filter: kind('road'),
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11 },
