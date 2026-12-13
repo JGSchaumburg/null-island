@@ -208,22 +208,29 @@ def test_vehicles_move_between_updates_at_a_multiple(base, browser):
 
 def test_the_motion_rule_holds_through_a_detour(base, browser):
     # Route 7 bus #2 runs its detour on East 6th Avenue from 10:01:33 to 10:09:01 on 2026-12-17. The viewer slides
-    # vehicles along their scheduled shapes until the disruption-viewer plan draws modified shapes, so it draws
-    # this bus on East 4th Avenue, up to about 400 m from its feed position. The motion rule still holds: every
-    # vehicle on its shape, never ahead of its newest update, never back, never too fast.
+    # it along its detour's modified shape, read from the trip updates feed, so it is drawn on the street it is
+    # reported on. The motion rule holds: every vehicle on its shape, never ahead of its newest update, never back,
+    # never too fast, and no jump as the bus leaves its route and rejoins it.
+    modified = modified_shape(base, DETOUR_MOMENT)
     p = Page(browser, f"{base}/?at=2026-12-17T10:01:00Z&speed=20")
     try:
         p.updates(3)
         p.js("window.__viewer.state.fleet.check(performance.now())")
-        seen = 0
+        p.js(SAMPLER)
+        seen, off = 0, 0.0
         for _ in range(12):
             p.page.wait_for_timeout(500)
             check = p.js("window.__viewer.state.fleet.check(performance.now())")
             assert check["aheadOfLatestUpdate"] == 0 and check["behindPreviousDrawn"] == 0
             assert check["fasterThanBound"] == 0 and check["maxOffShapeM"] < 0.5
-            seen += p.js("window.__viewer.state.fleet.snapshot().filter((v) => v.id === 'route/bus-7/weekday/2'"
-                         " && v.trip === 'route/bus-7/weekday/0/094500').length")
+            bus = p.js("window.__viewer.state.fleet.snapshot().filter((v) => v.id === 'route/bus-7/weekday/2'"
+                       " && v.trip === 'route/bus-7/weekday/0/094500')")
+            seen += len(bus)
+            off = max([off] + [distance_to_line(modified, b["lon"], b["lat"]) for b in bus])
         assert seen == 12
+        assert off < 2, f"the detoured bus was drawn {off:.1f} m off its detour"
+        w = p.js("window.__jumps")
+        assert w["jumps"] == [] and w["ahead"] == 0 and w["behind"] == 0 and w["fast"] == 0, w
         p.clean(base)
     finally:
         p.close()
@@ -320,7 +327,7 @@ def test_a_train_finishes_its_trip_before_it_takes_the_next(base, browser):
 # The bound is computed from the feed alone, not from the Fleet: for each vehicle, the fastest it travels
 # along its shape between two consecutive snapshots (into the terminal on its old trip's shape when its trip
 # changes in place), times twice the page's speed (specs/screens/map-viewer.md, the bound).
-DRIVE = """async ([events, stepMs, tailMs]) => {
+DRIVE = """async ([events, stepMs, tailMs, withDetours]) => {
   const sch = window.__viewer.state.schedule;
   const feeds = [];
   for (const [at, arrival] of events) {
@@ -348,7 +355,7 @@ DRIVE = """async ([events, stepMs, tailMs]) => {
       feedAt.set(id, { trip, shape, s, t });
     }
   }
-  const f = new Fleet(sch);
+  const f = new Fleet(sch, SPEED, withDetours ? window.__viewer.state.disruptions : null);
   const out = { samples: 0, overBound: [], backward: [], maxOffM: 0, changes: [], drawnTimes: [], timeBackward: 0 };
   let k = 0, prev = new Map(), prevD = -Infinity;
   const end = feeds[feeds.length - 1][1] + tailMs;
@@ -546,6 +553,530 @@ def test_no_vehicle_jumps_through_cancellations_and_a_skipped_stop(base, browser
     finally:
         p.close()
 
+
+# Disruptions in the viewer (specs/screens/map-viewer.md#disruptions), under `realistic`, the default profile.
+
+DETOUR_MOMENT = "2026-12-17T10:05:00Z"        # route 7 detoured, route 3 trips cancelled, Bridgehead closed
+CANCEL_MOMENT = "2026-12-15T12:20:00Z"        # route 3 trips cancelled, Bridgehead closed
+EVENING_MOMENT = "2026-12-14T22:00:00Z"       # after the slow zone's evening window: no alert in force
+SLOW_ZONE_MOMENT = "2026-12-14T17:00:00Z"     # a weekday peak inside the R1 slow zone
+DETOUR_ID = "bus-7-east-4th-closure/0"
+DETOUR_ALERT = "bus-7-east-4th-closure-alert"
+DETOUR_BUS, DETOUR_TRIP = "route/bus-7/weekday/2", "route/bus-7/weekday/0/094500"
+
+
+def feed_json(base, kind, at, prefix=""):
+    with urllib.request.urlopen(f"{base}{prefix}/gtfs-rt/{kind}?at={at}&format=json", timeout=30) as r:
+        return json.load(r)
+
+
+def decode_polyline(text, precision=5):
+    """Google's polyline algorithm, written apart from the viewer's, to check it: [(lon, lat), ...]."""
+    out, i, lat, lon, factor = [], 0, 0, 0, 10 ** precision
+    while i < len(text):
+        deltas = []
+        for _ in range(2):
+            shift = result = 0
+            while True:
+                b = ord(text[i]) - 63
+                i += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            deltas.append(~(result >> 1) if result & 1 else result >> 1)
+        lat += deltas[0]
+        lon += deltas[1]
+        out.append((lon / factor, lat / factor))
+    return out
+
+
+def modified_shape(base, at):
+    """The route 7 detour's modified shape, from the Shape entity of the trip updates feed at `at`."""
+    shapes = [e["shape"] for e in feed_json(base, "trip-updates", at).get("entity", []) if "shape" in e]
+    assert len(shapes) == 1, shapes
+    return decode_polyline(shapes[0]["encoded_polyline"])
+
+
+def distance_to_line(points, lon, lat):
+    """Metres from (lon, lat) to a polyline, by the distance rule (planar, 111,320 m per degree)."""
+    best = math.inf
+    px, py = lon * 111320, lat * 111320
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        ax, ay, bx, by = x0 * 111320, y0 * 111320, x1 * 111320, y1 * 111320
+        dx, dy = bx - ax, by - ay
+        len2 = dx * dx + dy * dy
+        t = 0 if len2 == 0 else min(1, max(0, ((px - ax) * dx + (py - ay) * dy) / len2))
+        best = min(best, math.hypot(ax + dx * t - px, ay + dy * t - py))
+    return best
+
+
+def badge(p):
+    """The alerts badge: its count, whether it shows, and the control's accessible name."""
+    return p.js("""(() => { const c = document.getElementById('alerts-count'), b = document.getElementById('alerts-toggle');
+                  return { n: window.__viewer.alerts.count, text: c.textContent, shown: getComputedStyle(c).visibility === 'visible',
+                           label: b.getAttribute('aria-label'), width: b.getBoundingClientRect().width }; })()""")
+
+
+def ready(p):
+    """Wait until the first poll has drawn, with its trip updates and alerts read."""
+    p.updates(1)
+    p.page.wait_for_function("window.__viewer.alerts && window.__viewer.drawn !== undefined", timeout=60000)
+
+
+# A fresh Fleet driven with real snapshots of the positions feed arriving at given real times, with or without
+# the page's disruptions (so with or without detour shapes), sampled every `stepMs`. For one vehicle it measures
+# how far the drawn position is from the feed's: at each update, when the drawn time reaches it, from that
+# update's reported position; between updates, from the detour's modified shape, the street the feed has it on.
+# `toggle` takes the disruptions away for the updates whose indexes it lists: a detour read late, or taken out.
+DETOUR_DRIVE = """async ([events, speed, stepMs, withDetours, vehicle, trip, shapePts, toggle]) => {
+  const st = window.__viewer.state;
+  const feeds = [];
+  for (const [at, arrival] of events) {
+    const r = await fetch(`/gtfs-rt/vehicle-positions?at=${at}`);
+    feeds.push([FeedMessage.toObject(FeedMessage.decode(new Uint8Array(await r.arrayBuffer())),
+                                     { longs: Number, enums: String, defaults: false }), arrival]);
+  }
+  const street = makeShape(shapePts);
+  const f = new Fleet(st.schedule, speed, withDetours ? st.disruptions : null);
+  const out = { atUpdate: 0, between: 0, samples: 0, onTrip: 0, ahead: 0, behind: 0, fast: 0, offShape: 0, jumps: [] };
+  const pos = () => { const i = f.list.findIndex((v) => v.id === vehicle); return i < 0 ? null
+    : { trip: f.list[i].trip.id, lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], vp: f.list[i].vp }; };
+  let k = 0, last = null;
+  const end = feeds[feeds.length - 1][1] + 2000;
+  for (let now = feeds[0][1]; now <= end; now += stepMs) {
+    while (k < feeds.length && feeds[k][1] <= now) {
+      if (toggle) f.paths = toggle.includes(k) ? null : st.disruptions;
+      f.ingest(feeds[k][0], feeds[k][1]);
+      // Where the vehicle is drawn when the drawn time reaches this update, against where the feed reports it.
+      f.interpolate(feeds[k][1] + 1e9);
+      const at = pos();
+      if (at && at.trip === trip) {
+        const d = Math.hypot(at.lon - at.vp.position.longitude, at.lat - at.vp.position.latitude) * 111320;
+        out.atUpdate = Math.max(out.atUpdate, d);
+      }
+      k++;
+    }
+    const c = f.check(now);
+    out.ahead += c.aheadOfLatestUpdate; out.behind += c.behindPreviousDrawn; out.fast += c.fasterThanBound;
+    out.offShape = Math.max(out.offShape, c.maxOffShapeM);
+    const at = pos();
+    if (at && at.trip === trip) {
+      out.onTrip++;
+      out.between = Math.max(out.between, distanceToShape(street, at.lon, at.lat));
+      if (last && last.trip === trip) {
+        const moved = Math.hypot(at.lon - last.lon, at.lat - last.lat) * 111320;
+        // A bus at 15 m/s, drawn at most twice as fast as the feed moves it, at the page's speed.
+        if (moved > 2 * 15 * speed * stepMs / 1000) out.jumps.push({ now, moved });
+      }
+    }
+    last = at;
+    out.samples++;
+  }
+  return out;
+}"""
+
+
+def detour_events(first_s, last_s, every_s):
+    """Snapshots of 2026-12-17 every `every_s` simulated seconds, one a real second apart, as the page polls."""
+    events, now = [], 1000.0
+    for t in range(first_s, last_s + 1, every_s):
+        events.append([f"2026-12-17T{t // 3600:02d}:{t // 60 % 60:02d}:{t % 60:02d}Z", now])
+        now += 1000
+    return events
+
+
+@pytest.mark.parametrize("speed, every_s", [(10, 10), (60, 60)])
+def test_a_detoured_bus_is_drawn_where_the_feed_puts_it(base, browser, speed, every_s):
+    """Route 7 bus #2 through its detour, 09:59 to 10:11, as the page draws it at 10 and at 60 times. Drawn on its
+    scheduled shape it is about 400 m from its feed position on East 6th Avenue; drawn on its detour's modified
+    shape it is within the polyline's rounding (specs/screens/map-viewer.md#vehicles, a trip's shape)."""
+    street = modified_shape(base, DETOUR_MOMENT)
+    events = detour_events(9 * 3600 + 59 * 60, 10 * 3600 + 11 * 60, every_s)
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}")
+    try:
+        ready(p)
+        args = [events, speed, 20, True, DETOUR_BUS, DETOUR_TRIP, street, None]
+        after = p.page.evaluate(DETOUR_DRIVE, args)
+        before = p.page.evaluate(DETOUR_DRIVE, args[:3] + [False] + args[4:])
+        print(f"\n{speed}x: drawn against feed position at updates {before['atUpdate']:.1f} m before, "
+              f"{after['atUpdate']:.2f} m after; from the detour street between updates {before['between']:.1f} m "
+              f"before, {after['between']:.2f} m after; {after['samples']} samples")
+        assert before["atUpdate"] > 300, "the scheduled shape should be far from the detour"
+        assert after["onTrip"] > 100
+        assert after["atUpdate"] < 1.5 and after["between"] < 1.5
+        assert after["jumps"] == [], after["jumps"][:5]
+        assert after["ahead"] == 0 and after["behind"] == 0 and after["fast"] == 0 and after["offShape"] < 0.5, after
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_detour_read_late_or_taken_out_never_makes_a_bus_jump(base, browser):
+    """The detour's shape missing from the first three updates (read late: the bus is still before the point where
+    it leaves its route) and from the last three (taken out: it has rejoined): the bus carries on from where it is
+    drawn, with no jump, and is on its detour in between (specs/screens/map-viewer.md#vehicles)."""
+    street = modified_shape(base, DETOUR_MOMENT)
+    events = detour_events(9 * 3600 + 59 * 60, 10 * 3600 + 13 * 60, 60)
+    n = len(events)
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}")
+    try:
+        ready(p)
+        out = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, True, DETOUR_BUS, DETOUR_TRIP, street, [0, 1, 2, n - 3, n - 2, n - 1]])
+        assert out["onTrip"] > 100 and out["jumps"] == [], out["jumps"][:5]
+        assert out["between"] < 1.5, out
+        assert out["ahead"] == 0 and out["behind"] == 0 and out["fast"] == 0 and out["offShape"] < 0.5, out
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_detour_is_drawn_from_its_first_service_date(base, browser):
+    """Across midnight into 2026-12-16, the detour's first service date: paused at 23:59 there is no detour line
+    and no closed stretch; a step to 00:00 draws them and marks its stops not served; a step back takes them away.
+    Played at 60 times across the edge, the route 7 bus still on its 2026-12-15 trip stays on its scheduled shape
+    and nothing jumps."""
+    p = Page(browser, f"{base}/?at=2026-12-15T23:59:00Z&resume=60")
+    try:
+        ready(p)
+        settle(p)
+        assert p.js("window.__viewer.drawn.detours") == []
+        assert p.js("window.__viewer.drawn.closed") == 0
+        p.page.click("#step-forward")
+        settle(p)
+        p.page.wait_for_function(f"window.__viewer.drawn.detours.includes('{DETOUR_ID}')", timeout=10000)
+        assert {"stop/bus-0090", "stop/bus-0091"} <= set(p.js("window.__viewer.drawn.notServed"))
+        assert p.js("window.__viewer.drawn.closed") == 1
+        p.page.click("#step-back")
+        settle(p)
+        p.page.wait_for_function("window.__viewer.drawn.detours.length === 0", timeout=10000)
+        p.clean(base)
+    finally:
+        p.close()
+    # Played at 60 times across the edge, replayed one update a simulated minute with the detours of 2026-12-16
+    # read: nothing jumps, and the route 7 bus still on its 2026-12-15 trip stays on its scheduled shape.
+    p = Page(browser, f"{base}/?at=2026-12-16T00:01:00Z&speed=60")
+    try:
+        ready(p)
+        assert p.js("window.__viewer.drawn.detours") == [DETOUR_ID]
+        events = [[f"2026-12-{15 + (m >= 3):02d}T{(23 if m < 3 else 0):02d}:{(57 + m) % 60:02d}:00Z", 1000.0 * (m + 1)]
+                  for m in range(9)]
+        out = p.page.evaluate(DRIVE, [events, 20, 2000, True])
+        assert_motion_rule(out)
+        late = p.js("window.__viewer.state.fleet.list.filter((v) => v.trip.id.startsWith('route/bus-7/'))"
+                    ".map((v) => [v.vp.trip.startDate, v.shape === window.__viewer.state.schedule.shapes.get(v.trip.shape)])")
+        assert late and all(on_sched for date, on_sched in late if date == "20261215"), late
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def epoch_of(at):
+    return int(datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp())
+
+
+@pytest.mark.parametrize("at, prefix, expected", [
+    (DETOUR_MOMENT, "", ["bus-3-operator-shortage-alert", DETOUR_ALERT, "r2-bridgehead-closure-alert"]),
+    (CANCEL_MOMENT, "", ["bus-3-operator-shortage-alert", "r2-bridgehead-closure-alert"]),
+    (EVENING_MOMENT, "", []),
+    (SLOW_ZONE_MOMENT, "", ["r1-slow-zone-alert"]),
+    (DETOUR_MOMENT, "/p/baseline", []),
+])
+def test_the_alerts_badge_counts_the_alerts_in_force(base, browser, at, prefix, expected):
+    """The badge counts the alerts in force at the drawn time, from their active periods, not every alert the
+    feed lists: at 22:00 the slow zone alert is in the feed for the next peak but not in force."""
+    listed = [e["id"] for e in feed_json(base, "alerts", at, prefix).get("entity", [])]
+    p = Page(browser, f"{base}{prefix}/?at={at}")
+    try:
+        ready(p)
+        b = badge(p)
+        assert p.js("window.__viewer.alerts.ids") == expected
+        assert b["n"] == len(expected) and b["shown"] == bool(expected)
+        assert b["label"] == (f"Alerts, {len(expected)} in force" if expected else "Alerts, none in force")
+        if prefix:
+            assert listed == [] and p.js("window.__viewer.drawn.detours") == [] and p.js("window.__viewer.drawn.notServed") == []
+            p.page.click("#alerts-toggle")
+            assert p.js("document.getElementById('alerts').textContent") == "No alerts in force at this time."
+        if at == EVENING_MOMENT:
+            assert "r1-slow-zone-alert" in listed
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_alerts_list_reads_the_real_alerts(base, browser):
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}")
+    try:
+        ready(p)
+        toggle = p.page.locator("#alerts-toggle")
+        assert toggle.get_attribute("aria-expanded") == "false"
+        toggle.click()
+        assert toggle.get_attribute("aria-expanded") == "true"
+        items = p.js("[...document.querySelectorAll('#alerts li.alert')].map((li) => ({ id: li.dataset.id,"
+                     " text: li.innerText, chips: [...li.querySelectorAll('.alert-head .badge')].map((c) => c.textContent) }))")
+        assert [i["id"] for i in items] == ["bus-3-operator-shortage-alert", DETOUR_ALERT, "r2-bridgehead-closure-alert"]
+        bus3, detour, closure = (i["text"] for i in items)
+        assert "Route 3 South Shore: some weekday midday trips are cancelled" in bus3
+        assert "Reduced service · Other cause" in bus3
+        assert "Thu 2026-12-17 09:30 to 15:30 UTC" in bus3
+        assert "Route 3: 1 trip cancelled now, 1 more in the next hour" in bus3
+        assert "Route 7: detour via East 6th Avenue from 16 to 22 December" in detour
+        assert "Detour · Construction" in detour
+        assert "Wed 2026-12-16 00:00 to Wed 2026-12-23 01:00 UTC" in detour
+        assert "Water main work closes East 4th Avenue" in detour
+        assert "No service · " in closure and "Bridgehead" in closure
+        assert [i["chips"] for i in items] == [["3"], ["7"], ["R2"]]
+        assert set(p.js("window.__viewer.drawn.notServed")) == {"stop/bus-0090", "stop/bus-0091", "station/bridgehead"}
+        # The list is read by keyboard: Tab reaches each Show on map button.
+        p.page.focus("#alerts-toggle")
+        reached = []
+        for _ in range(6):
+            p.page.keyboard.press("Tab")
+            reached.append(p.js("document.activeElement.dataset.alert || document.activeElement.id"))
+        assert [r for r in reached if r and r.endswith("-alert")][:3] == [i["id"] for i in items]
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_stepping_across_an_alerts_start_changes_the_badge(base, browser):
+    """Paused at 06:59 on 2026-12-17, one step at 60 times reaches 07:00, when the R1 slow zone alert's morning
+    window starts: the badge goes from 2 to 3 without moving anything around it."""
+    p = Page(browser, f"{base}/?at=2026-12-17T06:59:00Z&resume=60")
+    try:
+        ready(p)
+        settle(p)
+        before = badge(p)
+        row = p.js("[...document.querySelectorAll('#panel .buttons')[0].children].map((b) => b.getBoundingClientRect().left)")
+        transport = p.js("document.getElementById('transport').getBoundingClientRect().top")
+        assert before["n"] == 2 and "r1-slow-zone-alert" not in p.js("window.__viewer.alerts.ids")
+        p.page.click("#step-forward")
+        settle(p)
+        p.page.wait_for_function("window.__viewer.alerts.count === 3", timeout=5000)
+        after = badge(p)
+        assert after["text"] == "3" and after["width"] == before["width"]
+        assert p.js("[...document.querySelectorAll('#panel .buttons')[0].children].map((b) => b.getBoundingClientRect().left)") == row
+        assert p.js("document.getElementById('transport').getBoundingClientRect().top") == transport
+        p.page.click("#step-back")
+        settle(p)
+        p.page.wait_for_function("window.__viewer.alerts.count === 2", timeout=5000)
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_show_on_map_highlights_the_detour_and_fits_the_camera(base, browser):
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}#13/0.03/-0.03/0/50")
+    try:
+        ready(p)
+        p.page.click("#alerts-toggle")
+        button = p.page.locator(f'.show-on-map[data-alert="{DETOUR_ALERT}"]')
+        button.click()
+        p.page.wait_for_function("!window.__viewer.state.map.isMoving()", timeout=10000)
+        p.page.wait_for_timeout(300)
+        assert p.page.locator(f'.show-on-map[data-alert="{DETOUR_ALERT}"]').get_attribute("aria-pressed") == "true"
+        assert p.js("window.__viewer.drawn.highlight") == DETOUR_ALERT
+        assert p.js("JSON.stringify(window.__viewer.state.map.getFilter('route-highlight-halo'))").count("route/bus-7") == 1
+        assert p.js("window.__viewer.drawn.highlightDetours") == [DETOUR_ID]
+        hl = p.js("window.__viewer.drawn.highlightStops")
+        assert set(hl) == {"stop/bus-0090", "stop/bus-0091"}
+        # The camera is on route 7 and its detour: every point of the detour is on screen, clear of the panel.
+        on = p.js("""(() => { const st = window.__viewer.state, m = st.map, d = st.disruptions.detours[0];
+                      const panel = document.getElementById('panel').getBoundingClientRect();
+                      return d.split.path.every(([lon, lat]) => { const q = m.project([lon, lat]);
+                        return q.x > panel.right && q.x < innerWidth && q.y > 0 && q.y < innerHeight; }); })()""")
+        assert on
+        assert p.js("window.__viewer.state.map.getPitch()") == pytest.approx(50, abs=0.5)
+        assert p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['detour-path']}).length") > 0
+        assert p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['detour-closed']}).length") > 0
+        assert p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['not-served']}).length") >= 2
+        # Pressed again, the highlight goes.
+        p.page.locator(f'.show-on-map[data-alert="{DETOUR_ALERT}"]').click()
+        p.page.wait_for_function("window.__viewer.drawn.highlight === null", timeout=5000)
+        assert p.js("JSON.stringify(window.__viewer.state.map.getFilter('route-highlight-halo'))").count("route/") == 0
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_cancelled_trips_are_counted_in_the_alerts_list(base, browser):
+    """At 12:20 on 2026-12-15 the trip updates feed lists four cancelled route 3 trips: the 12:15, which would be
+    running now, and three that would start within the hour. No vehicle is drawn for any of them."""
+    tu = feed_json(base, "trip-updates", CANCEL_MOMENT)
+    cancelled = [e["trip_update"]["trip"] for e in tu["entity"]
+                 if e.get("trip_update", {}).get("trip", {}).get("schedule_relationship") == "CANCELED"]
+    t = epoch_of(CANCEL_MOMENT)
+    start = lambda c: epoch_of(f"{c['start_date'][:4]}-{c['start_date'][4:6]}-{c['start_date'][6:]}T{c['start_time']}Z")
+    now = len([c for c in cancelled if start(c) <= t])
+    soon = len([c for c in cancelled if t < start(c) <= t + 3600])
+    assert (now, soon) == (1, 3)
+    p = Page(browser, f"{base}/?at={CANCEL_MOMENT}")
+    try:
+        ready(p)
+        assert p.js("window.__viewer.alerts.cancelled") == {"route/bus-3": [1, 3]}
+        p.page.click("#alerts-toggle")
+        text = p.js("document.querySelector('#alerts li[data-id=\"bus-3-operator-shortage-alert\"] .alert-cancel').textContent")
+        assert text == "Route 3: 1 trip cancelled now, 3 more in the next hour"
+        drawn = set(p.js("window.__viewer.state.fleet.list.map((v) => v.trip.id)"))
+        assert not drawn & {c["trip_id"] for c in cancelled}
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def click_vehicle(p, vehicle):
+    """Bring the camera over a vehicle, top down, and click it."""
+    p.js(f"""(() => {{ const f = window.__viewer.state.fleet, i = f.list.findIndex((v) => v.id === '{vehicle}');
+              window.__viewer.state.map.jumpTo({{ center: [f.positions[i * 2], f.positions[i * 2 + 1]], zoom: 17, pitch: 0, bearing: 0 }}); }})()""")
+    p.page.wait_for_timeout(500)
+    x, y = p.js(f"""(() => {{ const f = window.__viewer.state.fleet, m = window.__viewer.state.map;
+                    f.interpolate(performance.now()); const i = f.list.findIndex((v) => v.id === '{vehicle}');
+                    const q = m.project([f.positions[i * 2], f.positions[i * 2 + 1]]); return [q.x, q.y]; }})()""")
+    p.page.mouse.click(x, y)
+    p.page.wait_for_function(f"window.__viewer.card === '{vehicle}'", timeout=5000)
+    return p.js("document.getElementById('details-body').innerText")
+
+
+def test_a_vehicle_card_says_how_late_it_is(base, browser):
+    """At 22:00 on 2026-12-14 a Headway Line train is running late by its trip update's delay; the card says so in
+    plain words. At the detour moment the route 7 bus on East 6th Avenue says it is detoured, with its delay on the
+    detour's timetable from the modified trip's update."""
+    tu = feed_json(base, "trip-updates", EVENING_MOMENT)
+    late = [e["trip_update"] for e in tu["entity"] if "trip_update" in e and "vehicle" in e["trip_update"]
+            and e["trip_update"]["trip"].get("route_id") == "line/rail-r1" and e["trip_update"].get("delay", 0) > 0]
+    assert late, "no Headway Line train is late at this moment"
+    train, delay = late[0]["vehicle"]["id"], late[0]["delay"]
+    expected = f"{delay} s late" if delay < 60 else f"{round(delay / 60)} min late"
+    p = Page(browser, f"{base}/?at={EVENING_MOMENT}")
+    try:
+        ready(p)
+        card = click_vehicle(p, train)
+        assert expected.capitalize() in card, card
+        assert "Headway Line" in card and "To " in card and ("In transit to" in card or "Stopped at" in card)
+        box = p.js("(() => { const r = document.getElementById('details').getBoundingClientRect(),"
+                   " t = document.getElementById('transport').getBoundingClientRect();"
+                   " return [r.top, r.left, r.bottom, r.right, t.bottom, t.right]; })()")
+        assert box[2] <= 700 and (box[0] >= box[4] or box[1] >= box[5]), "the card covers the time controls"
+        p.page.click("#details-close")
+        assert p.js("document.getElementById('details').hidden")
+        p.clean(base)
+    finally:
+        p.close()
+    modified = [e["trip_update"] for e in feed_json(base, "trip-updates", DETOUR_MOMENT)["entity"]
+                if e.get("trip_update", {}).get("trip", {}).get("modified_trip", {}).get("affected_trip_id") == DETOUR_TRIP]
+    assert len(modified) == 1
+    d = modified[0]["delay"]
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}")
+    try:
+        ready(p)
+        card = click_vehicle(p, DETOUR_BUS)
+        assert "Detoured: Route 7: detour via East 6th Avenue" in card
+        words = "On time" if d == 0 else f"{d} s late" if 0 < d < 60 else f"{round(d / 60)} min late"
+        assert f"{words} on the detour timetable" in card, card
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_pause_and_copy_link_reopen_the_same_disruptions(base, browser):
+    p = Page(browser, f"{base}/?at=2026-12-17T10:04:00Z&speed=60", permissions=["clipboard-read", "clipboard-write"])
+    try:
+        p.updates(3)
+        p.page.click("#play-pause")
+        settle(p)
+        p.page.wait_for_timeout(300)
+        state = p.js("({ alerts: window.__viewer.alerts, drawn: window.__viewer.drawn })")
+        assert state["alerts"]["count"] == 3 and state["drawn"]["detours"] == [DETOUR_ID]
+        p.page.click("#copy-link")
+        p.page.wait_for_function("document.getElementById('flash').textContent === 'Link copied'")
+        link = p.js("navigator.clipboard.readText()")
+        q = Page(browser, link)
+        try:
+            ready(q)
+            settle(q)
+            q.page.wait_for_timeout(300)
+            again = q.js("({ alerts: window.__viewer.alerts, drawn: window.__viewer.drawn })")
+            assert again == state
+            assert badge(q)["text"] == "3"
+            # Every detoured bus is drawn on its detour's shape, as in the page the link came from.
+            street = modified_shape(base, DETOUR_MOMENT)
+            buses = q.js("(() => { const f = window.__viewer.state.fleet, D = window.__viewer.state.disruptions;"
+                         " f.interpolate(performance.now()); return f.list.map((v, i) => [v.shape === D.shapeFor(v.vp.trip.tripId,"
+                         " v.vp.trip.startDate), f.positions[i * 2], f.positions[i * 2 + 1]]).filter((x) => x[0]); })()")
+            assert buses and all(distance_to_line(street, lon, lat) < 1.5 for _, lon, lat in buses), buses
+            q.clean(base)
+        finally:
+            q.close()
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_failed_trip_updates_or_alerts_read_leaves_motion_intact(base, browser):
+    """Trip updates refused for a while at 60 times: the vehicles keep moving by the motion rule, the detour stays
+    drawn from the last read, and the status line says the trip updates were not read until a read succeeds.
+    Alerts refused from the start: the badge stays empty and the status line says so, until they are read."""
+    p = Page(browser, f"{base}/?at=2026-12-17T10:02:00Z&speed=60")
+    try:
+        p.updates(2)
+        p.page.route("**/gtfs-rt/trip-updates*", lambda route: route.fulfill(status=503, body="{}"))
+        p.page.wait_for_function("document.getElementById('status').textContent.includes('Trip updates not read')",
+                                 timeout=20000)
+        p.js("window.__viewer.state.fleet.check(performance.now())")
+        p.js(SAMPLER)
+        updates = p.js("window.__viewer.updates")
+        p.updates(updates + 4)
+        w = p.js("window.__jumps")
+        assert w["frames"] > 5 and w["jumps"] == [] and w["ahead"] == 0 and w["behind"] == 0 and w["fast"] == 0, w
+        assert p.js("window.__viewer.drawn.detours") == [DETOUR_ID]
+        assert p.js("getComputedStyle(document.querySelector('#status .warn')).color") == "rgb(161, 20, 10)"
+        p.page.unroute("**/gtfs-rt/trip-updates*")
+        p.page.wait_for_function("!document.getElementById('status').textContent.includes('not read')", timeout=20000)
+        assert p.js("window.__viewer.errors") == []
+    finally:
+        p.close()
+    p = Page.__new__(Page)
+    p.page = browser.new_page(viewport={"width": 1024, "height": 700}, device_scale_factor=1)
+    p.errors, p.requests = [], []
+    p.page.on("pageerror", lambda e: p.errors.append(str(e)))
+    try:
+        p.page.route("**/gtfs-rt/alerts*", lambda route: route.fulfill(status=503, body="{}"))
+        p.page.goto(f"{base}/?at={DETOUR_MOMENT}&speed=10")
+        p.page.wait_for_function("window.__viewer.updates >= 2", timeout=120000)
+        assert "Alerts not read" in p.js("document.getElementById('status').textContent")
+        # No alert is known; the route 3 trips cancelled are still counted, in an entry of their own.
+        assert p.js("window.__viewer.alerts.ids") == ["cancelled-trips"] and p.js("window.__viewer.state.fleet.list.length") > 0
+        p.page.unroute("**/gtfs-rt/alerts*")
+        p.page.wait_for_function("window.__viewer.alerts.count === 3", timeout=20000)
+        assert "not read" not in p.js("document.getElementById('status').textContent")
+        assert p.errors == [] and p.js("window.__viewer.errors") == []
+    finally:
+        p.page.close()
+
+
+def test_the_alerts_list_fits_a_phone(base, browser):
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}", width=390, height=844, has_touch=True, is_mobile=True)
+    try:
+        ready(p)
+        p.page.tap("#alerts-toggle")
+        assert not p.js("document.getElementById('alerts').hidden")
+        row = p.js("[...document.querySelectorAll('#panel > .buttons > button')].map((b) => {"
+                   " const r = b.getBoundingClientRect(); return [b.id, r.top, r.bottom, r.right]; })")
+        assert len({round(r[1]) for r in row}) == 1, f"the buttons wrap: {row}"
+        assert all(r[2] - r[1] >= 40 for r in row), row
+        panel = p.js("(() => { const r = document.getElementById('panel').getBoundingClientRect(),"
+                     " n = document.getElementById('note').getBoundingClientRect(); return [r.left, r.right, r.bottom, n.top]; })()")
+        assert panel[0] >= 0 and panel[1] <= 390 and panel[2] <= panel[3], panel
+        assert all(r[3] <= panel[1] for r in row)
+        shows = p.js("[...document.querySelectorAll('.show-on-map')].map((b) => b.getBoundingClientRect().height)")
+        assert len(shows) == 3 and all(h >= 40 for h in shows), shows
+        # The list scrolls inside the panel to its last entry, and a tap on Show on map highlights the alert.
+        p.js("document.querySelector('.show-on-map[data-alert=\"r2-bridgehead-closure-alert\"]').scrollIntoView()")
+        p.page.tap('.show-on-map[data-alert="r2-bridgehead-closure-alert"]')
+        p.page.wait_for_function("window.__viewer.drawn.highlight === 'r2-bridgehead-closure-alert'", timeout=5000)
+        p.clean(base)
+    finally:
+        p.close()
 
 def test_the_island_is_empty_at_three_in_the_morning(base, browser):
     assert feed_count(base, WEEKDAY_0300) == 0
@@ -879,6 +1410,81 @@ def test_the_time_bar_fits_a_phone(base, browser):
         assert p.js("window.__viewer.time.playing") is False
         p.page.tap("#play-pause")
         assert p.js("window.__viewer.time.playing") is True
+        p.clean(base)
+    finally:
+        p.close()
+
+
+TEMP_MOMENT = "2027-01-06T10:05:00Z"   # route 7 detoured via West 5th Avenue, with a temporary stop
+TEMP_STOP = "temporary/bus-7-west-4th-closure/west-5th-at-equator"
+TEMP_NAME = "Temporary stop: West 5th Avenue at Equator Street"
+WEST_DETOUR_ID = "bus-7-west-4th-closure/0"
+
+
+def test_a_temporary_stop_is_drawn_only_while_its_detour_is(base, browser):
+    """Route 7's West 5th Avenue detour runs from 2027-01-04. Paused at 23:59 the day before there is no temporary
+    stop; a step to 00:00 draws it, from the trip updates feed's Stop entity, with an amber T, and its name shows on
+    hover and in the detour's alert entry. A step back takes it away."""
+    p = Page(browser, f"{base}/?at=2027-01-03T23:59:00Z&resume=60")
+    try:
+        ready(p)
+        settle(p)
+        assert p.js("window.__viewer.drawn.temporary") == []
+        p.page.click("#step-forward")
+        settle(p)
+        p.page.wait_for_function(f"window.__viewer.drawn.temporary.includes('{TEMP_STOP}')", timeout=10000)
+        assert p.js("window.__viewer.drawn.detours") == [WEST_DETOUR_ID]
+        p.page.click("#alerts-toggle")
+        entry = p.js("document.querySelector('#alerts li[data-id=\"bus-7-west-4th-closure-alert\"] .alert-temp').textContent")
+        assert entry == f"T{TEMP_NAME}"
+        # Hover over the stop: its name and that it is temporary.
+        p.js("window.__viewer.state.map.jumpTo({ center: [-0.00898, 0], zoom: 16, pitch: 0, bearing: 0 })")
+        p.page.wait_for_timeout(800)
+        x, y = p.js("(() => { const q = window.__viewer.state.map.project([-0.00898, 0]); return [q.x, q.y]; })()")
+        assert p.js(f"window.__viewer.state.map.queryRenderedFeatures([{x}, {y}], {{layers: ['temporary-stops']}}).length") == 1
+        p.page.mouse.move(x, y)
+        p.page.wait_for_timeout(300)
+        details = p.js("document.getElementById('details').innerText")
+        assert TEMP_NAME in details and "Temporary stop while the detour is in force" in details
+        p.page.click("#step-back")
+        settle(p)
+        p.page.wait_for_function("window.__viewer.drawn.temporary.length === 0", timeout=10000)
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
+    """From 10:01 on 2027-01-06 the 10:00 route 7 trip runs its detour on West 5th Avenue: it is drawn on its
+    detour's modified shape at 60 times, and once past its last stop before the detour its card names the
+    temporary stop as its next stop."""
+    street = modified_shape(base, TEMP_MOMENT)
+    events = []
+    now = 1000.0
+    for m in range(1, 14):
+        events.append([f"2027-01-06T10:{m:02d}:00Z", now])
+        now += 1000
+    p = Page(browser, f"{base}/?at={TEMP_MOMENT}")
+    try:
+        ready(p)
+        assert p.js("window.__viewer.drawn.temporary") == [TEMP_STOP]
+        after = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, True, "route/bus-7/weekday/3",
+                                               "route/bus-7/weekday/0/100000", street, None])
+        before = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, False, "route/bus-7/weekday/3",
+                                                "route/bus-7/weekday/0/100000", street, None])
+        print(f"\nWest 5th Avenue at 60x: drawn against feed {before['atUpdate']:.1f} m before, {after['atUpdate']:.2f} m after")
+        assert before["atUpdate"] > 50
+        assert after["onTrip"] > 100 and after["atUpdate"] < 1.5 and after["between"] < 1.5 and after["jumps"] == []
+        assert after["ahead"] == 0 and after["behind"] == 0 and after["fast"] == 0, after
+        p.clean(base)
+    finally:
+        p.close()
+    # At 10:07 it has left the last stop before its detour: its next stop is the temporary one.
+    p = Page(browser, f"{base}/?at=2027-01-06T10:07:00Z")
+    try:
+        ready(p)
+        card = click_vehicle(p, "route/bus-7/weekday/3")
+        assert f"Next stop: {TEMP_NAME}" in card and "Detoured" in card, card
         p.clean(base)
     finally:
         p.close()
