@@ -93,6 +93,7 @@ const COLOURS = {
   water: '#b9d3e3', waterLabel: '#17425e', land: '#f2efe6', residential: '#ece6d8', commercial: '#f1e0d2',
   industrial: '#e3e2e6', park: '#cfe2bf', road: '#ffffff', casing: '#cdc7ba', building: '#d9d3c7',
   label: '#2a2a2a', halo: '#ffffff',
+  pitch: '#7cb861', bowlFloor: '#5e9649', plaza: '#d8d1c3', plazaEdge: '#c4bba9',
 };
 const MODE_OF_TYPE = { 1: 'subway', 2: 'rail', 3: 'bus' };
 const MODE_NAMES = { subway: 'Subway', rail: 'Rail', bus: 'Bus' };
@@ -100,6 +101,8 @@ const ICON_PX = { bus: 22, subway: 26, rail: 32 };   // marker size in CSS pixel
 const FONT = ['Noto Sans Regular'];
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const NONE = ['in', ['get', 'id'], ['literal', []]];
+const POLYGON = ['==', ['geometry-type'], 'Polygon'];
+const POINT = ['==', ['geometry-type'], 'Point'];
 const HIGHLIGHT = '#ffe14d';         // the halo of a route an alert shown on the map informs
 const HIGHLIGHT_RING = '#1a5fb4';    // and the ring of its stops
 const NOT_SERVED = '#c0141c';        // a stop not served
@@ -992,10 +995,14 @@ function labelPoints(world) {
     return a ? [x / (3 * a), y / (3 * a)] : ring[0];
   };
   for (const f of world.features) {
-    const kind = f.id.split('/')[0], p = f.properties;
-    if (!['island', 'district', 'water', 'park', 'place'].includes(kind) || !p.name) continue;
+    const p = f.properties;
+    // A stadium is labelled by its site, found by its tag (specs/screens/map-viewer.md#map).
+    const kind = p.leisure === 'stadium' && f.geometry.type === 'Polygon' ? 'stadium' : f.id.split('/')[0];
+    if (!['island', 'district', 'water', 'park', 'place', 'stadium'].includes(kind) || !p.name) continue;
     const at = p.label_point || (f.geometry.type === 'Point' ? f.geometry.coordinates : centre(f.geometry.coordinates[0]));
-    features.push({ type: 'Feature', properties: { kind, name: p.name }, geometry: { type: 'Point', coordinates: at } });
+    const props = { kind, name: p.name };
+    if (kind === 'stadium') Object.assign(props, { id: f.id, capacity: p.capacity });
+    features.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: at } });
   }
   return { type: 'FeatureCollection', features };
 }
@@ -1027,6 +1034,56 @@ function withParts(world) {
     .filter((f) => slugs.some((s) => s.startsWith(`${f.id.slice('building/'.length)}-`))).map((f) => f.id);
 }
 
+// What the grounds of a venue add to the map beyond the world's own features, worked out from their tags
+// (specs/screens/map-viewer.md#map): the floor of each stadium bowl (the holes of a building=stadium outline)
+// and the markings of each four-cornered soccer pitch.
+function groundsSource(world) {
+  const features = [];
+  const lineFeature = (coords) => ({ type: 'Feature', properties: { part: 'marking' }, geometry: { type: 'LineString', coordinates: coords } });
+  for (const f of world.features) {
+    const p = f.properties || {}, g = f.geometry;
+    if (!g || g.type !== 'Polygon') continue;
+    if (p.building === 'stadium') {
+      for (const hole of g.coordinates.slice(1)) {
+        features.push({ type: 'Feature', properties: { part: 'floor', id: f.id }, geometry: { type: 'Polygon', coordinates: [hole] } });
+      }
+    }
+    if (p.leisure === 'pitch' && p.sport === 'soccer' && g.coordinates[0].length === 5) {
+      for (const coords of pitchMarkings(g.coordinates[0])) features.push(lineFeature(coords));
+    }
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+// A soccer pitch's markings from its four corners, in metres by the distance rule: the outline, the halfway line,
+// the centre circle (9.15 m) and the penalty areas (16.5 m deep, 40.3 m wide). The goal lines are the short sides.
+function pitchMarkings(ring) {
+  const pts = ring.slice(0, 4).map(([lon, lat]) => [lon * M_PER_DEG, lat * M_PER_DEG]);
+  const len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  // Turn so that a-b and c-d are the goal lines.
+  const [a, b, c, d] = len(pts[0], pts[1]) <= len(pts[1], pts[2]) ? pts : [pts[1], pts[2], pts[3], pts[0]];
+  const along = (p, q, m) => { const l = len(p, q); return [p[0] + ((q[0] - p[0]) * m) / l, p[1] + ((q[1] - p[1]) * m) / l]; };
+  const back = (xy) => [Math.round((xy[0] / M_PER_DEG) * 1e7) / 1e7, Math.round((xy[1] / M_PER_DEG) * 1e7) / 1e7];
+  const out = [[a, b, c, d, a]];
+  const h1 = mid(a, d), h2 = mid(b, c);   // the halfway line joins the middles of the touchlines
+  out.push([h1, h2]);
+  const centre = mid(h1, h2), r = 9.15, circle = [];
+  for (let k = 0; k <= 48; k++) {
+    const t = (k / 48) * 2 * Math.PI;
+    circle.push([centre[0] + r * Math.cos(t), centre[1] + r * Math.sin(t)]);
+  }
+  out.push(circle);
+  // Each penalty area: 20.15 m either side of the goal line's middle, 16.5 m toward the centre spot.
+  for (const [p, q] of [[a, b], [c, d]]) {
+    const m = mid(p, q), inward = along(m, centre, 16.5);
+    const shift = (xy) => [xy[0] + inward[0] - m[0], xy[1] + inward[1] - m[1]];
+    const s1 = along(m, p, 20.15), s2 = along(m, q, 20.15);
+    out.push([s1, shift(s1), shift(s2), s2]);
+  }
+  return out.map((line) => line.map(back));
+}
+
 function style(world, alignments, buildings, schedule) {
   const kind = (k) => ['==', ['slice', ['get', 'id'], 0, k.length + 1], `${k}/`];
   const net = networkSources(alignments, schedule);
@@ -1041,6 +1098,7 @@ function style(world, alignments, buildings, schedule) {
       stations: { type: 'geojson', data: net.stations },
       busStops: { type: 'geojson', data: net.busStops },
       buildings: { type: 'geojson', data: buildings },
+      grounds: { type: 'geojson', data: groundsSource(world) },
       // Disruptions at the drawn time (specs/screens/map-viewer.md#disruptions), empty until read.
       detourPaths: { type: 'geojson', data: EMPTY },
       detourClosed: { type: 'geojson', data: EMPTY },
@@ -1055,6 +1113,18 @@ function style(world, alignments, buildings, schedule) {
         paint: { 'fill-color': ['match', ['get', 'landuse'], 'commercial', COLOURS.commercial, 'industrial', COLOURS.industrial, COLOURS.residential] } },
       { id: 'park', type: 'fill', source: 'world', filter: kind('park'), paint: { 'fill-color': COLOURS.park } },
       { id: 'lake', type: 'fill', source: 'world', filter: kind('water'), paint: { 'fill-color': COLOURS.water } },
+      // A venue's grounds, by their tags, at street level under the roads and the buildings: the floor of a stadium
+      // bowl, any pitch and its markings, and any pedestrian area (specs/screens/map-viewer.md#map).
+      { id: 'grounds-floor', type: 'fill', source: 'grounds', filter: ['==', ['get', 'part'], 'floor'],
+        paint: { 'fill-color': COLOURS.bowlFloor } },
+      { id: 'grounds-pitch', type: 'fill', source: 'world', filter: ['all', POLYGON, ['==', ['get', 'leisure'], 'pitch']],
+        paint: { 'fill-color': COLOURS.pitch } },
+      { id: 'grounds-pitch-markings', type: 'line', source: 'grounds', minzoom: 16.5, filter: ['==', ['get', 'part'], 'marking'],
+        layout: { 'line-join': 'miter' },
+        paint: { 'line-color': '#ffffff', 'line-opacity': 0.85, 'line-width': ['interpolate', ['linear'], ['zoom'], 16.5, 0.8, 19, 2.2] } },
+      { id: 'grounds-plaza', type: 'fill', source: 'world',
+        filter: ['all', POLYGON, ['==', ['get', 'highway'], 'pedestrian'], ['==', ['get', 'area'], 'yes']],
+        paint: { 'fill-color': COLOURS.plaza, 'fill-outline-color': COLOURS.plazaEdge } },
       { id: 'road-casing', type: 'line', source: 'world', filter: ['all', kind('road'), ['!=', ['get', 'highway'], 'residential']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': COLOURS.casing, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, byClass(2.5, 1.6, 0), 16, byClass(15, 11, 0)] } },
@@ -1132,6 +1202,10 @@ function style(world, alignments, buildings, schedule) {
         paint: { 'fill-extrusion-color': ['coalesce', ['get', 'building:colour'], COLOURS.building], 'fill-extrusion-opacity': 1,
           'fill-extrusion-base': ['to-number', ['coalesce', ['get', 'min_height'], 0]],
           'fill-extrusion-height': ['to-number', ['coalesce', ['get', 'height'], ['*', 3, ['to-number', ['get', 'building:levels']]]]] } },
+      // Entrances sit on their building's outline, where a wall would hide them: drawn over the buildings.
+      { id: 'entrances', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['has', 'entrance']],
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.5, 18, 5], 'circle-color': '#2b2b2b',
+          'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1, 18, 1.8] } },
       { id: 'label-road', type: 'symbol', source: 'world', minzoom: 15, filter: kind('road'),
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11 },
         paint: { 'text-color': '#4a4a4a', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
@@ -1141,6 +1215,15 @@ function style(world, alignments, buildings, schedule) {
       { id: 'label-park', type: 'symbol', source: 'labels', minzoom: 13, filter: ['==', ['get', 'kind'], 'park'],
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 12 },
         paint: { 'text-color': '#2f5d1e', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
+      { id: 'label-stadium', type: 'symbol', source: 'labels', minzoom: 13, filter: ['==', ['get', 'kind'], 'stadium'],
+        // At its centre when there is room, else beside the venue, so a station label near it never hides it.
+        layout: { 'text-field': ['get', 'name'], 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 12, 17, 15],
+          'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 1.2 },
+        paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 2 } },
+      { id: 'label-entrance', type: 'symbol', source: 'world', minzoom: 16.5, filter: ['all', POINT, ['has', 'entrance'], ['has', 'ref']],
+        layout: { 'text-field': ['case', ['==', ['get', 'entrance'], 'main'], ['concat', 'Gate ', ['get', 'ref']], ['get', 'ref']],
+          'text-font': FONT_BOLD, 'text-size': 12, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.8 },
+        paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
       { id: 'label-district', type: 'symbol', source: 'labels', minzoom: 11.5, filter: ['==', ['get', 'kind'], 'district'],
         layout: { 'text-field': ['upcase', ['get', 'name']], 'text-font': FONT_BOLD, 'text-size': 12, 'text-letter-spacing': 0.12 },
         paint: { 'text-color': '#5a5246', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
@@ -1621,6 +1704,14 @@ function stopDetails(props, state) {
     + `<div class="muted">${esc(props.id)}</div>`;
 }
 
+// A stadium, from its name label: its name and seated capacity.
+function stadiumDetails(props) {
+  const seats = Number(props.capacity);
+  return `<h2>${esc(props.name)}</h2>`
+    + `<div>Stadium${seats > 0 ? `, ${esc(seats.toLocaleString('en-US'))} seats` : ''}</div>`
+    + `<div class="muted">${esc(props.id)}</div>`;
+}
+
 function setupDetails(state) {
   const box = $('details'), body = $('details-body');
   let pinned = null;   // { vehicle: id } or { html } while a card is pinned
@@ -1632,7 +1723,9 @@ function setupDetails(state) {
     if (v) return { vehicle: v.id, html: vehicleDetails(v, state) };
     const box2 = [[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]];
     const hits = state.map.queryRenderedFeatures(box2, { layers: ['temporary-stops', 'stations', 'bus-stops', 'not-served'] });
-    return hits.length ? { html: stopDetails(hits[0].properties, state) } : null;
+    if (hits.length) return { html: stopDetails(hits[0].properties, state) };
+    const venue = state.map.queryRenderedFeatures(box2, { layers: ['label-stadium'] });
+    return venue.length ? { html: stadiumDetails(venue[0].properties) } : null;
   };
   state.map.on('click', (e) => {
     const hit = find(e.point);
