@@ -13,6 +13,7 @@ software, and checks what specs/screens/map-viewer.md says the page shows. Frame
 about a laptop or a phone; the test only prints the median frame time as a floor for this machine.
 """
 import json
+import math
 import os
 import re
 import socket
@@ -194,6 +195,91 @@ def test_vehicles_move_between_updates_at_a_multiple(base, browser):
         frames = p.js("window.__viewer.frameMs.slice(5)")
         print(f"\nmedian frame time on this machine (software WebGL, a floor only): "
               f"{statistics.median(frames):.0f} ms over {len(frames)} frames")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+R1_INBOUND = "line/rail-r1/weekday/1/074000"   # Headway Heights to Origin Terminal, via Farebox Lane
+R1_VEHICLE = "line/rail-r1/weekday/2"            # its block, which turns around onto the 08:00 outbound
+FAREBOX_LANE_M = 4428.8                          # Farebox Lane's shape_dist_traveled on that trip
+
+# One update of a second Fleet, from the feed at a fixed moment, as the page would take it at real time `now`.
+REPLAY = """async ([at, now]) => {
+  const st = window.__viewer.state;
+  const r = await fetch(`/gtfs-rt/vehicle-positions?at=${at}`);
+  const feed = FeedMessage.toObject(FeedMessage.decode(new Uint8Array(await r.arrayBuffer())),
+                                    { longs: Number, enums: String, defaults: false });
+  if (!window.__replay) window.__replay = new Fleet(st.schedule);
+  window.__replay.ingest(feed, now);
+}"""
+
+# One vehicle as drawn at real time `now`, with its distance from the Headway Line.
+DRAWN = """([id, now]) => {
+  const f = window.__replay || window.__viewer.state.fleet;
+  f.interpolate(now);
+  const i = f.list.findIndex((v) => v.id === id);
+  if (i < 0) return null;
+  const v = f.list[i], lon = f.positions[i * 2], lat = f.positions[i * 2 + 1];
+  const sch = window.__viewer.state.schedule;
+  const line = sch.shapes.get(sch.trips.get('%s').shape);
+  return { trip: v.trip.id, s: v.drawnS, len: v.shape.length, off: distanceToShape(line, lon, lat), lon, lat };
+}""" % R1_INBOUND
+
+
+def test_a_train_runs_all_the_way_into_origin_terminal_at_a_multiple(base, browser):
+    """At 60 times a train coming in from Farebox Lane is drawn on the line all the way into Origin
+    Terminal, then held there on its next trip (specs/screens/map-viewer.md, a vehicle that finishes a trip)."""
+    p = Page(browser, f"{base}/?at=2027-03-01T07:40:00Z&speed=60")
+    try:
+        p.updates(2)
+        samples, deadline = [], time.monotonic() + 30
+        while time.monotonic() < deadline:
+            samples.append(p.page.evaluate(DRAWN, [R1_VEHICLE, p.js("performance.now()")]))
+            if len([s for s in samples if s and s["trip"] != R1_INBOUND]) > 20:
+                break
+            p.page.wait_for_timeout(100)
+        assert all(s is not None for s in samples), "the train left the drawing while it was in the feed"
+        inbound = [s for s in samples if s["trip"] == R1_INBOUND]
+        after = [s for s in samples if s["trip"] != R1_INBOUND]
+        assert inbound and inbound[0]["s"] < FAREBOX_LANE_M, "the page loaded too late to see the train leave Farebox Lane"
+        assert after, "the train never reached Origin Terminal"
+        assert max(s["off"] for s in samples) < 1, "the train was drawn off the line"
+        assert all(b["s"] >= a["s"] - 1e-6 for a, b in zip(inbound, inbound[1:])), "the train went backwards"
+        # Sampled every 100 ms, about 6 simulated seconds: the last sample on the inbound trip is near the end.
+        short = inbound[-1]["len"] - inbound[-1]["s"]
+        assert short < 200, f"the train was last drawn {short:.0f} m short of Origin Terminal"
+        held = after[0]
+        assert all(math.hypot(s["lon"] - held["lon"], s["lat"] - held["lat"]) * 111320 < 1 for s in after)
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_train_finishes_its_trip_before_it_takes_the_next(base, browser):
+    """The same arrival replayed one update a simulated minute, as at 60 times, read at exact fractions of
+    each interval: the train reaches the end of the inbound shape before it is drawn on the outbound one."""
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.updates(1)
+        seen, now = [], 0
+        for minute in range(46, 56):
+            now += 1000
+            p.page.evaluate(REPLAY, [f"2027-03-01T07:{minute:02d}:00Z", now])
+            for f in (0, 0.25, 0.5, 0.75, 1):
+                d = p.page.evaluate(DRAWN, [R1_VEHICLE, now + 1000 * f])
+                assert d is not None, f"the train is not drawn at 07:{minute}"
+                assert d["off"] < 1, f"the train is drawn {d['off']:.1f} m off the line"
+                seen.append(d)
+        inbound = [d for d in seen if d["trip"] == R1_INBOUND]
+        outbound = [d for d in seen if d["trip"] != R1_INBOUND]
+        assert inbound and outbound
+        assert inbound[0]["s"] < FAREBOX_LANE_M
+        assert all(b["s"] >= a["s"] - 1e-6 for a, b in zip(inbound, inbound[1:]))
+        assert inbound[-1]["len"] - inbound[-1]["s"] < 1, "the train did not reach the end of its trip"
+        end = inbound[-1]
+        assert all(d["s"] < 1 and math.hypot(d["lon"] - end["lon"], d["lat"] - end["lat"]) * 111320 < 1
+                   for d in outbound), "the train is not held at Origin Terminal"
         p.clean(base)
     finally:
         p.close()

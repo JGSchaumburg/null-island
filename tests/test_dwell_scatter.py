@@ -298,6 +298,43 @@ def test_a_long_dwell_pushes_the_predicted_departure_to_now(model):
     pytest.fail("no long dwell found")
 
 
+@pytest.mark.parametrize("profile", ["baseline", "realistic"])
+def test_every_vehicle_runs_its_last_stretch_into_the_terminal(model, profile):
+    """For every trip of a weekday, every route and direction, sampled at each update step from its last
+    intermediate departure to just after its arrival: the vehicle is in the feed on that trip the whole
+    way, never goes back along the shape, and at its arrival stands at the terminal, on its next trip or
+    out of the feed. The actual timeline decides, so a late vehicle stays on its trip until it arrives."""
+    p = profiles.parse(profile)
+    on = None
+    if p.entries:
+        pert = realtime.Perturbation(p, p.pinned_seed)
+        on = (pert, pert.active(MONDAY))
+    seen = set()
+    late = 0
+    for b in model.blocks["weekday"]:
+        for run in model.runs(b, MONDAY, on):
+            x = run.x
+            n = len(x.arr)
+            seen.add((x.trip.route_id, x.trip.direction_id))
+            late += run.arr[-1] > x.arr[-1]
+            first = -(-run.dep[n - 2] // realtime.STEP) * realtime.STEP
+            last = None
+            for s in range(first, run.arr[-1], realtime.STEP):
+                v = model.vehicle_at(b, MONDAY, s, on)
+                assert v.in_service and v.trip is x, (x.trip.trip_id, s, v.activity)
+                assert v.stop == n - 1 and v.dist <= x.dist[-1]
+                assert last is None or v.dist >= last, (x.trip.trip_id, s)
+                last = v.dist
+            end = realtime.point_along(x.trip.pattern, x.dist[-1])
+            v = model.vehicle_at(b, MONDAY, run.arr[-1], on)
+            if v.in_service:
+                assert v.trip is not x and v.stop == 0
+                assert math.hypot(v.lon - end[0], v.lat - end[1]) * 111320 < 1, x.trip.trip_id
+    routes = {(x.trip.route_id, x.trip.direction_id) for x in model.times["weekday"]}
+    assert seen == routes and len(routes) > 20
+    assert (late > 100) == bool(on)
+
+
 # -- realistic and its dated entry
 
 

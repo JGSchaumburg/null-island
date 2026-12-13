@@ -159,6 +159,13 @@ function projectForward(shape, lon, lat, from) {
   return best === null ? from : best;
 }
 
+// Whether a reported point lies on the shape at or past distance `from`, within 1 m: a vehicle whose
+// next trip starts where its previous trip ends.
+function onRestOfShape(shape, lon, lat, from) {
+  const at = pointAt(shape, projectForward(shape, lon, lat, from), 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+  return Math.hypot(at.lon - lon, at.lat - lat) * M_PER_DEG <= 1;
+}
+
 function distanceToShape(shape, lon, lat) {
   const px = lon * M_PER_DEG, py = lat * M_PER_DEG;
   let best = Infinity;
@@ -253,10 +260,26 @@ class Fleet {
       if (!shape) { skipped++; continue; }
       const id = (vp.vehicle && vp.vehicle.id) || e.id;
       const lon = vp.position.longitude, lat = vp.position.latitude;
+      const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
       let v = this.byId.get(id);
+      if (v && v.next) {
+        // It finished its previous trip over the last interval: from here on it is on the new one.
+        Object.assign(v, v.next);
+        v.next = null;
+        v.seg = 0;
+      }
+      if (v && v.trip !== trip && onRestOfShape(v.shape, lon, lat, v.curS)) {
+        // It reached the end of its trip and the feed already has it on the next one, at the same
+        // place. Finish the previous trip along its shape first; take up the new shape next update.
+        v.prevS = v.curS;
+        v.curS = projectForward(v.shape, lon, lat, v.curS);
+        v.next = { trip, shape, route, vp, curS: projectForward(shape, lon, lat, 0) };
+        next.set(id, v);
+        continue;
+      }
       if (!v || v.trip !== trip) {
-        // New vehicle or new trip: drawn at its new position without animation.
-        v = { id, trip, shape, route: this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId), seg: 0 };
+        // New vehicle, or a new trip that starts somewhere else: drawn at its new position without animation.
+        v = { id, trip, shape, route, seg: 0, next: null };
         v.prevS = v.curS = projectForward(shape, lon, lat, 0);
       } else {
         v.prevS = v.curS;
@@ -319,7 +342,7 @@ class Fleet {
   }
 
   snapshot() {
-    return this.list.map((v, i) => ({ id: v.id, lon: this.positions[i * 2], lat: this.positions[i * 2 + 1], s: v.drawnS }));
+    return this.list.map((v, i) => ({ id: v.id, trip: v.trip.id, lon: this.positions[i * 2], lat: this.positions[i * 2 + 1], s: v.drawnS }));
   }
 }
 
