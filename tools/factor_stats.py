@@ -7,7 +7,8 @@
 Prints a Markdown table, one row per mode and profile. It reads the same actual timeline the realtime
 feeds report (realtime.Model.runs), so it counts every stop event of the day, not samples of the feed.
 A stop event is the departure lateness at each stop of a trip but the last, and the arrival lateness at
-the last, as in specs/behaviors/dwell-scatter.md#expected-envelope.
+the last, as in specs/behaviors/dwell-scatter.md#expected-envelope. A cancelled trip is not a trip run, and a
+skipped stop is not a stop event.
 
 Columns: trips run, stop events, mean lateness, 95th percentile, the worst, the share on time within
 60 seconds, the share on time by the common one minute early to five minutes late rule, and the trips
@@ -49,8 +50,9 @@ def percentile(sorted_values, p):
 
 
 def stats(runs):
-    """The base columns for a list of runs."""
-    events = sorted(e for r in runs for e in r.late)
+    """The base columns for a list of runs. Cancelled trips and skipped stops are left out."""
+    runs = [r for r in runs if not r.cancelled]
+    events = sorted(e for r in runs for i, e in enumerate(r.late) if r.skip is None or not r.skip[i])
     n = len(events)
     if not n:
         return dict.fromkeys(BASE_COLUMNS, "")
@@ -121,7 +123,7 @@ def main(argv=None):
         return 2
     pairs = [(p, p.pinned_seed if args.seed is None else args.seed) for p in wanted]
     print(f"Service date {args.date} ({date.strftime('%A')}), "
-          + ", ".join(f"{p.canonical} seed {s}" for p, s in pairs) + ". Lateness in seconds; never negative today.\n")
+          + ", ".join(f"{p.canonical} seed {s}" for p, s in pairs) + ". Lateness in seconds.\n")
     print(table(model, pairs, ordinal))
     return 0
 
