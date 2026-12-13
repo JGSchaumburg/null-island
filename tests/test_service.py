@@ -111,14 +111,16 @@ def test_version(client, svc):
     assert body == {"feed_version": gtfs.feed_version(REPO), "service_version": svc.service_version,
                     "profile": "realistic", "profile_source": "default", "seed": 0, "default_profile": "realistic",
                     "profiles": ["baseline", "realistic"],
-                    "factors": ["bus-3-operator-shortage", "bus-7-west-congestion", "dwell-scatter", "r1-slow-zone",
-                                "r2-bridgehead-closure"],
+                    "factors": ["bus-3-operator-shortage", "bus-7-east-4th-closure", "bus-7-west-congestion",
+                                "dwell-scatter", "r1-slow-zone", "r2-bridgehead-closure"],
                     "named_profiles": {
                         "baseline": {"pinned_seed": 0, "entries": []},
                         "realistic": {"pinned_seed": 0, "entries": [
                             {"factor": "dwell-scatter", "settings": {}, "start": "2026-12-13", "end": None},
                             {"factor": "bus-3-operator-shortage", "settings": {}, "start": "2026-12-15",
                              "end": None},
+                            {"factor": "bus-7-east-4th-closure", "settings": {}, "start": "2026-12-16",
+                             "end": "2026-12-23"},
                             {"factor": "bus-7-west-congestion", "settings": {}, "start": "2026-12-14", "end": None},
                             {"factor": "r1-slow-zone", "settings": {}, "start": "2026-12-14",
                              "end": "2027-02-01"},
@@ -145,8 +147,8 @@ def test_unknown_profile(client):
     assert r.status_code == 400
     assert r.json() == {"error": "unknown_factor", "parameter": "profile", "source": "query", "name": "storm",
                         "message": "no profile or factor named storm", "profiles": ["baseline", "realistic"],
-                        "factors": ["bus-3-operator-shortage", "bus-7-west-congestion", "dwell-scatter",
-                                    "r1-slow-zone", "r2-bridgehead-closure"]}
+                        "factors": ["bus-3-operator-shortage", "bus-7-east-4th-closure", "bus-7-west-congestion",
+                                    "dwell-scatter", "r1-slow-zone", "r2-bridgehead-closure"]}
     assert r.headers["access-control-allow-origin"] == "*"
 
 

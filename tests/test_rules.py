@@ -369,6 +369,39 @@ def alert_without_record_or_window(w):
     w.edit_record("world/disruptions/alerts/r1-slow-zone-alert.toml", lambda r: r.pop("attach"))
 
 
+DETOUR = "world/disruptions/detours/bus-7-east-4th-closure.toml"
+
+
+@breaks("D9")
+def detour_loop_in_direction_1(w):
+    w.edit_record(DETOUR, lambda r: r.update(direction=1))
+
+
+@breaks("D10")
+def detour_path_with_six_decimals(w):
+    w.edit_record(DETOUR, lambda r: r["path"].__setitem__(3, [0.01078, 0.003591]))
+
+
+@breaks("D11")
+def detour_path_across_the_blocks(w):
+    w.edit_record(DETOUR, lambda r: r.update(path=[[0.00719, -0.00719], [0.01078, 0], [0.00719, 0.00719]]))
+
+
+@breaks("D12")
+def detour_replacement_on_its_own_route(w):
+    w.edit_record(DETOUR, lambda r: r.update(direction=0, replacements=[{"stop": "bus-0084", "travel_s": 60}]))
+
+
+@breaks("D13")
+def two_detours_at_once(w):
+    r = w.record(DETOUR)
+    r.update(id="bus-7-second-detour")
+    w.write_record("world/disruptions/detours/bus-7-second-detour.toml", r)
+    a = w.record("world/disruptions/alerts/bus-7-east-4th-closure-alert.toml")
+    a.update(id="bus-7-second-detour-alert", attach="bus-7-second-detour")
+    w.write_record("world/disruptions/alerts/bus-7-second-detour-alert.toml", a)
+
+
 CASES = [(code, fn) for code, fns in BREAKS.items() for fn in fns]
 
 
@@ -381,4 +414,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 44
+    assert len(validate.RULES) == 49

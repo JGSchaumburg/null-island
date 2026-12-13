@@ -15,7 +15,8 @@ in two groups:
 Moments before 2026-12-13, when realistic's dwell scatter starts, give the baseline's bytes under realistic.
 Its disruption records (the R1 slow zone with its alert, and route 7's afternoon congestion) start on
 2026-12-14 (specs/behaviors/disruption.md#the-frozen-history-guard). Its cancellations (route 3's midday
-operator shortage and the closure of Bridgehead on the R2, each with an alert) start on 2026-12-15.
+operator shortage and the closure of Bridgehead on the R2, each with an alert) start on 2026-12-15. Its detour
+(route 7 off East 4th Avenue near Origin, with its alert) runs from 2026-12-16 to 2026-12-22.
 """
 import calendar
 import datetime
@@ -81,6 +82,15 @@ FORECAST = {
     ("realistic", "2026-12-15T12:20:00Z", "vehicle-positions"): "9f3995de9f53a148d43b3f19bc6aa2190822f3a868fe2627f4e4ad627d437c61",
     ("realistic", "2026-12-15T12:20:00Z", "trip-updates"): "0b8e01076b386399d277cad844b8620c594dd27408a3c1d077860ffc9fb25d48",
     ("realistic", "2026-12-15T12:20:00Z", "alerts"): "42f6cd59a629642fe307bca381516f5e87ee8d246bdd0e6423143c6b76932159",
+    # Pinned on 2026-12-13: a weekday morning inside realistic's route 7 detour, with a bus on East 6th Avenue,
+    # the TripModifications and Shape entities and both updates of each detoured trip, and its DETOUR alert,
+    # and the baseline at the same moment.
+    ("baseline", "2026-12-17T10:05:00Z", "vehicle-positions"): "8cc62a65795fdad82eb1e2d4947b4c885ede288bd0fc708a67b99626efcd9fb6",
+    ("baseline", "2026-12-17T10:05:00Z", "trip-updates"): "08af645863207ffbb7d9b78dde5b7735aa5725d412ba4441784823d7fa587a2a",
+    ("baseline", "2026-12-17T10:05:00Z", "alerts"): "95f9a298ed8294ef9a69db94b0ad8e341c3439a91a0f21094ef11f070d1ba95f",
+    ("realistic", "2026-12-17T10:05:00Z", "vehicle-positions"): "13044e73e6a4d7738c88954a6565a1747fe1376eb24f164e23e7071c796fe9e4",
+    ("realistic", "2026-12-17T10:05:00Z", "trip-updates"): "0039840c45331c4adfdd665c656f8716586aa6f440a8fbcb227c2e7b266c7cb7",
+    ("realistic", "2026-12-17T10:05:00Z", "alerts"): "a1edb4638ea1cb335d74318626ba8c29f662ce24adb7b18e543da8582c554b49",
 }
 
 PINS = {key: digest for pins in FROZEN.values() for key, digest in pins.items()} | FORECAST
