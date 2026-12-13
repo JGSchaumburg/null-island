@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from . import geojson
+from . import detours, geojson
 from .world import ALIGNMENTS, KIND, MAP, SHEETS
 
 # The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
@@ -38,7 +38,8 @@ INTERCHANGE_M = 300          # N8
 DISTRICT_OVERLAP_M2 = 1      # M3
 DISTRICT_GAPS_M2 = 100       # M3
 OFF_LAND_M = 2               # M4
-DETOUR_END_M = 3             # D10, D12
+DETOUR_END_M = 3             # D10, D12, D14
+TEMPORARY_STOP_M = 3         # D14: an existing bus stop this near is used instead
 DETOUR_STREET_M = 10         # D11
 DETOUR_OFF_STREET_M = 1      # D11
 PART_ALLOWANCE_M = 1             # M7
@@ -1175,45 +1176,62 @@ def d12_replacements(ctx):
         found = _detour_stops(ctx, r)
         if not isinstance(reps, list) or pts is None or found is None:
             continue
+        reps = [x for x in reps if isinstance(x, dict)]
         listed, _, i, j = found
         d = r.get("direction") or 0
-        line = metres(shapely.LineString(pts if d == 0 else pts[::-1]))
-        slugs = [x.get("stop") for x in reps if isinstance(x, dict)]
+        ordered = pts if d == 0 else pts[::-1]
+        line = metres(shapely.LineString(ordered))
+        for x in reps:
+            if ("stop" in x) == ("temporary" in x):
+                yield path, "a replacement has exactly one of stop and temporary"
+        slugs = [x["stop"] for x in reps if "stop" in x]
         if len(set(slugs)) != len(slugs):
             yield path, "replacements lists a stop twice"
-        along = []
-        for slug in slugs:
-            st = ctx.stops.get(slug)
-            if st is None:
-                yield path, f"replacements names {slug!r}, which is not a bus stop"
-                continue
-            if slug in listed:
-                yield path, f"replacements names {slug!r}, which {r['route']} already serves"
-            p = ctx.point(st)
-            if p is None:
-                continue
-            if line.distance(p) > DETOUR_END_M:
-                yield path, f"replacement stop {slug!r} is more than {DETOUR_END_M} m from the path"
+        along, where = [], []
+        for x in reps:
+            if "stop" in x:
+                slug = x["stop"]
+                st = ctx.stops.get(slug)
+                if st is None:
+                    yield path, f"replacements names {slug!r}, which is not a bus stop"
+                    continue
+                if slug in listed:
+                    yield path, f"replacements names {slug!r}, which {r['route']} already serves"
+                p = ctx.point(st)
+                if p is None:
+                    continue
+                if line.distance(p) > DETOUR_END_M:
+                    yield path, f"replacement stop {slug!r} is more than {DETOUR_END_M} m from the path"
+            else:
+                p = ctx.point(x)                          # D14 checks the rest of a temporary stop
+                if p is None:
+                    continue
             along.append(line.project(p))
+            where.append((p.x / M_PER_DEG, p.y / M_PER_DEG))
         if along != sorted(along):
             yield path, "replacements are not in the order the trip meets them along the path"
-        times = [x.get("travel_s") for x in reps if isinstance(x, dict)]
+        span = _detour_span(ctx, r, d, i, j)
+        if span is None or len(where) != len(reps):
+            continue
+        dwell, run, speed = span
+        times = []
+        for x, (lon, lat) in zip(reps, where):
+            t = x.get("travel_s")
+            times.append(t if t is not None else detours.derived_travel(ordered, lon, lat, dwell, speed))
         if not all(isinstance(t, int) for t in times):
             continue
         if any(b <= a for a, b in zip(times, times[1:])):
-            yield path, "travel_s is not strictly increasing"
-        span = _detour_span(ctx, r, d, i, j)
-        if span is not None:
-            dwell, run = span
-            if times and times[0] <= dwell:
-                yield path, f"the first replacement stop's travel_s {times[0]} is not after the departure, {dwell} s after the arrival where the trip leaves its shape"
-            if times and times[-1] >= run + (r.get("delay_s") or 0):
-                yield path, f"the last replacement stop's travel_s {times[-1]} is not before the arrival where the trip rejoins its shape, {run + (r.get('delay_s') or 0)} s after"
+            yield path, f"travel_s, given or derived, is not strictly increasing: {times}"
+        if times and times[0] <= dwell:
+            yield path, f"the first replacement stop's travel_s {times[0]} is not after the departure, {dwell} s after the arrival where the trip leaves its shape"
+        if times and times[-1] >= run + (r.get("delay_s") or 0):
+            yield path, f"the last replacement stop's travel_s {times[-1]} is not before the arrival where the trip rejoins its shape, {run + (r.get('delay_s') or 0)} s after"
 
 
 def _detour_span(ctx, r, d, i, j):
     """(scheduled dwell at the stop where the trip leaves its shape, scheduled seconds from its arrival there to
-    the arrival where it rejoins) for the detour's direction, or None when the schedule cannot be built."""
+    the arrival where it rejoins, the mode's speed in km/h) for the detour's direction, or None when the schedule
+    cannot be built."""
     try:
         from . import schedule
         built = ctx.__dict__.setdefault("_schedule", schedule.build(ctx.w))
@@ -1230,7 +1248,7 @@ def _detour_span(ctx, r, d, i, j):
         a = places.index(f"stop/{leave}")
         b = places.index(f"stop/{rejoin}", a + 1)
         sa, sb = trip.stop_times[a], trip.stop_times[b]
-        return sa.departure - sa.arrival, sb.arrival - sa.arrival
+        return sa.departure - sa.arrival, sb.arrival - sa.arrival, route.patterns[d].speed_kmh
     return None
 
 
@@ -1249,6 +1267,70 @@ def d13_detour_overlap(ctx):
             if (end is None or ofirst < end) and (oend is None or first < oend):
                 yield path, f"can apply to the same trips on the same service dates as {other_path}"
         seen.append((path, r, first, end))
+
+
+@rule("D14")
+def d14_temporary_stops(ctx):
+    roads = [ctx.geom(f) for f in ctx.of_kind("road")]
+    near = unary_union([g.buffer(DETOUR_STREET_M) for g in roads if g is not None])
+    stops = [p for p in (ctx.point(st) for st in ctx.stops.values()) if p is not None]
+    for path, r in ctx.w.record_files("detours"):
+        reps = r.get("replacements")
+        if not isinstance(reps, list):
+            continue
+        pts = _detour_path(r)
+        line = metres(shapely.LineString(pts)) if pts is not None else None
+        seen = set()
+        for x in reps:
+            if not isinstance(x, dict):
+                continue
+            if "stop" in x:
+                for key in ("name", "lat", "lon"):
+                    if key in x:
+                        yield path, f"replacement {x['stop']!r} is an existing stop, so it has no {key}"
+                continue
+            slug = x.get("temporary")
+            if not isinstance(slug, str):
+                continue
+            if not FACTOR_NAME.match(slug) or len(slug) > 32:
+                yield path, f"temporary stop {slug!r} is not a slug in the factor name grammar of at most 32 characters"
+            if slug in seen:
+                yield path, f"temporary stop {slug!r} is listed twice"
+            seen.add(slug)
+            name = x.get("name")
+            if not isinstance(name, str) or not 1 <= len(name) <= 100:
+                yield path, f"temporary stop {slug!r} needs a name of 1 to 100 characters"
+            for key in ("lat", "lon"):
+                why = _bad_number(x.get(key))
+                if why:
+                    yield path, f"temporary stop {slug!r} {key}: {why}"
+            p = ctx.point(x)
+            if p is None:
+                continue
+            if not ctx.land_with_allowance.covers(p):
+                yield path, f"temporary stop {slug!r} is more than {OFF_LAND_M} m off land"
+            if line is not None and line.distance(p) > DETOUR_END_M:
+                yield path, f"temporary stop {slug!r} is more than {DETOUR_END_M} m from the path"
+            if not near.covers(p):
+                yield path, f"temporary stop {slug!r} is more than {DETOUR_STREET_M} m from every road"
+            close = min((q.distance(p) for q in stops), default=math.inf)
+            if close <= TEMPORARY_STOP_M:
+                yield path, (f"temporary stop {slug!r} is within {TEMPORARY_STOP_M} m of an existing bus stop. "
+                             f"Name that stop with stop instead")
+
+
+@rule("D15")
+def d15_temporary_stops_in_the_alert(ctx):
+    alerts = {a.get("attach"): a for a in ctx.w.records("alerts") if a.get("attach")}
+    for path, r in ctx.w.record_files("detours"):
+        a = alerts.get(r.get("id"))
+        if a is None:
+            continue                                          # D8
+        text = a.get("description") if isinstance(a.get("description"), str) else ""
+        for x in r.get("replacements") or ():
+            if isinstance(x, dict) and isinstance(x.get("name"), str) and "temporary" in x and x["name"] not in text:
+                yield path, (f"its alert {a.get('id')!r} does not name the temporary stop {x['name']!r} "
+                             f"in its description")
 
 
 # ---------------------------------------------------------------- Counts
