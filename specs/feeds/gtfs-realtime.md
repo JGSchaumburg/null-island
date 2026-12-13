@@ -78,17 +78,18 @@ A stop counts as departed once `t >= d_i`.
 
 ### Under a factor
 
-A factor can make a trip run at other times than scheduled: its **actual** arrival `A_i` and departure `D_i` at each stop. [Dwell scatter](../behaviors/dwell-scatter.md#the-state-at-t), the only factor built, does. Then:
+A factor can make a trip run at other times than scheduled: its **actual** arrival `A_i` and departure `D_i` at each stop. [Dwell scatter](../behaviors/dwell-scatter.md#the-state-at-t) and [running-time delays](../behaviors/disruption.md#running-time-delays) do, by the one [actual timeline](../behaviors/disruption.md#the-actual-timeline) of the disruption framework. Then:
 
 - Every rule above about vehicles (which trip a vehicle is on, whether it is in service, the position table) reads `A_i` for `a_i` and `D_i` for `d_i`. The actual timeline decides, never the scheduled one. Under `baseline` the two are the same.
 - A stop counts as departed once `t >= D_i`.
 - TripUpdates holds every trip whose vehicle has not finished it at `t` (`t < A_n`) and whose scheduled first departure is no more than 3,600 seconds after `t`. Under `baseline` this is the rule above.
-- `delay`, `arrival` and `departure` carry the factor's predictions, as its spec says; `delay` is the predicted delay of the trip. Times stay absolute, and delays are predicted minus scheduled seconds.
+- `delay`, `arrival` and `departure` carry the predictions of the [disruption framework](../behaviors/disruption.md#what-each-kind-does-to-each-feed). `delay` is the predicted delay of the trip. Times stay absolute, and delays are predicted minus scheduled seconds.
+- Between two stops a vehicle moves at constant speed over its actual running time, `(s_(i+1) - s_i) / (A_(i+1) - D_i)`, so a vehicle on a slowed segment crawls.
 - Ids and `start_time` stay the schedule's.
 
 ### Alerts
 
-A valid feed with the header and no entities in the baseline.
+A valid feed with the header and no entities in the baseline. Under a profile with [service alerts](../behaviors/disruption.md#service-alerts), one entity per alert in force or coming within seven days, with its cause, effect, informed entities, active periods and text, as the disruption framework says.
 
 ## Principles
 

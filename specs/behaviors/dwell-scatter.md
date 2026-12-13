@@ -2,7 +2,7 @@
 
 ## Rule
 
-Dwell scatter is the first disruption factor. Each vehicle dwells a little longer or a little shorter than scheduled at each intermediate stop. Extra dwell makes it late. Lateness carries along the trip and into the next trip of the same vehicle, by the fixed rules below. Running time between stops stays the schedule's.
+Dwell scatter is the first disruption factor, a rule factor of the [disruption framework](disruption.md). Each vehicle dwells a little longer or a little shorter than scheduled at each intermediate stop. Extra dwell makes it late. Lateness carries along the trip and into the next trip of the same vehicle, by the fixed rules below. Running time between stops stays the schedule's.
 
 The factor's name is `dwell-scatter`. It is the only factor in the `realistic` profile ([determinism](determinism.md#profiles)).
 
@@ -158,7 +158,7 @@ What follows:
 
 ### Expected envelope
 
-A full weekday (2027-03-01) under `realistic` at seed 0, over every **stop event**: the departure lateness at each stop but the last, and the arrival lateness at the last. Measured on the reference implementation, with seeds 1 and 2 inside the same envelope:
+A full weekday (2027-03-01) under `dwell-scatter` at seed 0 (on that day `realistic` also has route 7's afternoon [congestion record](disruption.md#running-time-delays), which adds about a second to the bus mean), over every **stop event**: the departure lateness at each stop but the last, and the arrival lateness at the last. Measured on the reference implementation, with seeds 1 and 2 inside the same envelope:
 
 | Mode | Stop events | Mean | 95th percentile | Max | On time within 60 s |
 |---|---|---|---|---|---|
@@ -173,9 +173,9 @@ The tests assert, for seeds 0, 1 and 2: subway and rail mean from 7 to 15 s, 95t
 Out of scope here, each its own factor and spec, with the cause-and-effect rules [determinism.md](determinism.md#cause-and-effect-between-factors) asks for:
 
 - **Headway interaction and bunching**: a late vehicle picks up more riders and falls further behind, and the one behind catches up; holding at timepoints to even headways.
-- **Signal delays**: extra running time between stations on rail and subway, shared by the vehicles behind.
+- **Signal delays**: extra running time between stations on rail and subway, shared by the vehicles behind. Extra running time on chosen segments is now a [running-time delay record](disruption.md#running-time-delays). Delays shared by the vehicles behind remain future work.
 - **Breakdowns**: a vehicle stops for a while or leaves service; its trips are cancelled or covered.
-- **Detours with alerts**: skipped stops and the Alerts that announce them.
+- **Detours with alerts**: skipped stops and the Alerts that announce them, specified in the [disruption framework](disruption.md#detours).
 - **Minimum recovery at terminals** and early running between timepoints, if a later factor needs them.
 
 ## Principles

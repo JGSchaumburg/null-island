@@ -95,8 +95,8 @@ The seed is taken only from the `seed` query parameter, or is the profile's pinn
 | `seed` | integer | The resolved seed |
 | `default_profile` | string | The default profile |
 | `profiles` | [string] | The named profiles, sorted |
-| `factors` | [string] | The factors this build knows, sorted |
-| `named_profiles` | object | Each named profile's committed definition ([dated entries](../behaviors/determinism.md#dated-entries)): the profile's name to `{"pinned_seed": integer, "entries": [{"factor": string, "settings": {name: string}, "start": "YYYY-MM-DD" or null, "end": "YYYY-MM-DD" or null}]}`, entries in their committed order |
+| `factors` | [string] | The factors this build knows, sorted: the rule factors and the disruption records a profile can name ([how profiles pick factors](../behaviors/disruption.md#how-profiles-pick-factors)) |
+| `named_profiles` | object | Each named profile's committed definition ([dated entries](../behaviors/determinism.md#dated-entries)): the profile's name to `{"pinned_seed": integer, "entries": [{"factor": string, "settings": {name: string}, "start": "YYYY-MM-DD" or null, "end": "YYYY-MM-DD" or null}]}`, the rule factors' entries in their committed order, then the profile's disruption records in id order, each with its effective start and its end |
 
 ## Response
 

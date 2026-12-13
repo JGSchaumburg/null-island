@@ -10,6 +10,7 @@ The world is two GeoJSON files and a set of gitsheets sheets, all under `world/`
 | `world/alignments.geojson` | The path of each line and bus route ([transit-network.md](transit-network.md#alignments)) | GeoJSON, one feature per line |
 | `world/transit/<sheet>/` | Stations, stops, lines, routes and their stop lists ([transit-network.md](transit-network.md)) | gitsheets records |
 | `world/service/<sheet>/` | When and how often vehicles run ([service.md](service.md)) | gitsheets records |
+| `world/disruptions/<sheet>/` | Disruption records: running-time delays and service alerts, chosen through profiles ([disruption.md](../behaviors/disruption.md#the-record-sheets)) | gitsheets records |
 
 Each sheet is declared by `.gitsheets/<sheet>.toml` at the repo root: its root directory, its path template and its schema. These files and the sheet configs are the only source of truth for the world. People change them by pull request, and every change must leave them in the canonical forms below.
 

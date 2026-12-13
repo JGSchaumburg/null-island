@@ -30,7 +30,7 @@ The realtime service, the viewer (through the feeds), tests, and every disruptio
 
 ### Profiles
 
-A profile is a named set of enabled factors with their settings. A **factor** is one kind of disruption, such as dwell scatter, signal delays or breakdowns, defined in this repo with its own spec. One factor is built: [dwell scatter](dwell-scatter.md). Each factor declares:
+A profile is a named set of enabled factors with their settings. A **factor** is one source of disruption, such as dwell scatter, a slow zone or a service alert. The [disruption framework](disruption.md) defines the kinds of factor, their effective windows and how they compose. A factor is either a **rule factor**, code with its own spec such as [dwell scatter](dwell-scatter.md), or a **disruption record**, a record under `world/disruptions/` whose id is its factor name ([records](disruption.md#the-record-sheets)). Each rule factor declares:
 
 - its name, which follows the [name grammar](#grammar),
 - its settings, each with a name, a type (an integer or decimal range, or a list of words) and a default,
@@ -42,13 +42,13 @@ Named profiles:
 | Name | Factors | Pinned seed |
 |---|---|---|
 | `baseline` | none | `0` |
-| `realistic` | `dwell-scatter` at its default settings, from service date 2026-12-13 ([dated entries](#dated-entries)) | `0` |
+| `realistic` | `dwell-scatter` at its default settings, from service date 2026-12-13 ([dated entries](#dated-entries)), and every disruption record that lists `realistic` ([how profiles pick factors](disruption.md#how-profiles-pick-factors)) | `0` |
 
 `baseline` is the schedule exactly as published: every vehicle departs and arrives on its scheduled second, every trip runs, nothing is added. It makes no draws, so it ignores the seed: any seed gives the same state. Its pinned seed is `0`, so a request without a seed is the same request as one with `seed=0`.
 
 The **default profile** is the one used when a request names none. It is `realistic`, since the first factor is built. A consumer that needs on-schedule output for good names `baseline` explicitly.
 
-A **custom profile** names factors directly, for example `dwell-scatter,signal-delays`. Its pinned seed is `0`. A custom profile string carries no dates: each factor it names is on for all time, at the settings it gives. It is the caller's explicit choice, and the URL says all of it.
+A **custom profile** names factors directly, for example `dwell-scatter,signal-delays`. Its pinned seed is `0`. A custom profile string carries no dates: each rule factor it names is on for all time, at the settings it gives. A disruption record it names is on within the record's own window, which is part of what the disruption is. It is the caller's explicit choice, and the URL says all of it.
 
 #### Dated entries
 
@@ -67,7 +67,9 @@ The committed definitions are reported by `/version` ([endpoints](../api/endpoin
 |---|---|---|---|---|
 | `realistic` | `dwell-scatter` | defaults | 2026-12-13 | none |
 
-So every moment before service date 2026-12-13 gives the same bytes under `realistic` as under `baseline`.
+Disruption records join named profiles by their own `profiles` field and carry their own window ([effective windows](disruption.md#effective-windows)). Today `realistic` has two, `r1-slow-zone` (2026-12-14 to 2027-02-01) and `bus-7-west-congestion` (from 2026-12-14), and one attached alert.
+
+So every moment before service date 2026-12-13 gives the same bytes under `realistic` as under `baseline`. On service date 2026-12-13, VehiclePositions and TripUpdates under `realistic` are those of `dwell-scatter` alone.
 
 #### History is frozen
 
@@ -76,6 +78,7 @@ A named profile's past does not change. A moment that has happened gives the byt
 - A pull request that adds a factor to a named profile, changes a named profile's settings, or takes a factor out gives the change a `start` (or `end`) **no earlier than the day it merges**, and never edits an entry that has started.
 - The tests pin the bytes of fixed moments under every named profile as committed digests (`tests/test_frozen_history.py`), in two groups. A **frozen** pin is a moment on or before the day it was pinned: it never changes, and a change to it is a change to history that needs its own reason, stated in the pull request. A **forecast** pin is a moment after the day it was pinned: it is expected to change when a named profile gains a dated entry that reaches it, and is then updated in the same pull request, with the reason.
 - A change to the world or to a factor's code that would change those bytes is a change to history too. Prefer a new dated entry, or a new factor, over changing what an existing one does.
+- A disruption record keeps the same rule through its `added` date: it starts no earlier than the day it merges, and a record that has started is edited only to set its `end` ([the frozen-history guard](disruption.md#the-frozen-history-guard)).
 
 A profile changes only what GTFS Realtime reports. The GTFS Schedule feed and the world files are the same under every profile.
 
@@ -223,4 +226,4 @@ Keyed draws make the random inputs independent. They do not make the outcomes in
 
 1. Bit-exact distributions across languages. Uniforms are exact, and IEEE 754 rounds `sqrt` correctly, but it does not require `ln` and `cos` to be correctly rounded, so another language's math library may differ in the last bit. Rounding to whole seconds hides this except at a rounding boundary. Options: require a correctly rounded math library, or use formulas built only from exact operations. Dwell scatter avoids the question: it uses only exact operations and `sqrt`.
 2. Whether a custom profile may start from a named one, for example `realistic,breakdowns` or `realistic,-signal-delays`.
-3. How a change to the world (a new route, a new headway) meets [frozen history](#history-is-frozen). Today it changes past bytes under every profile, `baseline` included, and the frozen digests must be updated in that pull request. A world with dated changes would keep the past, at the cost of a bigger model. Before the first public release, world changes may alter past output; the pull request that makes one says which outputs changed.
+3. How a change to the world (a new route, a new headway) meets [frozen history](#history-is-frozen). The [disruption framework](disruption.md#open-questions) settles it for factors and recommends a rule for the world. Today it changes past bytes under every profile, `baseline` included, and the frozen digests must be updated in that pull request. A world with dated changes would keep the past, at the cost of a bigger model. Before the first public release, world changes may alter past output; the pull request that makes one says which outputs changed.
