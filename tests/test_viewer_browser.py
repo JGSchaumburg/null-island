@@ -103,6 +103,9 @@ class Page:
         assert self.errors == [] and self.js("window.__viewer.errors") == []
         others = [u for u in self.requests if not u.startswith(base + "/") and not u.startswith(("data:", "blob:"))]
         assert others == [], f"requests to other hosts: {others}"
+        # Every file the page loads from /viewer/ is addressed by its content (specs/api/endpoints.md#caching).
+        unversioned = [u for u in self.requests if u.startswith(base + "/viewer/") and "?v=" not in u]
+        assert unversioned == [], f"/viewer/ requests without a version: {unversioned}"
 
     def close(self):
         self.page.close()

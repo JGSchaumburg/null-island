@@ -73,7 +73,7 @@ def test_buildings_are_never_written_to_the_world(client):
 def test_the_page_and_its_files(client):
     r = client.get("/")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
-    assert "Not for navigation" in r.text and "Cache-Control" in r.headers and "ETag" in r.headers
+    assert "Not for navigation" in r.text and "ETag" in r.headers
     for path, kind in (("/viewer/viewer.js", "text/javascript"), ("/viewer/viewer.css", "text/css"),
                        ("/viewer/buildings.geojson", "application/geo+json")):
         r = client.get(path)
@@ -84,14 +84,94 @@ def test_the_page_and_its_files(client):
 
 def test_the_page_links_every_pinned_script_with_its_hash(client):
     page = client.get("/").text
+    versions = client.app.app.state.service.viewer.versions
     for entry in viewer_pkg.manifest():
         if entry["path"].endswith((".js", ".css")):
-            assert f'href="/viewer/vendor/{entry["path"]}" integrity="{entry["integrity"]}"' in page \
-                or f'src="/viewer/vendor/{entry["path"]}" integrity="{entry["integrity"]}"' in page
+            url = f'/viewer/vendor/{entry["path"]}?v={versions["vendor/" + entry["path"]]}'
+            assert f'href="{url}" integrity="{entry["integrity"]}"' in page \
+                or f'src="{url}" integrity="{entry["integrity"]}"' in page
     for own in ("viewer.js", "viewer.css"):
         body = client.get(f"/viewer/{own}").content
-        assert f'integrity="{viewer_pkg.integrity(body)}"' in page
+        assert f'/viewer/{own}?v={viewer_pkg.version(body)}" integrity="{viewer_pkg.integrity(body)}"' in page
     assert "https://" not in re.sub(r'<a href="https://github.com/[^"]*"', "", page)
+
+
+# -- caching: the page is always revalidated, its files are addressed by content (specs/api/endpoints.md#caching)
+
+def page_refs(page):
+    """Every /viewer/ address the page names: in its links and scripts, and in its viewer-assets block."""
+    refs = re.findall(r'(?:src|href)="(/viewer/[^"]*)"', page)
+    block = re.search(r'<script type="application/json" id="viewer-assets">(.*?)</script>', page)
+    return refs + list(json.loads(block.group(1)).values())
+
+
+def test_the_page_is_always_revalidated(client):
+    for path in ("/", "/p/baseline/", "/p/baseline"):
+        r = client.get(path)
+        assert r.headers["cache-control"] == "no-cache" and r.headers["etag"].startswith('"'), path
+
+
+def test_every_reference_in_the_page_carries_the_current_version(client):
+    page = client.get("/").text
+    refs = page_refs(page)
+    assert {"/viewer/viewer.js", "/viewer/viewer.css", "/viewer/buildings.geojson",
+            "/viewer/vendor/gtfs-realtime.proto"} <= {u.split("?")[0] for u in refs}
+    for url in refs:
+        path, _, query = url.partition("?")
+        assert re.fullmatch(r"v=[0-9a-f]{12}", query), url
+        if "{fontstack}" in url:
+            continue
+        body = client.get(path).content
+        assert query == "v=" + viewer_pkg.version(body), url
+    glyphs = [u for u in refs if "{fontstack}" in u]
+    assert len(glyphs) == 1
+    fonts = {"vendor/" + e["path"]: client.get("/viewer/vendor/" + e["path"]).content
+             for e in viewer_pkg.manifest() if e["path"].startswith("fonts/")}
+    assert glyphs[0].endswith("?v=" + viewer_pkg.glyphs_version(fonts))
+
+
+def test_a_versioned_file_is_cached_forever(client):
+    for url in page_refs(client.get("/").text):
+        url = url.replace("{fontstack}", "Noto Sans Regular").replace("{range}", "0-255")
+        r = client.get(url)
+        assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=31536000, immutable", url
+        assert r.headers["etag"]
+
+
+@pytest.mark.parametrize("query", ["", "?v=000000000000", "?v=", "?x=1"])
+def test_an_unversioned_or_stale_request_gets_current_bytes_briefly(client, query):
+    current = client.get("/").text
+    js = next(u for u in page_refs(current) if u.startswith("/viewer/viewer.js?"))
+    want = client.get(js).content
+    r = client.get("/viewer/viewer.js" + query)
+    assert r.status_code == 200 and r.content == want and r.headers["cache-control"] == "public, max-age=300"
+    r = client.get("/viewer/vendor/maplibre-gl.js" + query)
+    assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=300"
+
+
+def test_the_feeds_and_world_files_keep_their_caching(client):
+    assert client.get("/gtfs/schedule.zip?v=x").headers["cache-control"] == "public, max-age=300"
+    assert client.get("/world/map.geojson").headers["cache-control"] == "public, max-age=300"
+
+
+def test_a_changed_file_has_a_changed_address(w, monkeypatch):
+    fake_manifest(monkeypatch, {"lib.js": b"one"})
+    vendor = w.root / "dist" / "viewer" / "vendor"
+    vendor.mkdir(parents=True)
+    (vendor / "lib.js").write_bytes(b"one")
+    before = TestClient(service.create_app(str(w.root))).get("/").text
+    assert f'src="/viewer/vendor/lib.js?v={viewer_pkg.version(b"one")}"' in before
+    fake_manifest(monkeypatch, {"lib.js": b"two"})
+    (vendor / "lib.js").write_bytes(b"two")
+    c = TestClient(service.create_app(str(w.root)))
+    after = c.get("/").text
+    assert f'src="/viewer/vendor/lib.js?v={viewer_pkg.version(b"two")}"' in after
+    assert viewer_pkg.version(b"one") != viewer_pkg.version(b"two")
+    # The old address still answers, with the new bytes and a short cache.
+    r = c.get(f"/viewer/vendor/lib.js?v={viewer_pkg.version(b'one')}")
+    assert r.status_code == 200 and r.content == b"two" and r.headers["cache-control"] == "public, max-age=300"
+    # Only lib.js changed, so the page's own files keep their addresses.
+    assert re.search(r'/viewer/viewer\.js\?v=[0-9a-f]{12}', before).group(0) in after
 
 
 def test_the_page_under_a_profile_prefix(client):
@@ -151,7 +231,9 @@ def test_the_service_serves_only_vendor_files_that_match(w, monkeypatch):
     (vendor / "bad.js").write_bytes(b"changed")
     c = TestClient(service.create_app(str(w.root)))
     r = c.get("/viewer/vendor/lib.js")
-    assert r.status_code == 200 and r.content == b"lib" and r.headers["cache-control"] == "public, max-age=86400"
+    assert r.status_code == 200 and r.content == b"lib" and r.headers["cache-control"] == "public, max-age=300"
+    r = c.get(f"/viewer/vendor/lib.js?v={viewer_pkg.version(b'lib')}")
+    assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert c.get("/viewer/vendor/bad.js").status_code == 404
     assert c.app.app.state.service.viewer.missing == ["bad.js"]
     assert c.get("/").status_code == 200
