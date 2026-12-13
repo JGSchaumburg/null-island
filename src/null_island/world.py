@@ -21,7 +21,7 @@ GEOJSON_FILES = (MAP, ALIGNMENTS)
 # The sheets of specs/world/transit-network.md#sheets, specs/world/service.md#sheets and the built sheets of
 # specs/behaviors/disruption.md#the-record-sheets.
 SHEETS = ("stations", "stops", "lines", "routes", "line-stations", "route-stops",
-          "services", "periods", "modes", "headways", "delays", "cancellations", "alerts")
+          "services", "periods", "modes", "headways", "delays", "cancellations", "detours", "alerts")
 # The kind each sheet gives its records' world ids (specs/world/format.md#ids).
 KIND = {"stations": "station", "stops": "stop", "lines": "line", "routes": "route"}
 
