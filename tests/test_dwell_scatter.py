@@ -176,6 +176,10 @@ def test_predictions_are_monotonic_and_not_in_the_past(sweep):
     for t, _, tu in sweep:
         for e in tu.entity:
             u = e.trip_update
+            if u.trip.schedule_relationship == rt.TripDescriptor.CANCELED:
+                # realistic's route 3 operator shortage from 2026-12-15 (tests/test_cancellations.py): no times.
+                assert e.id.startswith("route/bus-3/") and not u.stop_time_update and not u.HasField("delay")
+                continue
             times = []
             for s in u.stop_time_update:
                 times += [s.arrival.time, s.departure.time]
