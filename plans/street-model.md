@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [stadium, temporary-stops]
 specs:
   - specs/world/streets.md
@@ -9,6 +9,7 @@ specs:
   - specs/behaviors/disruption.md
   - specs/behaviors/traffic.md
   - specs/api/endpoints.md
+pr: 40
 ---
 
 # Plan: streets as segments and intersections
@@ -49,18 +50,34 @@ Out:
 
 ## Validation
 
-- [ ] `null-island validate` passes, and each of T1, T2, T3, T4 and D16 fires on a world broken that way in `tests/test_rules.py`. T1 fires on the world as it was before the cleanup.
-- [ ] The street model has 42 roads, 299 intersections (289 on the grid: 225 four-way, 60 T, 4 corners), 560 segments (544 on the grid), 48 segments with a scheduled bus, route 7 with 32 segments and 31 mid-trip intersections, route 2 with 3 segments and 2 mid-trip intersections, and every detour path matched.
-- [ ] The same world gives the same ids in the same order, and adding a building or moving a stop renumbers nothing.
-- [ ] Route 7's and route 2's segment lists are pinned in a test, in both directions for route 2.
-- [ ] Before and after the cleanup, every bus alignment edge and every detour path edge lies along a road of the same name, and after it along exactly one road.
-- [ ] The schedule zip differs from `main`'s only in `feed_version`, the provisional buildings are byte-identical, and `tests/test_frozen_history.py` passes unedited.
-- [ ] The viewer still draws the four 4th streets, now as `secondary`, with their names, checked in the headless browser.
-- [ ] `/world/streets.geojson` is served in canonical form with and without the profile prefix, and the image check calls it.
-- [ ] The whole suite, the links check, `specops next` and `dag` pass.
+- [x] `null-island validate` passes, and each of T1, T2, T3, T4 and D16 fires on a world broken that way in `tests/test_rules.py`. T1 fires on the world as it was before the cleanup.
+- [x] The street model has 42 roads, 299 intersections (289 on the grid: 225 four-way, 60 T, 4 corners), 560 segments (544 on the grid), 48 segments with a scheduled bus, route 7 with 32 segments and 31 mid-trip intersections, route 2 with 3 segments and 2 mid-trip intersections, and every detour path matched.
+- [x] The same world gives the same ids in the same order, and adding a building or moving a stop renumbers nothing.
+- [x] Route 7's and route 2's segment lists are pinned in a test, in both directions for route 2.
+- [x] Before and after the cleanup, every bus alignment edge and every detour path edge lies along a road of the same name, and after it along exactly one road.
+- [x] The schedule zip differs from `main`'s only in `feed_version`, the provisional buildings are byte-identical, and `tests/test_frozen_history.py` passes unedited.
+- [x] The viewer still draws the four 4th streets, now as `secondary`, with their names, checked in the headless browser.
+- [x] `/world/streets.geojson` is served in canonical form with and without the profile prefix, and the image check calls it.
+- [x] The whole suite, the links check, `specops next` and `dag` pass.
 
 ## Risks / unknowns
 
 - **feed_version.** It hashes every file under `world/`, so the cleanup gives a new `feed_version`. Nothing else in the zip may change.
 - **Viewer styling.** The outer parts of the 4th streets now draw as `secondary`, a little wider and cased from zoom 11. That is the point of the change, and it is visible.
 - **Validation time.** T3 and D16 test every edge against every road. The exact capsule test keeps it fast.
+
+## Notes
+
+- The counts match the proposal's exactly. It measured with the four ring features set aside, and the cleanup removed exactly that duplicate pavement. The stadium added no road. The two detour paths add 18 segments that carry no scheduled bus.
+- After the cleanup the intersections are 225 residential with residential, 60 residential with secondary, 4 secondary corners and 10 primary. 65 segments are `secondary`.
+- `feed_version` went from `23883a3ed3d7` to `3286383910bd`. Every other file in the zip, every realtime pin and the provisional buildings held.
+- In the viewer, before the cleanup each 4th street was drawn twice inside the ring (secondary over residential) and residential outside it. After, once, `secondary`, end to end. All four names are labelled before and after, though a line label's place moved in one view.
+- The proposal's D9 and D10 are D17 and D18. D16 (a detour path within 2 m of a road) is new, so that every detour path can be matched. T5 to T7, D17 and D18 check sheets that do not exist yet and are left to `traffic-records`.
+- T4 follows from T3 and N4, and a failure of D11 implies one of D16, so their breaks in `tests/test_rules.py` name the implied rule as well.
+- The test detour of `tests/test_detours.py` added a road over Meridian Avenue South and Shore Road. T1 refuses that, so it now covers only the leg no road covers.
+- `/world/streets.geojson` is built here, as the proposal's plan list placed it.
+- The `traffic` rule factor joins `realistic` in `downtown-traffic`, not in `traffic-motion` as the proposal listed, so the dated entry, the first real typical day and the timetable change land together, after the feeds can show a held bus. `traffic-records` lands a neutral typical day (20 km/h everywhere, no signals), so T5 holds and nothing moves until then.
+
+## Follow-ups
+
+- Deferred to [`traffic-records`](traffic-records.md): T5 to T7, D17 and D18, already in its scope.
