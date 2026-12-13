@@ -1,0 +1,316 @@
+"""The street model (specs/world/streets.md): segments and intersections derived from the base map's roads, every
+bus pattern and detour path matched to them, and the 4th Street cleanup of 2026-12-13 that removed the ring
+features lying on the grid streets."""
+import hashlib
+import json
+import subprocess
+import sys
+
+import pytest
+
+from conftest import ALIGNMENTS, MAP, REPO
+from null_island import geojson, gtfs, streets, world
+from null_island.viewer import buildings
+
+GRID = [f"grid-{a}{n:+d}" for a in "xy" for n in range(-8, 9)]
+FOURTH = ("road/grid-x+4", "road/grid-x-4", "road/grid-y+4", "road/grid-y-4")
+
+# The four secondary ring features as they were on main before the cleanup, each on the middle half of a grid 4th
+# street of the same name.
+RING = [
+    ("road/east-4th-avenue", "East 4th Avenue", [[0.00719, 0.00719], [0.00719, -0.0009], [0.00719, -0.00719]]),
+    ("road/north-4th-street", "North 4th Street", [[-0.00719, 0.00719], [0.00054, 0.00719], [0.00719, 0.00719]]),
+    ("road/south-4th-street", "South 4th Street", [[0.00719, -0.00719], [-0.00054, -0.00719], [-0.00719, -0.00719]]),
+    ("road/west-4th-avenue", "West 4th Avenue", [[-0.00719, -0.00719], [-0.00719, 0.00054], [-0.00719, 0.00719]]),
+]
+
+
+def put_the_ring_back(w):
+    """The base map as it was before the cleanup: the ring features back, the grid 4th streets residential."""
+    feats = w.features(MAP)
+    for f in feats:
+        if f["id"] in FOURTH:
+            f["properties"]["highway"] = "residential"
+    for fid, name, coords in RING:
+        feats.append({"type": "Feature", "id": fid, "properties": {"highway": "secondary", "id": fid, "name": name},
+                      "geometry": {"type": "LineString", "coordinates": coords}})
+    w.write_features(MAP, feats)
+
+
+@pytest.fixture(scope="module")
+def st():
+    return streets.build(world.load(REPO))
+
+
+def y(n):
+    return f"grid-y{n:+d}"
+
+
+def x(n):
+    return f"grid-x{n:+d}"
+
+
+def route_7_segments():
+    """North 4th Street west, West 4th Avenue south, South 4th Street east, East 4th Avenue north."""
+    return ([f"{y(4)}/{x(n - 1)}/{x(n)}" for n in range(4, -4, -1)]
+            + [f"{x(-4)}/{y(n - 1)}/{y(n)}" for n in range(4, -4, -1)]
+            + [f"{y(-4)}/{x(n)}/{x(n + 1)}" for n in range(-4, 4)]
+            + [f"{x(4)}/{y(n)}/{y(n + 1)}" for n in range(-4, 4)])
+
+
+def route_7_intersections():
+    ring = ([(n, 4) for n in range(4, -4, -1)] + [(-4, n) for n in range(4, -4, -1)]
+            + [(n, -4) for n in range(-4, 4)] + [(4, n) for n in range(-4, 4)] + [(4, 4)])
+    return [f"{x(a)}--{y(b)}" for a, b in ring]
+
+
+# ---------------------------------------------------------------- counts
+
+
+def test_the_counts(st):
+    assert len(st.roads) == 42
+    assert len(st.intersections) == 299
+    assert len(st.segments) == 560
+    grid = [i for i in st.intersections.values() if set(i.roads) <= set(GRID)]
+    assert len(grid) == 289
+    ends = {}
+    for s in st.segments.values():
+        for i in (s.start, s.end):
+            if i:
+                ends[i] = ends.get(i, 0) + 1
+    assert sorted(ends[i.id] for i in grid).count(4) == 225
+    assert sorted(ends[i.id] for i in grid).count(3) == 60
+    assert sorted(ends[i.id] for i in grid).count(2) == 4
+    outside = [i for i in st.intersections.values() if i not in grid]
+    assert len(outside) == 10 and all({"radius-road", "shore-road"} & set(i.roads) for i in outside)
+    assert sum(1 for s in st.segments.values() if s.road in GRID) == 544
+    assert sorted(round(s.length) for s in st.segments.values() if s.road not in GRID)[::15] == [173, 6161]
+
+
+def test_classes(st):
+    by = {}
+    for i in st.intersections.values():
+        by[i.highway] = by.get(i.highway, 0) + 1
+    assert by == {("residential", "residential"): 225, ("residential", "secondary"): 60,
+                  ("secondary", "secondary"): 4, ("primary", "primary"): 10}
+    assert sum(1 for s in st.segments.values() if s.highway == "secondary") == 65
+
+
+def test_bus_segments(st):
+    used = {s for p in st.patterns.values() for s in p.segments}
+    assert len(used) == 48
+    assert sum(1 for s in used if s.startswith("grid-")) == 32
+    detour = {s for p in st.detours.values() for s in p.segments}
+    assert len(detour) == 22 and len(detour - used) == 18
+    assert st.unmatched == {}
+
+
+def test_every_bus_pattern_and_detour_is_matched(st):
+    w = world.load(REPO)
+    want = set()
+    for r in w.records("routes"):
+        want.add(f"route/{r['id']}/0")
+        if r["id"] not in ("bus-1", "bus-7", "bus-8"):
+            want.add(f"route/{r['id']}/1")
+    assert set(st.patterns) == want
+    assert set(st.detours) == {r["id"] for r in w.records("detours")}
+    for path in [*st.patterns.values(), *st.detours.values()]:
+        # The runs cover the path end to end, with no gap or overlap.
+        assert path.runs[0].start_m == 0
+        assert abs(path.runs[-1].end_m - path.length) < 1e-6
+        assert all(abs(a.end_m - b.start_m) < 1e-6 for a, b in zip(path.runs, path.runs[1:]))
+
+
+# ---------------------------------------------------------------- routes 7 and 2
+
+
+def test_route_7(st):
+    p = st.patterns["route/bus-7/0"]
+    assert list(p.segments) == route_7_segments()
+    assert len(p.segments) == 32
+    assert [r.forward for r in p.runs] == [False] * 16 + [True] * 16
+    assert list(p.intersections) == route_7_intersections()
+    assert len(p.mid_trip()) == 31
+    assert p.crossings[0].at_m == 0 and p.crossings[-1].intersection == p.crossings[0].intersection
+    assert round(p.length) == 6403
+    assert all(195 < r.end_m - r.start_m < 205 for r in p.runs)
+
+
+def test_route_2(st):
+    there = ["meridian-avenue-north/radius-road/shore-road", "shore-road/meridian-avenue-north/equator-street-west",
+             "equator-street-west/radius-road/shore-road"]
+    corners = ["meridian-avenue-north--radius-road", "meridian-avenue-north--shore-road",
+               "equator-street-west--shore-road", "equator-street-west--radius-road"]
+    p0, p1 = st.patterns["route/bus-2/0"], st.patterns["route/bus-2/1"]
+    assert list(p0.segments) == there and list(p1.segments) == there[::-1]
+    assert list(p0.intersections) == corners and list(p1.intersections) == corners[::-1]
+    assert [r.forward for r in p0.runs] == [True, True, False]
+    assert [r.forward for r in p1.runs] == [True, False, False]
+    assert len(p0.mid_trip()) == len(p1.mid_trip()) == 2
+    assert [round(r.end_m - r.start_m) for r in p0.runs] == [1875, 6161, 173]
+    assert round(p0.length) == round(p1.length) == 8208
+
+
+def test_the_detour_paths(st):
+    west = st.detours["bus-7-west-4th-closure"]
+    assert list(west.segments) == ([f"{y(4)}/{x(-5)}/{x(-4)}"] + [f"{x(-5)}/{y(n - 1)}/{y(n)}" for n in range(4, -4, -1)]
+                                   + [f"{y(-4)}/{x(-5)}/{x(-4)}"])
+    assert [r.forward for r in west.runs] == [False] * 9 + [True]
+    east = st.detours["bus-7-east-4th-closure"]
+    assert east.segments[0] == f"{x(4)}/{y(-4)}/{y(-3)}" and east.segments[-1] == f"{x(4)}/{y(3)}/{y(4)}"
+    assert f"{x(6)}/{y(0)}/{y(1)}" in east.segments and len(east.segments) == 12
+
+
+def test_ids_by_the_spec(st):
+    s = st.segments["grid-y+4/grid-x+3/grid-x+4"]
+    assert (s.road, s.name, s.highway, s.start, s.end) == ("grid-y+4", "North 4th Street", "secondary",
+                                                          "grid-x+3--grid-y+4", "grid-x+4--grid-y+4")
+    assert round(s.length, 1) == 200.4
+    assert st.segments["epsilon-loop-road/end/end"].start is None
+    i = st.intersections["grid-x+3--grid-y+4"]
+    assert i.roads == ("grid-x+3", "grid-y+4") and i.point == (0.00539, 0.00719)
+    assert i.highway == ("residential", "secondary")
+    assert list(st.segments) == sorted(st.segments, key=str.encode)
+    assert list(st.intersections) == sorted(st.intersections, key=str.encode)
+
+
+# ---------------------------------------------------------------- determinism and stable ids
+
+
+def snapshot(st):
+    return (list(st.intersections.items()), list(st.segments.items()), list(st.patterns.items()),
+            list(st.detours.items()))
+
+
+def test_the_same_world_gives_the_same_model(st):
+    assert snapshot(streets.build(world.load(REPO))) == snapshot(st)
+    assert streets.build(world.load(REPO)).geojson() == st.geojson()
+
+
+def test_the_same_in_another_process(st):
+    code = ("import hashlib; from null_island import streets, world; "
+            "print(hashlib.sha256(streets.build(world.load(%r)).geojson().encode()).hexdigest())" % str(REPO))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == hashlib.sha256(st.geojson().encode()).hexdigest()
+
+
+def test_a_building_renumbers_nothing(w, st):
+    w.add_feature(MAP, {"type": "Feature", "id": "building/test-kiosk", "properties": {
+        "building": "kiosk", "height": 3, "id": "building/test-kiosk", "name": "Test Kiosk"},
+        "geometry": {"type": "Polygon", "coordinates": [[[0.0009, 0.0009], [0.001, 0.0009], [0.001, 0.001],
+                                                        [0.0009, 0.001], [0.0009, 0.0009]]]}})
+    w.edit_record("world/transit/stops/bus-0086.toml", lambda r: r.update(lat=0.00063))
+    assert snapshot(streets.build(world.load(w.root))) == snapshot(st)
+
+
+def test_a_new_street_splits_only_what_it_crosses(w, st):
+    # A short street across the middle of the block east of City Hall station, from Equator Street to Soo Street.
+    w.add_feature(MAP, {"type": "Feature", "id": "road/test-lane", "properties": {
+        "highway": "residential", "id": "road/test-lane", "name": "Test Lane"},
+        "geometry": {"type": "LineString", "coordinates": [[0.0009, 0], [0.0009, -0.0018]]}})
+    after = streets.build(world.load(w.root))
+    gone = set(st.segments) - set(after.segments)
+    assert gone == {"grid-y+0/grid-x+0/grid-x+1", "grid-y-1/grid-x+0/grid-x+1"}
+    new = set(after.segments) - set(st.segments)
+    assert new == {"grid-y+0/grid-x+0/test-lane", "grid-y+0/test-lane/grid-x+1", "grid-y-1/grid-x+0/test-lane",
+                   "grid-y-1/test-lane/grid-x+1", "test-lane/grid-y+0/grid-y-1"}
+    assert set(after.intersections) - set(st.intersections) == {"grid-y+0--test-lane", "grid-y-1--test-lane"}
+    assert snapshot(after)[2:] == snapshot(st)[2:]
+
+
+# ---------------------------------------------------------------- the published file
+
+
+def test_the_published_file(st):
+    text = st.geojson()
+    feats = json.loads(text)["features"]
+    assert geojson.dumps(feats) == text
+    assert len(feats) == 299 + 560
+    seg = next(f for f in feats if f["id"] == "segment/grid-y+4/grid-x+3/grid-x+4")
+    assert seg["properties"] == {"id": "segment/grid-y+4/grid-x+3/grid-x+4", "road": "road/grid-y+4",
+                                 "name": "North 4th Street", "highway": "secondary", "length_m": 200.4,
+                                 "from": "intersection/grid-x+3--grid-y+4", "to": "intersection/grid-x+4--grid-y+4"}
+    assert seg["geometry"]["coordinates"] == [[0.00539, 0.00719], [0.00719, 0.00719]]
+    loop = next(f for f in feats if f["id"] == "segment/epsilon-loop-road/end/end")
+    assert "from" not in loop["properties"] and loop["geometry"]["coordinates"][0] == loop["geometry"]["coordinates"][-1]
+
+
+def test_the_command():
+    out = subprocess.run([sys.executable, "-m", "null_island.cli", "streets", "--root", str(REPO), "--route", "bus-7"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines()[0] == ("streets: 42 roads; 299 intersections, 289 on the downtown grid; "
+                                          "560 segments; 48 with a scheduled bus, 18 more on detour paths")
+    assert "  route/bus-7/0: 32 segments, 31 intersections mid-trip, 6403 m" in out.stdout
+    assert "     200.4 m  segment grid-y+4/grid-x+2/grid-x+3 (against its coordinates)" in out.stdout
+
+
+# ---------------------------------------------------------------- the cleanup
+
+
+def edges(w, st):
+    """For every bus alignment edge and detour path edge, the (name, class) of each road it lies along."""
+    out = {}
+    paths = [(f["id"], f["geometry"]["coordinates"]) for f in w.alignments if f["id"].startswith("route/")]
+    paths += [(f"detour/{r['id']}", r["path"]) for r in w.records("detours")]
+    for pid, cs in paths:
+        for k in range(len(cs) - 1):
+            p, q = streets._xy(cs[k]), streets._xy(cs[k + 1])
+            out[(pid, k)] = {(r.name, r.highway) for r in st.roads.values() if streets.edge_along_road(p, q, r)}
+    return out
+
+
+def test_no_route_lost_its_street(w, st):
+    after = edges(world.load(REPO), st)
+    put_the_ring_back(w)
+    old = world.load(w.root)
+    before = edges(old, streets.build(old))
+    assert after.keys() == before.keys() and len(after) == 65
+    for key in after:
+        assert len(after[key]) == 1, key                               # one road under every edge now
+        assert {n for n, _ in after[key]} <= {n for n, _ in before[key]}, key   # a road of the same name as before
+    # Before, the ring and its grid street both lay under each of route 7's edges.
+    assert all(len(before[("route/bus-7", k)]) == 2 for k in range(8))
+    assert {c for v in after.values() for _, c in v if v} >= {"secondary"}
+    assert all(after[("route/bus-7", k)] == {(n, "secondary") for n, _ in after[("route/bus-7", k)]} for k in range(8))
+
+
+def test_the_ring_broke_t1_and_doubled_the_pavement(w, st):
+    put_the_ring_back(w)
+    assert w.codes() == {"T1"}
+    old = streets.build(world.load(w.root))
+    assert len(old.roads) == 46
+    # With the four ring features set aside, the proposal's counts: the cleanup changed no segment or intersection
+    # id, only the class of the 4th streets.
+    w.write_features(MAP, [f for f in w.features(MAP) if f["id"] not in {r[0] for r in RING}])
+    aside = streets.build(world.load(w.root))
+    assert list(aside.segments) == list(st.segments) and list(aside.intersections) == list(st.intersections)
+    assert {p: v.segments for p, v in aside.patterns.items()} == {p: v.segments for p, v in st.patterns.items()}
+
+
+def test_the_cleanup_changed_only_feed_version(w):
+    now = gtfs.files(world.load(REPO))
+    put_the_ring_back(w)
+    then = gtfs.files(world.load(w.root))
+    assert then.keys() == now.keys()
+    assert [n for n in now if now[n] != then[n]] == ["feed_info.txt"]
+    a, b = now["feed_info.txt"].splitlines(), then["feed_info.txt"].splitlines()
+    assert a[0] == b[0] and a[1].split(",")[:5] == b[1].split(",")[:5] and a[1].split(",")[6:] == b[1].split(",")[6:]
+
+
+def test_the_provisional_buildings_did_not_move(w):
+    now = geojson.dumps(buildings.features(world.load(REPO)))
+    put_the_ring_back(w)
+    assert geojson.dumps(buildings.features(world.load(w.root))) == now
+
+
+def test_streets_never_include_the_stadium(st):
+    w = world.load(REPO)
+    assert "equator-street-east--radius-road" in st.intersections
+    assert {"road/" + r for r in st.roads} == {f["id"] for f in w.map if f["id"].startswith("road/")}
+
+
+def test_alignments_unchanged_shape(st):
+    # The cleanup changed the map only: the bus alignments are the same file as when the stadium was placed.
+    assert hashlib.sha256((REPO / ALIGNMENTS).read_bytes()).hexdigest() == \
+        "6124ec350f97a6f9b016a11dff3b08c664e2c5ce29b64b817217a62eaa7b00af"
