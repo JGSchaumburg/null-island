@@ -121,6 +121,7 @@ The alignment carries geometry only. Name, colour and everything else are in the
 - A line or route whose first and last stop are the same is a **loop**. Its alignment is closed: the first and last coordinates are equal. A loop runs in one direction only.
 - Every other line or route runs in both directions. Direction 1 follows the same alignment and stops in reverse.
 - Lines list stations of their own mode. Routes list bus stops.
+- A bus alignment runs along streets: every edge of it lies within 2 m of one road ([T3](validation.md#streets)), so it can be matched to [street segments](streets.md#matching-a-path-to-the-streets). Every bus stop lies within 5 m of a road ([T4](validation.md#streets)).
 - Every station and every bus stop is served by at least one line or route.
 - The rail bridge in the base map carries an alignment: its `carries` tag names the alignment id, `line/rail-r2` in the seed ([base-map.md](base-map.md)).
 

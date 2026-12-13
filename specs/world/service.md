@@ -84,6 +84,7 @@ For a trip, walking its stops in `sequence` order (reversed for direction 1):
 - Segment running time is the `run_time_s` of the segment's direction 0 start record if given, else the segment distance divided by the mode's `speed_kmh`, in seconds, rounded to the nearest whole second (halves round up). A `run_time_s` applies to the same segment in both directions.
 - Arrival at the first stop equals the departure. At each intermediate stop, departure is arrival plus `dwell_s`. At the last stop, departure equals arrival.
 - Times are whole seconds and add up exactly: there is no rounding drift because each segment is rounded once and then summed.
+- Planned: a bus segment's running time comes from the typical day of traffic instead of the mode's speed ([bus running times](../feeds/gtfs-schedule.md#bus-running-times-from-the-typical-day)). Rail and subway keep this rule.
 
 ### Vehicle blocks
 
