@@ -8,6 +8,8 @@ Waits up to --wait seconds for /healthz, then fetches every endpoint of specs/ap
 fixed `at`, the viewer page and its files, and every file in the viewer's manifest under
 /viewer/vendor/. Each must answer 200 with its content type. The `baseline` VehiclePositions bytes
 must match --pinned, `realistic` must differ from them, and the default profile must be `realistic`.
+The page must be `no-cache` and name each of its own /viewer/ files with a `?v=` version, and a versioned
+file must be cached `immutable` (specs/api/endpoints.md#caching).
 
 Prints one line per request, `<status> <content type> <bytes> <path>`, and an `::error::` line per
 failure, then exits 1 if there was any. Standard library only, so it also runs inside the image.
@@ -15,6 +17,7 @@ failure, then exits 1 if there was any. Standard library only, so it also runs i
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -110,6 +113,22 @@ def main(argv=None):
     for entry in manifest:
         if entry["path"].endswith((".js", ".css")) and f"/viewer/vendor/{entry['path']}" not in page:
             fail(f"the viewer page does not link /viewer/vendor/{entry['path']}")
+
+    # The page is always revalidated; its files are addressed by content and cached forever.
+    if bodies["/"][0].get("Cache-Control") != "no-cache":
+        fail(f"the viewer page has Cache-Control {bodies['/'][0].get('Cache-Control')}, expected no-cache")
+    refs = re.findall(r'(?:src|href)="(/viewer/[^"]*)"', page)
+    unversioned = [u for u in refs if not re.search(r"\?v=[0-9a-f]{12}$", u)]
+    if not refs or unversioned:
+        fail(f"the viewer page names /viewer/ files without a version: {unversioned or 'none at all'}")
+    script = next((u for u in refs if u.startswith("/viewer/viewer.js?v=")), None)
+    if script is None:
+        fail("the viewer page does not load a versioned /viewer/viewer.js")
+    else:
+        status, _, headers, _ = fetch(base, script)
+        print(f"{status} {headers.get('Cache-Control')} {script}", flush=True)
+        if status != 200 or "immutable" not in (headers.get("Cache-Control") or ""):
+            fail(f"{script} answered {status} with Cache-Control {headers.get('Cache-Control')}, expected immutable")
 
     # The profiles: baseline's bytes are pinned (specs/behaviors/determinism.md#history-is-frozen),
     # realistic differs from them, and the default profile is realistic.
