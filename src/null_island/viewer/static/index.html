@@ -14,7 +14,19 @@
 <section id="panel" aria-label="Clock and controls">
   <h1>Null Island <span class="sub">SimTA live map</span></h1>
   <div id="clock" aria-live="off">Loading</div>
-  <div id="status" role="status">Loading the map</div>
+  <div id="status-line">
+    <div id="status" role="status">Loading the map</div>
+    <div id="flash" aria-live="polite"></div>
+  </div>
+  <div id="transport" role="group" aria-label="Time controls">
+    <button type="button" id="step-back" aria-label="Step back" title="Step back (comma)" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h2.5v12H4zM16 4v12L7.5 10z"/></svg></button>
+    <button type="button" id="play-pause" aria-label="Pause" aria-pressed="false" title="Pause (Space)" disabled><svg class="icon-pause" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4h3.5v12H5zM11.5 4H15v12h-3.5z"/></svg><svg class="icon-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4v12l10-6z"/></svg></button>
+    <button type="button" id="step-forward" aria-label="Step forward" title="Step forward (full stop)" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 4H16v12h-2.5zM4 4v12l8.5-6z"/></svg></button>
+    <span id="step-size" title="How far one step moves the time"></span>
+    <button type="button" id="copy-link" disabled>Copy link</button>
+  </div>
+  <p id="transport-hint" class="hint">Space pauses · <kbd>,</kbd> and <kbd>.</kbd> step</p>
+  <div id="link-box" hidden><label>Link to this moment <input type="text" id="link-field" readonly></label></div>
   <div class="buttons">
     <button type="button" id="time-toggle" aria-expanded="false" aria-controls="time-form">Time</button>
     <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
