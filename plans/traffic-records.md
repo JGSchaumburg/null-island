@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [street-model]
 specs:
   - specs/behaviors/traffic.md
