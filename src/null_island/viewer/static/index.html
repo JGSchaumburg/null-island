@@ -30,6 +30,7 @@
   <div class="buttons">
     <button type="button" id="time-toggle" aria-expanded="false" aria-controls="time-form">Time</button>
     <button type="button" id="legend-toggle" aria-expanded="false" aria-controls="legend">Legend</button>
+    <button type="button" id="alerts-toggle" aria-expanded="false" aria-controls="alerts" aria-label="Alerts, none in force">Alerts<span id="alerts-count" class="count zero" aria-hidden="true">0</span></button>
   </div>
   <form id="time-form" hidden>
     <label>Date <input type="date" id="time-date" required></label>
@@ -49,6 +50,7 @@
     </div>
     <p class="hint">Weekdays and weekends run different timetables. Few vehicles run between 1:00 and 5:00.</p>
   </form>
+  <div id="alerts" hidden></div>
   <div id="legend" hidden></div>
 </section>
 

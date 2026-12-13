@@ -98,6 +98,12 @@ const MODE_OF_TYPE = { 1: 'subway', 2: 'rail', 3: 'bus' };
 const MODE_NAMES = { subway: 'Subway', rail: 'Rail', bus: 'Bus' };
 const ICON_PX = { bus: 22, subway: 26, rail: 32 };   // marker size in CSS pixels
 const FONT = ['Noto Sans Regular'];
+const EMPTY = { type: 'FeatureCollection', features: [] };
+const NONE = ['in', ['get', 'id'], ['literal', []]];
+const HIGHLIGHT = '#ffe14d';         // the halo of a route an alert shown on the map informs
+const HIGHLIGHT_RING = '#1a5fb4';    // and the ring of its stops
+const NOT_SERVED = '#c0141c';        // a stop not served
+const TEMPORARY = '#b35900';         // a temporary stop of a detour
 const FONT_BOLD = ['Noto Sans Medium'];
 
 // Vehicle markers, pointing north in a 64 x 64 box: an arrow for a bus, one long car for a subway
@@ -116,7 +122,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const hex = (c) => `#${(c || '888888').toLowerCase()}`;
 const rgb = (c) => [0, 2, 4].map((i) => parseInt((c || '888888').slice(i, i + 2), 16));
 
-window.__viewer = { ready: false, errors: [], updates: 0, feedCount: null, tCur: null, frameMs: [], state: null };
+window.__viewer = { ready: false, errors: [], updates: 0, feedCount: null, tCur: null, frameMs: [], state: null, bytes: {} };
 
 function fail(message) {
   window.__viewer.errors.push(message);
@@ -236,6 +242,15 @@ function projectNear(shape, lon, lat, near) {
   return best === null ? near : best;
 }
 
+// The distance along `shape` of the point at distance s on `from`, if that point is on `shape` within 1 m; else
+// null. Used when a trip's shape changes under the time controls.
+function onShapeNear(from, s, shape) {
+  const at = pointAt(from, s, 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+  const s2 = projectNear(shape, at.lon, at.lat, s);
+  const on = pointAt(shape, s2, 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+  return Math.hypot(on.lon - at.lon, on.lat - at.lat) * M_PER_DEG <= 1 ? s2 : null;
+}
+
 function distanceToShape(shape, lon, lat) {
   const px = lon * M_PER_DEG, py = lat * M_PER_DEG;
   let best = Infinity;
@@ -247,6 +262,61 @@ function distanceToShape(shape, lon, lat) {
     best = Math.min(best, Math.hypot(ax + dx * t - px, ay + dy * t - py));
   }
   return best;
+}
+
+// The coordinates [lon, lat] of an encoded polyline: Google's polyline algorithm, latitude first, at
+// `precision` decimals (specs/behaviors/disruption.md#detours writes a detour's shape at 5).
+function decodePolyline(text, precision = 5) {
+  const factor = 10 ** precision, out = [];
+  let i = 0, lat = 0, lon = 0;
+  const next = () => {
+    let shift = 0, result = 0, b;
+    do {
+      b = text.charCodeAt(i++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && i < text.length);
+    return (result & 1) ? ~(result >> 1) : (result >> 1);
+  };
+  while (i < text.length) {
+    lat += next();
+    if (i >= text.length) break;
+    lon += next();
+    out.push([lon / factor, lat / factor]);
+  }
+  return out;
+}
+
+// The coordinates of a shape from distance s0 to s1.
+function subShape(shape, s0, s1) {
+  const at = { lon: 0, lat: 0, bearing: 0, seg: 0 };
+  pointAt(shape, s0, 0, at);
+  const coords = [[at.lon, at.lat]];
+  for (let i = 0; i < shape.n; i++) {
+    if (shape.cum[i] > s0 && shape.cum[i] < s1) coords.push([shape.xs[i] / M_PER_DEG, shape.ys[i] / M_PER_DEG]);
+  }
+  pointAt(shape, s1, 0, at);
+  coords.push([at.lon, at.lat]);
+  return coords;
+}
+
+// A detour's path and closed stretch: walk the modified and the scheduled shape from each end while they
+// agree within 3 m at the same distance along them (specs/screens/map-viewer.md#disruptions). What is left
+// of the modified shape is the path; what is left of the scheduled shape is the stretch not driven.
+function splitDetour(mod, sched) {
+  const TOL = 3, STEP = 2, a = { lon: 0, lat: 0, bearing: 0, seg: 0 }, b = { lon: 0, lat: 0, bearing: 0, seg: 0 };
+  const agree = (s1, s2) => {
+    pointAt(mod, s1, 0, a);
+    pointAt(sched, s2, 0, b);
+    return Math.hypot(a.lon - b.lon, a.lat - b.lat) * M_PER_DEG <= TOL;
+  };
+  const most = Math.min(mod.length, sched.length);
+  let head = 0;
+  while (head + STEP <= most && agree(head + STEP, head + STEP)) head += STEP;
+  let tail = 0;
+  while (tail + STEP <= most - head && agree(mod.length - tail - STEP, sched.length - tail - STEP)) tail += STEP;
+  if (head >= mod.length - tail || head >= sched.length - tail) return null;
+  return { path: subShape(mod, head, mod.length - tail), closed: subShape(sched, head, sched.length - tail) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -299,6 +369,246 @@ function readSchedule(buffer) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Disruptions: what the trip updates and alerts feeds say, read at the drawn time
+// (specs/screens/map-viewer.md#disruptions). Display only.
+
+const EFFECT_TEXT = {
+  NO_SERVICE: 'No service', REDUCED_SERVICE: 'Reduced service', SIGNIFICANT_DELAYS: 'Significant delays', DETOUR: 'Detour',
+  ADDITIONAL_SERVICE: 'Additional service', MODIFIED_SERVICE: 'Modified service', OTHER_EFFECT: 'Other effect',
+  UNKNOWN_EFFECT: 'Unknown effect', STOP_MOVED: 'Stop moved', NO_EFFECT: 'No effect', ACCESSIBILITY_ISSUE: 'Accessibility issue',
+};
+const CAUSE_TEXT = {
+  UNKNOWN_CAUSE: 'Unknown cause', OTHER_CAUSE: 'Other cause', TECHNICAL_PROBLEM: 'Technical problem', STRIKE: 'Strike',
+  DEMONSTRATION: 'Demonstration', ACCIDENT: 'Accident', HOLIDAY: 'Holiday', WEATHER: 'Weather', MAINTENANCE: 'Maintenance',
+  CONSTRUCTION: 'Construction', POLICE_ACTIVITY: 'Police activity', MEDICAL_EMERGENCY: 'Medical emergency',
+};
+const NOT_SERVED_EFFECTS = new Set(['NO_SERVICE', 'DETOUR']);
+const TU_EVERY_S = 30;     // trip updates are read again once the moment is this many simulated seconds on
+const TU_EVERY_MS = 5000; // and this much real time has passed, unless a vehicle card is open
+const SOON_S = 3600;       // cancelled trips starting within this are counted apart
+
+// Unix seconds of a GTFS service date and time, `20261215` and `12:15:00` (hours may pass 24).
+function scheduledAt(date, time) {
+  if (!/^\d{8}$/.test(date || '') || !/^\d+:\d\d:\d\d$/.test(time || '')) return null;
+  const [h, m, s] = time.split(':').map(Number);
+  return Date.UTC(Number(date.slice(0, 4)), Number(date.slice(4, 6)) - 1, Number(date.slice(6, 8))) / 1000 + h * 3600 + m * 60 + s;
+}
+
+function serviceDate(t) {
+  return new Date(Math.floor(t) * 1000).toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function translated(ts) {
+  const list = ts && ts.translation;
+  if (!list || !list.length) return '';
+  return (list.find((x) => x.language === 'en') || list[0]).text || '';
+}
+
+class Disruptions {
+  constructor(schedule) {
+    this.schedule = schedule;
+    this.shapes = new Map();       // modified shapes by shape_id, decoded once and kept, so a shape is one object
+    this.splits = new Map();       // path and closed stretch by shape_id
+    this.detours = [];             // the TripModifications of the last trip updates read
+    this.byTrip = new Map();       // `<trip_id>@<YYYYMMDD>` -> detour
+    this.updates = new Map();      // `<trip_id>@<YYYYMMDD>` -> { delay, modified, skipped }
+    this.cancelled = [];           // { trip, route, start, state } of the CANCELED trips
+    this.temporary = new Map();    // temporary stops, the Stop entities of the last trip updates read, by stop_id
+    this.tempInForce = new Map();  // at the drawn time: temporary stops of detours in force
+    this.alerts = [];
+    this.tuAt = null;              // the moment of the last trip updates read, and of the last alerts read
+    this.alertsAt = null;
+    this.seq = { 'trip-updates': 0, alerts: 0 };    // the newest read sent,
+    this.done = { 'trip-updates': 0, alerts: 0 };   // and the newest applied, so a late older answer is ignored
+    this.trouble = { 'trip-updates': false, alerts: false };
+    this.inForce = [];             // at the drawn time: alerts in force,
+    this.counts = new Map();       // cancelled trips per route id, [now, soon],
+    this.notServed = new Map();    // stops not served, by stop id
+    this.selected = null;          // the alert shown on the map
+    this.mapKey = null;
+    this.listKey = null;
+    this.reads = 0;
+  }
+
+  applied(kind, seq) {
+    if (seq !== undefined) this.done[kind] = seq;
+    return this.done[kind];
+  }
+
+  // The shape a vehicle on trip `tripId` on service date `date` is reported on, when it is detoured.
+  shapeFor(tripId, date) {
+    const d = this.byTrip.get(`${tripId}@${date}`);
+    return d ? d.shape : null;
+  }
+
+  takeTripUpdates(feed) {
+    const sch = this.schedule;
+    const polylines = new Map();
+    for (const e of feed.entity || []) if (e.shape && e.shape.shapeId) polylines.set(e.shape.shapeId, e.shape.encodedPolyline || '');
+    const detours = [], byTrip = new Map(), updates = new Map(), cancelled = [], temporary = new Map();
+    for (const e of feed.entity || []) {
+      const st = e.stop;
+      if (!st || !st.stopId) continue;
+      temporary.set(st.stopId, { id: st.stopId, name: translated(st.stopName) || st.stopId, lat: Number(st.stopLat || 0),
+        lon: Number(st.stopLon || 0), temporary: true });
+    }
+    for (const e of feed.entity || []) {
+      const tm = e.tripModifications;
+      if (!tm) continue;
+      const mod = (tm.modifications || [])[0] || {};
+      const dates = tm.serviceDates || [];
+      for (const sel of tm.selectedTrips || []) {
+        const id = sel.shapeId;
+        let shape = this.shapes.get(id);
+        if (!shape && polylines.has(id)) {
+          const pts = decodePolyline(polylines.get(id));
+          if (pts.length >= 2) { shape = makeShape(pts); this.shapes.set(id, shape); }
+        }
+        if (!shape) continue;
+        const trip = (sel.tripIds || []).map((t) => sch.trips.get(t)).find(Boolean);
+        const sched = trip && sch.shapes.get(trip.shape);
+        if (!this.splits.has(id)) this.splits.set(id, sched ? splitDetour(shape, sched) : null);
+        const notServed = [mod.startStopSelector, mod.endStopSelector].filter((x) => x && x.stopId).map((x) => x.stopId);
+        const d = { id: e.id, shapeId: id, shape, route: trip ? sch.routes.get(trip.route) : null, alertId: mod.serviceAlertId || null,
+          alert: null, dates: new Set(dates), notServed: [...new Set(notServed)], split: this.splits.get(id), inForce: false,
+          temporary: (mod.replacementStops || []).map((r) => temporary.get(r.stopId)).filter(Boolean) };
+        detours.push(d);
+        for (const t of sel.tripIds || []) for (const date of dates) byTrip.set(`${t}@${date}`, d);
+      }
+    }
+    for (const e of feed.entity || []) {
+      const tu = e.tripUpdate;
+      if (!tu || !tu.trip) continue;
+      const trip = tu.trip;
+      const stu = tu.stopTimeUpdate || [];
+      const first = stu.find((u) => (u.arrival && u.arrival.delay !== undefined) || (u.departure && u.departure.delay !== undefined));
+      const delay = tu.delay !== undefined ? tu.delay
+        : first ? (first.arrival && first.arrival.delay !== undefined ? first.arrival.delay : first.departure.delay) : null;
+      if (trip.modifiedTrip) {
+        const key = `${trip.modifiedTrip.affectedTripId}@${trip.modifiedTrip.startDate}`;
+        const u = updates.get(key) || { skipped: [] };
+        Object.assign(u, { delay, modified: true, next: stu.length && stu[0].stopId ? stu[0].stopId : null });
+        updates.set(key, u);
+      } else if (trip.scheduleRelationship === 'CANCELED') {
+        const s = sch.trips.get(trip.tripId);
+        cancelled.push({ trip: trip.tripId, route: trip.routeId || (s && s.route), start: scheduledAt(trip.startDate, trip.startTime), state: 0 });
+      } else if (trip.tripId) {
+        const key = `${trip.tripId}@${trip.startDate}`;
+        const u = updates.get(key) || { modified: false };
+        if (!u.modified) u.delay = delay;
+        u.skipped = stu.filter((x) => x.scheduleRelationship === 'SKIPPED' && x.stopId).map((x) => x.stopId);
+        updates.set(key, u);
+      }
+    }
+    Object.assign(this, { detours, byTrip, updates, cancelled, temporary, tuAt: Number(feed.header.timestamp) });
+    this.link();
+  }
+
+  takeAlerts(feed) {
+    const sch = this.schedule;
+    this.alerts = (feed.entity || []).filter((e) => e.alert).map((e) => {
+      const a = e.alert, informed = a.informedEntity || [];
+      const routeIds = [...new Set(informed.filter((x) => x.routeId && !x.stopId).map((x) => x.routeId))];
+      for (const x of informed) if (x.routeId && x.stopId && !routeIds.includes(x.routeId)) routeIds.push(x.routeId);
+      const num = (v, open) => (v === undefined || v === null || v === 0 ? open : Number(v));
+      const periods = (a.activePeriod || []).map((p) => [num(p.start, -Infinity), num(p.end, Infinity)]);
+      return {
+        id: e.id, header: translated(a.headerText), description: translated(a.descriptionText), url: translated(a.url),
+        effect: a.effect || 'UNKNOWN_EFFECT', cause: a.cause || 'UNKNOWN_CAUSE',
+        routes: routeIds.map((id) => sch.routes.get(id)).filter(Boolean),
+        stops: [...new Set(informed.filter((x) => x.stopId).map((x) => x.stopId))],
+        trips: new Set(informed.filter((x) => x.trip && x.trip.tripId).map((x) => x.trip.tripId)),
+        periods: periods.length ? periods : [[-Infinity, Infinity]], window: null,
+      };
+    });
+    this.alertsAt = Number(feed.header.timestamp);
+    this.link();
+  }
+
+  link() {
+    const byId = new Map(this.alerts.map((a) => [a.id, a]));
+    for (const d of this.detours) d.alert = d.alertId ? byId.get(d.alertId) || null : null;
+    this.reads++;
+  }
+
+  // Whether the last alerts read holds every alert in force at moment t: t from that read to the end of its date.
+  alertsCover(t) {
+    return this.alertsAt !== null && t >= this.alertsAt && Math.floor(t / 86400) === Math.floor(this.alertsAt / 86400);
+  }
+
+  // A stop's name: a stop of the schedule, or a temporary stop of a detour.
+  stopName(stopId) {
+    const t = this.temporary.get(stopId);
+    if (t) return t.name;
+    const m = this.marker(stopId);
+    return m ? m.name : stopId;
+  }
+
+  // A station's or stop's own marker: a platform marks its station.
+  marker(stopId) {
+    const s = this.schedule.stops.get(stopId);
+    if (!s) return null;
+    return s.parent && this.schedule.stops.has(s.parent) ? this.schedule.stops.get(s.parent) : s;
+  }
+
+  // What is in force at drawn time d. Returns which views changed: { map, list }.
+  refresh(d) {
+    const inForce = [];
+    for (const a of this.alerts) {
+      a.window = null;
+      for (const p of a.periods) if (p[0] <= d && d < p[1]) { a.window = p; break; }
+      if (a.window) inForce.push(a);
+    }
+    const date = serviceDate(d);
+    for (const x of this.detours) x.inForce = x.alert ? Boolean(x.alert.window) : x.dates.has(date);
+    const counts = new Map();
+    for (const c of this.cancelled) {
+      c.state = c.start === null ? 0 : c.start <= d ? 1 : c.start <= d + SOON_S ? 2 : 0;
+      if (!c.state || !c.route) continue;
+      const n = counts.get(c.route) || [0, 0];
+      n[c.state - 1]++;
+      counts.set(c.route, n);
+    }
+    const notServed = new Map();
+    const mark = (stopId, why) => {
+      const m = this.marker(stopId);
+      if (!m) return;
+      const n = notServed.get(m.id) || { stop: m, why: [] };
+      if (why && !n.why.includes(why)) n.why.push(why);
+      notServed.set(m.id, n);
+    };
+    for (const a of inForce) if (NOT_SERVED_EFFECTS.has(a.effect)) for (const s of a.stops) mark(s, a.header);
+    for (const x of this.detours) if (x.inForce) for (const s of x.notServed) mark(s, x.alert ? x.alert.header : 'Detour');
+    const tempInForce = new Map();
+    for (const x of this.detours) if (x.inForce) for (const t of x.temporary) tempInForce.set(t.id, { stop: t, why: x.alert ? x.alert.header : 'Detour' });
+    this.tempInForce = tempInForce;
+    if (this.selected && !inForce.some((a) => a.id === this.selected)) this.selected = null;
+    this.inForce = inForce;
+    this.counts = counts;
+    this.notServed = notServed;
+    const mapKey = `${this.detours.filter((x) => x.inForce).map((x) => x.id).join()}|${[...notServed.keys()].join()}|${[...tempInForce.keys()].join()}|${this.selected}`;
+    const listKey = `${inForce.map((a) => `${a.id}:${a.window[0]}`).join()}|${[...counts].map(([r, n]) => `${r}:${n}`).join()}|${this.selected}`;
+    const changed = { map: mapKey !== this.mapKey, list: listKey !== this.listKey };
+    this.mapKey = mapKey;
+    this.listKey = listKey;
+    return changed;
+  }
+
+  // The alerts list's entries: each alert in force, then one for cancelled trips on routes no alert informs.
+  entries() {
+    const covered = new Set();
+    const list = this.inForce.map((a) => {
+      const cancels = a.routes.filter((r) => this.counts.has(r.id)).map((r) => r.id);
+      cancels.forEach((r) => covered.add(r));
+      return { alert: a, cancels };
+    });
+    const rest = [...this.counts.keys()].filter((r) => !covered.has(r)).sort();
+    if (rest.length) list.push({ alert: null, cancels: rest });
+    return list;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The vehicles as drawn: about one update behind the feed (specs/screens/map-viewer.md#vehicles)
 //
 // Every vehicle is drawn at one drawn time. Each update re-plans it as a straight line in real time that
@@ -320,9 +630,11 @@ function slideAt(v, d) {
 }
 
 class Fleet {
-  // speed: simulated seconds per real second while playing; 0 while the time stands still.
-  constructor(schedule, speed = FIXED ? 0 : SPEED) {
+  // speed: simulated seconds per real second while playing; 0 while the time stands still. paths: the
+  // Disruptions that know which trips are detoured, or null to draw every trip on its scheduled shape.
+  constructor(schedule, speed = FIXED ? 0 : SPEED, paths = null) {
     this.schedule = schedule;
+    this.paths = paths;
     this.list = [];
     this.byId = new Map();
     this.tCur = null;         // header.timestamp of the newest update
@@ -387,6 +699,31 @@ class Fleet {
     this.clockRate = rate;
   }
 
+  // The shape the feed reports a vehicle on: its detour's modified shape, else its trip's scheduled shape.
+  shapeOf(vp, trip) {
+    const m = this.paths && vp.trip.startDate ? this.paths.shapeFor(vp.trip.tripId, vp.trip.startDate) : null;
+    return m || this.schedule.shapes.get(trip.shape);
+  }
+
+  // A vehicle whose trip's shape changed (a detour read for the first time, or taken out) carries on along the
+  // new shape from where it is drawn at drawn time d, if that point is on the new shape. Returns false if not.
+  reshape(v, shape, d) {
+    const at = { lon: 0, lat: 0, bearing: 0, seg: 0 }, on = { lon: 0, lat: 0, bearing: 0, seg: 0 };
+    const s = slideAt(v, d);
+    pointAt(v.shape, s, 0, at);
+    const s2 = projectNear(shape, at.lon, at.lat, s);
+    pointAt(shape, s2, 0, on);
+    if (Math.hypot(on.lon - at.lon, on.lat - at.lat) * M_PER_DEG > 1) return false;
+    // The last feed position on the new shape, if it is on it too; else the drawn point, now.
+    pointAt(v.shape, v.feedS, 0, at);
+    const f = projectNear(shape, at.lon, at.lat, v.feedS);
+    pointAt(shape, f, 0, on);
+    const feedOn = Math.hypot(on.lon - at.lon, on.lat - at.lat) * M_PER_DEG <= 1 && f >= s2;
+    Object.assign(v, { shape, seg: 0, feedS: feedOn ? f : s2, feedT: feedOn ? v.feedT : d, drawnS: s2, drawShape: shape, checkAt: null });
+    this.slide(v, d, s2, d, s2);
+    return true;
+  }
+
   // Take one decoded FeedMessage that arrived at real time `now`. Returns false if it is not new.
   ingest(feed, now) {
     const t = Number(feed.header.timestamp);
@@ -401,17 +738,18 @@ class Fleet {
       const vp = e.vehicle;
       if (!vp || !vp.position || !vp.trip) continue;
       const trip = this.schedule.trips.get(vp.trip.tripId);
-      const shape = trip && this.schedule.shapes.get(trip.shape);
+      const shape = trip && this.shapeOf(vp, trip);
       if (!shape) { skipped++; continue; }
       const id = (vp.vehicle && vp.vehicle.id) || e.id;
       const lon = vp.position.longitude, lat = vp.position.latitude;
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
       let v = this.byId.get(id);
+      if (v && !v.next && v.trip === trip && v.shape !== shape && (snap || !this.reshape(v, shape, d))) v = null;
       if (v && v.next) {
         if (v.next.trip === trip) {
           // Still running in, or just in: the position waiting on the new trip moves on, the run is not cut.
           const n = v.next, s = projectForward(n.shape, lon, lat, n.feedS);
-          v.vmax = Math.max(v.vmax, (s - n.feedS) / (t - n.feedT));
+          if (t > n.feedT) v.vmax = Math.max(v.vmax, (s - n.feedS) / (t - n.feedT));
           Object.assign(n, { route, vp, feedS: s, feedT: t });
           if (snap || d >= v.t1) this.takeNextTrip(v, d, t, snap);
           next.set(id, v);
@@ -439,7 +777,7 @@ class Fleet {
         this.slide(v, t, s, t, s);
       } else {
         const s = projectForward(shape, lon, lat, v.feedS);
-        v.vmax = Math.max(v.vmax, (s - v.feedS) / (t - v.feedT));
+        if (t > v.feedT) v.vmax = Math.max(v.vmax, (s - v.feedS) / (t - v.feedT));
         this.slide(v, d, snap ? s : slideAt(v, d), t, s);
         if (snap) v.checkAt = null;
         Object.assign(v, { route, vp, feedS: s, feedT: t });
@@ -507,16 +845,22 @@ class Fleet {
       const vp = e.vehicle;
       if (!vp || !vp.position || !vp.trip) continue;
       const trip = this.schedule.trips.get(vp.trip.tripId);
-      const shape = trip && this.schedule.shapes.get(trip.shape);
+      const shape = trip && this.shapeOf(vp, trip);
       if (!shape) { skipped++; continue; }
       const id = (vp.vehicle && vp.vehicle.id) || e.id;
       const lon = vp.position.longitude, lat = vp.position.latitude;
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
       const old = d0 === null ? null : this.byId.get(id);
       let s, tw = null;
+      // The same trip on another shape (a detour read or taken out): where it is drawn on a part the two share.
+      const shared = old && old.trip === trip && old.drawShape && old.drawShape !== shape
+        ? onShapeNear(old.drawShape, old.drawnS, shape) : null;
       if (old && old.trip === trip && old.drawShape === shape) {
         s = projectNear(shape, lon, lat, old.drawnS);
         tw = { shape, s0: old.drawnS, s1: s };
+      } else if (shared !== null) {
+        s = projectNear(shape, lon, lat, shared);
+        tw = { shape, s0: shared, s1: s };
       } else {
         s = projectForward(shape, lon, lat, 0);
         const cur = old && old.drawShape;
@@ -613,14 +957,20 @@ async function loadDecoder() {
   FeedMessage = protobuf.parse(proto, { keepCase: false }).root.lookupType('transit_realtime.FeedMessage');
 }
 
-async function readFeed(query, signal) {
-  const r = await fetch(`${PREFIX}/gtfs-rt/vehicle-positions?${query}`, { cache: 'no-store', signal });
+// One realtime feed, `vehicle-positions`, `trip-updates` or `alerts`, decoded. Counts the bytes read.
+async function readFeed(query, signal, kind = 'vehicle-positions') {
+  const r = await fetch(`${PREFIX}/gtfs-rt/${kind}?${query}`, { cache: 'no-store', signal });
   if (!r.ok) {
     let message = `the feed answered ${r.status}`;
     try { const body = await r.json(); if (body.message) message = `The feed says: ${body.message}`; } catch (e) { /* not JSON */ }
     throw new Error(message);
   }
-  const msg = FeedMessage.decode(new Uint8Array(await r.arrayBuffer()));
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const count = window.__viewer.bytes[kind] || (window.__viewer.bytes[kind] = { reads: 0, bytes: 0, last: 0 });
+  count.reads++;
+  count.bytes += bytes.length;
+  count.last = bytes.length;
+  const msg = FeedMessage.decode(bytes);
   const feed = FeedMessage.toObject(msg, { longs: Number, enums: String, defaults: false });
   // What produced the response (specs/api/endpoints.md#what-produced-the-response).
   feed.producedBy = { profile: r.headers.get('Null-Island-Profile'), seed: r.headers.get('Null-Island-Seed') };
@@ -691,6 +1041,12 @@ function style(world, alignments, buildings, schedule) {
       stations: { type: 'geojson', data: net.stations },
       busStops: { type: 'geojson', data: net.busStops },
       buildings: { type: 'geojson', data: buildings },
+      // Disruptions at the drawn time (specs/screens/map-viewer.md#disruptions), empty until read.
+      detourPaths: { type: 'geojson', data: EMPTY },
+      detourClosed: { type: 'geojson', data: EMPTY },
+      notServed: { type: 'geojson', data: EMPTY },
+      highlightStops: { type: 'geojson', data: EMPTY },
+      temporaryStops: { type: 'geojson', data: EMPTY },
     },
     layers: [
       { id: 'water', type: 'background', paint: { 'background-color': COLOURS.water } },
@@ -713,6 +1069,10 @@ function style(world, alignments, buildings, schedule) {
         paint: { 'line-color': COLOURS.road, 'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 0.5, 16, 6] } },
       { id: 'bridge', type: 'line', source: 'world', filter: kind('bridge'),
         paint: { 'line-color': '#8a8577', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 5, 16, 16] } },
+      // The routes an alert shown on the map informs: a light halo under the line.
+      { id: 'route-highlight-halo', type: 'line', source: 'lines', filter: NONE,
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': HIGHLIGHT, 'line-opacity': 0.9, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 9, 16, 20] } },
       // The network. Subway: thin, light, dashed (underground). Rail: dark with a white dash. Bus: thin solid.
       { id: 'route-subway', type: 'line', source: 'lines', filter: ['==', ['get', 'mode'], 'subway'],
         paint: { 'line-color': ['get', 'colour'], 'line-opacity': 0.7, 'line-dasharray': [2, 1.2],
@@ -725,6 +1085,17 @@ function style(world, alignments, buildings, schedule) {
         paint: { 'line-color': ['get', 'colour'], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.5, 16, 7] } },
       { id: 'route-rail-dash', type: 'line', source: 'lines', filter: ['==', ['get', 'mode'], 'rail'],
         paint: { 'line-color': '#ffffff', 'line-dasharray': [3, 3], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.2, 16, 2.5] } },
+      // A detour in force: the stretch of the route not driven, covered pale grey with dark dashes, and the path
+      // the buses take, dashed in the route's colour on a white casing. Wider while its alert is shown on the map.
+      { id: 'detour-closed', type: 'line', source: 'detourClosed', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#cdc8bd', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['get', 'hl'], 7, 5], 16, ['case', ['get', 'hl'], 14, 10]] } },
+      { id: 'detour-closed-dash', type: 'line', source: 'detourClosed',
+        paint: { 'line-color': '#3a3a3a', 'line-dasharray': [1.2, 1.2], 'line-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 16, 3] } },
+      { id: 'detour-path-casing', type: 'line', source: 'detourPaths', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['get', 'hl'], 8, 5.5], 16, ['case', ['get', 'hl'], 15, 11]] } },
+      { id: 'detour-path', type: 'line', source: 'detourPaths', layout: { 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'colour'], 'line-dasharray': [1.6, 0.9],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, ['case', ['get', 'hl'], 4.5, 3], 16, ['case', ['get', 'hl'], 9, 6]] } },
       // Stations and stops sit on the ground: under the vehicles and the buildings, labels on top.
       { id: 'bus-stops', type: 'circle', source: 'busStops', minzoom: 14.5,
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 2.5, 17, 5], 'circle-color': '#ffffff',
@@ -732,6 +1103,25 @@ function style(world, alignments, buildings, schedule) {
       { id: 'stations', type: 'circle', source: 'stations',
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 3.5, 16, 8], 'circle-color': '#ffffff',
           'circle-stroke-color': '#2b2b2b', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 16, 2.5] } },
+      // Stops an alert shown on the map informs, and stops not served at the drawn time: a red ring and cross.
+      { id: 'highlight-stops', type: 'circle', source: 'highlightStops',
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 8, 16, 14], 'circle-color': 'rgba(0,0,0,0)',
+          'circle-stroke-color': HIGHLIGHT_RING, 'circle-stroke-width': 3, 'circle-pitch-alignment': 'map' } },
+      { id: 'not-served', type: 'circle', source: 'notServed',
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5.5, 16, 10], 'circle-color': '#ffffff',
+          'circle-stroke-color': NOT_SERVED, 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 16, 3] } },
+      { id: 'not-served-cross', type: 'symbol', source: 'notServed',
+        layout: { 'text-field': '\u00d7', 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 13, 16, 22],
+          'text-allow-overlap': true, 'text-ignore-placement': true, 'text-offset': [0, -0.05] },
+        paint: { 'text-color': NOT_SERVED } },
+      // A temporary stop of a detour in force: a white disc with an amber ring and a bold T, never like a stop of the schedule.
+      { id: 'temporary-stops', type: 'circle', source: 'temporaryStops',
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 6.5, 16, 11], 'circle-color': '#ffffff',
+          'circle-stroke-color': TEMPORARY, 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 2, 16, 3] } },
+      { id: 'temporary-stops-t', type: 'symbol', source: 'temporaryStops',
+        layout: { 'text-field': 'T', 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10, 16, 15],
+          'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': TEMPORARY } },
       // Vehicles are drawn here by deck.gl, below the buildings.
       { id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12,
         paint: { 'fill-extrusion-color': COLOURS.building, 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.9 } },
@@ -943,6 +1333,17 @@ function setStatus(r) {
   const s = $('status');
   s.textContent = (r.n ? `${r.n} vehicle${r.n === 1 ? '' : 's'} in service` : 'No vehicles in service at this time')
     + ` · ${speedText()}${r.produced}`;
+  // A disruption feed that could not be read (specs/screens/map-viewer.md#reading-the-feeds).
+  const D = window.__viewer.state && window.__viewer.state.disruptions;
+  const warn = [];
+  if (D && D.trouble['trip-updates']) warn.push('Trip updates not read: delays and detours may be out of date');
+  if (D && D.trouble.alerts) warn.push('Alerts not read');
+  if (warn.length) {
+    const w = document.createElement('span');
+    w.className = 'warn';
+    w.textContent = ` · ${warn.join(' · ')}`;
+    s.appendChild(w);
+  }
 }
 
 // Read the feed at a fixed moment and show it, sliding every vehicle there. One request per call; a newer
@@ -954,10 +1355,20 @@ async function showMoment(state, t) {
   T.abort = ctl;
   T.pending = true;
   try {
-    const feed = await readFeed(feedQuery({ at: t }), ctl.signal);
+    // The moment's trip updates (for detours and delays) and, when the last read does not cover it, its alerts,
+    // so the vehicles, detours and alerts of one moment show together.
+    const q = feedQuery({ at: t });
+    const tu = readDisruption(state, 'trip-updates', q, ctl.signal);
+    const al = state.disruptions.alertsCover(t) ? null : readDisruption(state, 'alerts', q, ctl.signal);
+    tu.catch(() => {});
+    if (al) al.catch(() => {});
+    const feed = await readFeed(q, ctl.signal);
+    await tu;
+    if (al) await al;
     if (seq !== T.seq || T.playing) return;
     state.fleet.place(feed, performance.now(), SLIDE_MS);
     report(state, feed);
+    refreshDisruptions(state);
   } catch (e) {
     if (seq !== T.seq || T.playing || e.name === 'AbortError') return;
     // The service refused the moment: stay on the moment shown.
@@ -1153,49 +1564,245 @@ function setupLegend(schedule) {
 
 const STATUS_TEXT = { STOPPED_AT: 'Stopped at', IN_TRANSIT_TO: 'In transit to', INCOMING_AT: 'Arriving at' };
 
-function vehicleDetails(v, schedule) {
-  const vp = v.vp, r = v.route;
+// A delay in plain words: `on time`, `40 s late`, `2 min late`, `1 min early`.
+function delayText(s) {
+  if (s === null || s === undefined || Number.isNaN(Number(s))) return '';
+  const n = Math.round(Number(s)), a = Math.abs(n), word = n > 0 ? 'late' : 'early';
+  if (n === 0) return 'on time';
+  return a < 60 ? `${a} s ${word}` : `${Math.round(a / 60)} min ${word}`;
+}
+
+// What a route is called in a sentence: `Route 3`, `Headway Line`.
+function routeWords(r) {
+  return r.mode === 'bus' ? `Route ${r.ref}` : r.name;
+}
+
+function vehicleDetails(v, state) {
+  const vp = v.vp, r = v.route, schedule = state.schedule, D = state.disruptions;
   const stop = schedule.stops.get(vp.stopId);
   const stopName = stop ? stop.name : vp.stopId;
   const label = (vp.vehicle && vp.vehicle.label) || v.id;
+  const key = `${vp.trip.tripId}@${vp.trip.startDate}`;
+  const u = D.updates.get(key), detour = D.byTrip.get(key);
+  const delay = u ? delayText(u.delay) : '';
+  const lines = [];
+  if (delay) lines.push(`<div class="delay${u.delay >= 60 ? ' late' : ''}">${esc(delay[0].toUpperCase() + delay.slice(1))}${u.modified ? ' on the detour timetable' : ''}</div>`);
+  if (detour) lines.push(`<div class="disrupted">Detoured${detour.alert ? `: ${esc(detour.alert.header)}` : ''}</div>`);
+  if (u && u.skipped && u.skipped.length && !detour) {
+    const names = u.skipped.map((id) => { const m = D.marker(id); return m ? m.name : id; });
+    lines.push(`<div class="disrupted">Skips ${esc([...new Set(names)].join(', '))}</div>`);
+  }
+  for (const a of D.inForce) {
+    if (detour && a === detour.alert) continue;
+    if ((r && a.routes.includes(r)) || a.trips.has(vp.trip.tripId)) lines.push(`<div class="alert-line">${esc(a.header)}</div>`);
+  }
   return `<h2>${esc(label)}</h2>`
     + (r ? `<div><span class="badge" style="background:${esc(r.colour)}">${esc(r.ref)}</span>${esc(MODE_NAMES[r.mode])}, ${esc(r.name)}</div>` : '')
     + (v.trip.headsign ? `<div>To ${esc(v.trip.headsign)}</div>` : '')
-    + (stopName ? `<div>${esc(STATUS_TEXT[vp.currentStatus] || 'Next')} ${esc(stopName)}</div>` : '')
+    + (detour && u && u.next ? `<div>Next stop: ${esc(D.stopName(u.next))}</div>`
+      : stopName ? `<div>${esc(STATUS_TEXT[vp.currentStatus] || 'Next')} ${esc(stopName)}</div>` : '')
+    + lines.join('')
     + `<div class="muted">vehicle ${esc(v.id)}<br>trip ${esc(v.trip.id)}</div>`;
 }
 
-function stopDetails(props, schedule) {
+function stopDetails(props, state) {
+  const schedule = state.schedule;
+  const temp = state.disruptions.tempInForce.get(props.id);
+  if (temp) {
+    return `<h2>${esc(temp.stop.name)}</h2><div class="disrupted">Temporary stop while the detour is in force</div>`
+      + `<div class="alert-line">${esc(temp.why)}</div><div class="muted">${esc(temp.stop.id)}</div>`;
+  }
   const s = schedule.stops.get(props.id);
   const lines = s ? s.lines.map((l) => `<span class="badge" style="background:${esc(l.colour)}">${esc(l.ref)}</span>`).join('') : '';
+  const closed = state.disruptions.notServed.get(props.id);
   return `<h2>${esc(props.name)}</h2>`
     + (lines ? `<div>${lines} ${esc(s.lines.map((l) => l.name).join(', '))}</div>` : '<div>Bus stop</div>')
+    + (closed ? `<div class="disrupted">Not served now${closed.why.length ? `: ${esc(closed.why.join('; '))}` : ''}</div>` : '')
     + `<div class="muted">${esc(props.id)}</div>`;
 }
 
 function setupDetails(state) {
   const box = $('details'), body = $('details-body');
-  let pinned = false;
+  let pinned = null;   // { vehicle: id } or { html } while a card is pinned
   const show = (html) => { body.innerHTML = html; box.hidden = false; };
-  const hide = () => { box.hidden = true; pinned = false; };
+  const hide = () => { box.hidden = true; pinned = null; window.__viewer.card = null; };
   $('details-close').onclick = hide;
   const find = (point) => {
     const v = state.vehicles.pick(point);
-    if (v) return vehicleDetails(v, state.schedule);
+    if (v) return { vehicle: v.id, html: vehicleDetails(v, state) };
     const box2 = [[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]];
-    const hits = state.map.queryRenderedFeatures(box2, { layers: ['stations', 'bus-stops'] });
-    return hits.length ? stopDetails(hits[0].properties, state.schedule) : null;
+    const hits = state.map.queryRenderedFeatures(box2, { layers: ['temporary-stops', 'stations', 'bus-stops', 'not-served'] });
+    return hits.length ? { html: stopDetails(hits[0].properties, state) } : null;
   };
   state.map.on('click', (e) => {
-    const html = find(e.point);
-    if (html) { show(html); pinned = true; } else hide();
+    const hit = find(e.point);
+    if (hit) { show(hit.html); pinned = hit; window.__viewer.card = hit.vehicle || null; } else hide();
   });
   state.map.on('mousemove', (e) => {
     if (pinned) return;
-    const html = find(e.point);
-    state.map.getCanvas().style.cursor = html ? 'pointer' : '';
-    if (html) show(html); else box.hidden = true;
+    const hit = find(e.point);
+    state.map.getCanvas().style.cursor = hit ? 'pointer' : '';
+    if (hit) show(hit.html); else box.hidden = true;
   });
+  // A pinned vehicle card follows its vehicle: rewritten after each update and read, gone with the vehicle.
+  state.renderCard = () => {
+    if (!pinned || !pinned.vehicle) return;
+    const v = state.fleet.byId.get(pinned.vehicle);
+    if (v) show(vehicleDetails(v, state)); else hide();
+  };
+  state.showCard = (id) => {
+    const v = state.fleet.byId.get(id);
+    if (!v) return false;
+    pinned = { vehicle: id };
+    window.__viewer.card = id;
+    show(vehicleDetails(v, state));
+    return true;
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Disruptions on the map and in the panel (specs/screens/map-viewer.md#disruptions)
+
+// Bring the map and the alerts list up to the drawn time. Called after every read and update, and every 200 ms
+// of real time, never from the frame loop. Each is redrawn only when what it shows changed, so the list is not
+// rebuilt under a pointer. With `card`, a pinned vehicle card is rewritten too.
+function refreshDisruptions(state, card) {
+  const D = state.disruptions, f = state.fleet;
+  if (!D || !f || !state.map) return;
+  const d = f.drawnTime(performance.now());
+  if (d === null) return;
+  const changed = D.refresh(d);
+  if (changed.map) drawDisruptions(state);
+  if (changed.list) renderAlerts(state);
+  if (card && state.renderCard) state.renderCard();
+}
+
+function drawDisruptions(state) {
+  const D = state.disruptions, map = state.map;
+  const sel = D.inForce.find((a) => a.id === D.selected) || null;
+  const paths = [], closed = [];
+  for (const x of D.detours) {
+    if (!x.inForce || !x.split) continue;
+    const hl = Boolean(sel && x.alert === sel);
+    const props = { id: x.id, colour: x.route ? x.route.colour : '#666666', hl };
+    paths.push({ type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: x.split.path } });
+    closed.push({ type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: x.split.closed } });
+  }
+  const point = (st, props) => ({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [st.lon, st.lat] } });
+  const notServed = [...D.notServed.values()].map((n) => point(n.stop, { id: n.stop.id, name: n.stop.name }));
+  const hlStops = [];
+  if (sel) for (const id of new Set(sel.stops.map((x) => D.marker(x)).filter(Boolean))) hlStops.push(point(id, { id: id.id }));
+  map.getSource('detourPaths').setData({ type: 'FeatureCollection', features: paths });
+  map.getSource('detourClosed').setData({ type: 'FeatureCollection', features: closed });
+  map.getSource('notServed').setData({ type: 'FeatureCollection', features: notServed });
+  map.getSource('highlightStops').setData({ type: 'FeatureCollection', features: hlStops });
+  const temps = [...D.tempInForce.values()].map((t) => point(t.stop, { id: t.stop.id, name: t.stop.name, temporary: true }));
+  map.getSource('temporaryStops').setData({ type: 'FeatureCollection', features: temps });
+  map.setFilter('route-highlight-halo', ['in', ['get', 'id'], ['literal', sel ? sel.routes.map((r) => r.id) : []]]);
+  window.__viewer.drawn = { detours: paths.map((x) => x.properties.id), closed: closed.length,
+    notServed: notServed.map((x) => x.properties.id), temporary: temps.map((x) => x.properties.id), highlight: sel ? sel.id : null,
+    highlightDetours: paths.filter((x) => x.properties.hl).map((x) => x.properties.id), highlightStops: hlStops.map((x) => x.properties.id) };
+}
+
+// The active period that holds the drawn time, in the clock's form.
+function periodText(p) {
+  const part = (t) => {
+    const d = new Date(t * 1000), iso = d.toISOString();
+    return { day: `${WEEKDAYS[d.getUTCDay()]} ${iso.slice(0, 10)}`, time: iso.slice(11, 16) };
+  };
+  const open0 = !Number.isFinite(p[0]), open1 = !Number.isFinite(p[1]);
+  if (open0 && open1) return 'Until further notice';
+  const a = open0 ? null : part(p[0]), b = open1 ? null : part(p[1]);
+  if (open1) return `From ${a.day} ${a.time} UTC, no end set`;
+  if (open0) return `Until ${b.day} ${b.time} UTC`;
+  return a.day === b.day ? `${a.day} ${a.time} to ${b.time} UTC` : `${a.day} ${a.time} to ${b.day} ${b.time} UTC`;
+}
+
+function cancelText(state, routeId) {
+  const r = state.schedule.routes.get(routeId);
+  const [now, soon] = state.disruptions.counts.get(routeId) || [0, 0];
+  const name = r ? routeWords(r) : routeId;
+  const trips = (n) => `${n} trip${n === 1 ? '' : 's'}`;
+  const parts = [now ? `${trips(now)} cancelled now` : 'no trip cancelled now'];
+  if (soon) parts.push(`${soon} more in the next hour`);
+  return `${name}: ${parts.join(', ')}`;
+}
+
+function chip(r) {
+  return `<span class="badge" style="background:${esc(r.colour)}">${esc(r.ref)}</span>`;
+}
+
+function renderAlerts(state) {
+  const D = state.disruptions;
+  const entries = D.entries();
+  const n = entries.length;
+  const count = $('alerts-count'), toggle = $('alerts-toggle');
+  if (count.textContent !== String(n)) count.textContent = String(n);
+  count.classList.toggle('zero', n === 0);
+  toggle.setAttribute('aria-label', n ? `Alerts, ${n} in force` : 'Alerts, none in force');
+  window.__viewer.alerts = { count: n, ids: entries.map((e) => (e.alert ? e.alert.id : 'cancelled-trips')),
+    cancelled: Object.fromEntries([...D.counts].map(([r, c]) => [r, c.slice()])) };
+  const list = $('alerts');
+  const focused = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.alert : null;
+  let html = '';
+  for (const { alert: a, cancels } of entries) {
+    if (a) {
+      const pressed = D.selected === a.id;
+      html += `<li class="alert" data-id="${esc(a.id)}"><div class="alert-head">${a.routes.map(chip).join('')}<strong>${esc(a.header)}</strong></div>`
+        + `<div class="alert-meta">${esc(EFFECT_TEXT[a.effect] || a.effect)} · ${esc(CAUSE_TEXT[a.cause] || a.cause)}</div>`
+        + `<div class="alert-when">${esc(periodText(a.window))}</div>`
+        + (a.description ? `<p class="alert-desc">${esc(a.description)}</p>` : '')
+        + cancels.map((r) => `<div class="alert-cancel">${esc(cancelText(state, r))}</div>`).join('')
+        + D.detours.filter((x) => x.alert === a && x.inForce).flatMap((x) => x.temporary)
+          .map((t) => `<div class="alert-temp"><span class="temp-mark" aria-hidden="true">T</span>${esc(t.name)}</div>`).join('')
+        + `<button type="button" class="show-on-map" data-alert="${esc(a.id)}" aria-pressed="${pressed}">Show on map</button></li>`;
+    } else {
+      html += `<li class="alert" data-id="cancelled-trips"><div class="alert-head"><strong>Cancelled trips</strong></div>`
+        + cancels.map((r) => `<div class="alert-cancel">${esc(cancelText(state, r))}</div>`).join('') + '</li>';
+    }
+  }
+  list.innerHTML = n ? `<ul>${html}</ul>` : '<p class="alert-none">No alerts in force at this time.</p>';
+  if (focused) {
+    const again = list.querySelector(`[data-alert="${CSS.escape(focused)}"]`);
+    if (again) again.focus();
+  }
+}
+
+// Show an alert on the map, or take it away: highlight what it informs and fit the camera to it.
+function showAlert(state, id) {
+  const D = state.disruptions;
+  D.selected = D.selected === id ? null : id;
+  refreshDisruptions(state, true);
+  const a = D.inForce.find((x) => x.id === D.selected);
+  if (!a) return;
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  const add = ([lon, lat]) => { w = Math.min(w, lon); e = Math.max(e, lon); s = Math.min(s, lat); n = Math.max(n, lat); };
+  const walk = (c) => (typeof c[0] === 'number' ? add(c) : c.forEach(walk));
+  for (const r of a.routes) { const f = state.alignments.get(r.id); if (f) walk(f.geometry.coordinates); }
+  for (const id2 of a.stops) { const m = D.marker(id2); if (m) add([m.lon, m.lat]); }
+  for (const x of D.detours) if (x.alert === a && x.split) walk(x.split.path);
+  for (const x of D.detours) if (x.alert === a) for (const t of x.temporary) add([t.lon, t.lat]);
+  if (!Number.isFinite(w)) return;
+  const panel = $('panel').getBoundingClientRect();
+  const wide = innerWidth >= 900;
+  const padding = wide ? { top: 40, bottom: 60, left: Math.min(panel.right + 20, innerWidth / 2), right: 60 }
+    : { top: Math.min(panel.bottom + 10, innerHeight / 2), bottom: 70, left: 20, right: 20 };
+  state.map.fitBounds([[w, s], [e, n]], { padding, bearing: state.map.getBearing(), pitch: state.map.getPitch(), maxZoom: 16,
+    duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 600 });
+}
+
+function setupAlerts(state) {
+  const toggle = $('alerts-toggle'), list = $('alerts');
+  toggle.onclick = () => {
+    list.hidden = !list.hidden;
+    toggle.setAttribute('aria-expanded', String(!list.hidden));
+  };
+  list.addEventListener('click', (e) => {
+    const b = e.target instanceof Element ? e.target.closest('.show-on-map') : null;
+    if (b) showAlert(state, b.dataset.alert);
+  });
+  renderAlerts(state);
+  setInterval(() => refreshDisruptions(state), 200);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1221,16 +1828,55 @@ function report(state, feed) {
   state.report = { n: state.fleet.list.length, produced: p.profile ? ` · profile ${p.profile}, seed ${p.seed}` : '' };
   setStatus(state.report);
   if (state.fleet.skipped) fail(`${state.fleet.skipped} vehicles name a trip the schedule does not have`);
+  if (state.renderCard) state.renderCard();
+}
+
+// Read one of the disruption feeds and keep what it says. A failure keeps what was last read and says so in
+// the status line; it never touches the vehicles (specs/screens/map-viewer.md#reading-the-feeds).
+async function readDisruption(state, kind, query, signal) {
+  const D = state.disruptions;
+  const seq = ++D.seq[kind];
+  try {
+    const feed = await readFeed(query, signal, kind);
+    if (seq < D.applied(kind)) return;
+    D.applied(kind, seq);
+    if (kind === 'alerts') D.takeAlerts(feed); else D.takeTripUpdates(feed);
+    D.trouble[kind] = false;
+  } catch (e) {
+    if (e.name === 'AbortError') throw e;
+    if (seq < D.applied(kind)) return;
+    D.trouble[kind] = true;
+  }
+  if (state.report) setStatus(state.report);
+  refreshDisruptions(state, true);
 }
 
 async function poll(state, gen) {
+  const D = state.disruptions, f = state.fleet;
+  const q = feedQuery(T.anchor);
+  // The moment this poll will show, about one update interval past the newest.
+  const est = f.tCur === null ? null : f.tCur + intervalS(T.playing ? T.speed : 0);
+  const first = f.tCur === null;
+  const now = performance.now();
+  const wantTu = first || D.tuAt === null || D.trouble['trip-updates'] || est < D.tuAt || Boolean(window.__viewer.card)
+    || (est - D.tuAt >= TU_EVERY_S && now - (D.tuSent || 0) >= TU_EVERY_MS);
+  if (wantTu) D.tuSent = now;
+  const wantAlerts = first || D.trouble.alerts || !D.alertsCover(est);
+  const tu = wantTu ? readDisruption(state, 'trip-updates', q).catch(() => {}) : null;
+  const al = wantAlerts ? readDisruption(state, 'alerts', q).catch(() => {}) : null;
   try {
-    const feed = await readFeed(feedQuery(T.anchor));
+    const positions = readFeed(q);
+    positions.catch(() => {});   // awaited below; a failure is reported there
+    // The first poll draws once its trip updates and alerts are read or failed, so a detoured bus is on its
+    // detour from the first frame. After that the positions never wait for them.
+    if (first) await Promise.all([tu, al]);
+    const feed = await positions;
     if (gen !== T.gen) return;
     state.fleet.ingest(feed, performance.now());
     if (!T.playing && T.moment === null) T.moment = state.fleet.tCur;   // loaded on a fixed moment
     report(state, feed);
     renderTime(state);
+    refreshDisruptions(state);
   } catch (e) {
     if (gen === T.gen) fail(String(e.message || e));
   }
@@ -1279,16 +1925,20 @@ async function main() {
     $('clock').textContent = '';
     return;
   }
-  const state = { map: null, schedule: null, fleet: null, vehicles: null, feedCount: null };
+  const state = { map: null, schedule: null, fleet: null, vehicles: null, feedCount: null, disruptions: null, alignments: null };
   window.__viewer.state = state;
   window.__viewer.time = T;
   window.__viewer.link = momentLink;
   window.__viewer.stepS = () => stepS(T.speed);
+  window.__viewer.refresh = () => refreshDisruptions(state);
   setupTimeForm(state);
   const [world, alignments, buildings, zip] = await Promise.all([
     getOk('/world/map.geojson', 'json'), getOk('/world/alignments.geojson', 'json'),
     getOk(ASSETS.buildings, 'json'), getOk('/gtfs/schedule.zip'), loadDecoder()]);
   state.schedule = readSchedule(zip);
+  state.disruptions = new Disruptions(state.schedule);
+  state.alignments = new Map(alignments.features.map((f) => [f.id, f]));
+  window.__viewer.disruptions = state.disruptions;
   $('note-buildings').hidden = !buildings.features.some((f) => f.properties && f.properties.provisional);
   setupLegend(state.schedule);
   state.map = new maplibregl.Map({
@@ -1299,10 +1949,11 @@ async function main() {
   state.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   await new Promise((resolve) => state.map.once('load', resolve));
   if (!HAD_HASH) defaultCamera(state.map);
-  state.fleet = new Fleet(state.schedule);
+  state.fleet = new Fleet(state.schedule, FIXED ? 0 : SPEED, state.disruptions);
   state.vehicles = new VehicleLayer(state.map, state.fleet);
   setupDetails(state);
   setupTimeControls(state);
+  setupAlerts(state);
   $('status').textContent = 'Reading the feed';
   startPolling(state);
   loop(state);
