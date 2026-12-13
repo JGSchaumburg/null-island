@@ -1,10 +1,11 @@
 ---
-status: in-progress
+status: done
 depends: [seed-world, map-viewer]
 specs:
   - specs/world/base-map.md
   - specs/screens/map-viewer.md
   - specs/behaviors/determinism.md
+pr: 23
 ---
 
 # Plan: named places downtown
@@ -32,13 +33,21 @@ Out: adding or removing stops, routes or trips, and any change to a time.
 
 ## Validation
 
-- [ ] `null-island validate` passes.
-- [ ] A test checks the five names and their kinds, that the square lies in Origin, clear of roads, alignments and stations, that no provisional building touches the square or the lake, and that no stop, station, line or route uses the names, and that Eichler Station keeps the id `plumb-street`.
-- [ ] `null-island gtfs` differs from `main`'s only in two `stop_name` values in `stops.txt` and in `feed_version`, which hashes the world files by design. The validator gate passes.
-- [ ] `tests/test_frozen_history.py` passes unedited, and the baseline digest pinned in CI is unchanged.
-- [ ] The viewer's headless browser test passes, and the downtown screenshot shows the square and its street labels.
+- [x] `null-island validate` passes.
+- [x] A test checks the five names and their kinds, that the square lies in Origin, clear of roads, alignments and stations, that no provisional building touches the square or the lake, and that no stop, station, line or route uses the names, and that Eichler Station keeps the id `plumb-street`.
+- [x] `null-island gtfs` differs from `main`'s only in two `stop_name` values in `stops.txt` and in `feed_version`, which hashes the world files by design. The validator gate passes.
+- [x] `tests/test_frozen_history.py` passes unedited, and the baseline digest pinned in CI is unchanged.
+- [x] The viewer's headless browser test passes, and the downtown screenshot shows the square and its street labels.
 
 ## Risks / unknowns
 
 - **feed_version.** It is the hash of every file under `world/`, so any map change gives a new `feed_version` and a new zip digest. That is the spec working.
 - **Realtime bytes.** The realtime feeds carry ids, not names, so the frozen digests should hold. The test proves it.
+
+## Notes
+
+- The schedule zip went from `9e62ad85…6dc1` to `07945f3e…7578`: two `stop_name` values for Eichler Station and `feed_version` (`1fe81a594bda` to `0be419a59c75`). The realtime digests held.
+- The building generator needed no change: it already skipped parks and lakes. The square's block lost its four boxes.
+- Transit Lake first sat where its label collided with the Transfer Hill label and was hidden; it moved about 560 m north.
+- `tools/sketch/render.py` does not reproduce the committed sketch images byte for byte with this machine's matplotlib, so the redrawn sketches also carry small drawing differences.
+- Eichler Station is two stops north of City Hall on the Vermilion Line, with North Meridian between.
