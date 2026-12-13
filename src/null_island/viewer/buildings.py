@@ -1,8 +1,9 @@
 """The viewer's provisional buildings (specs/screens/map-viewer.md#buildings).
 
-The base map has one building so far, Null Island City Hall. Until it has the rest, the viewer draws
-these so the tilted view has something to extrude. They are not part of the world: they are generated
-from it in memory, served at /viewer/buildings.geojson, never written to world/ and never in a feed.
+The base map has two buildings so far, Null Island City Hall and Nil-Nil Stadium. Until it has the
+rest, the viewer draws these so the tilted view has something to extrude. They are not part of the
+world: they are generated from it in memory, served at /viewer/buildings.geojson, never written to
+world/ and never in a feed.
 
     from null_island import world
     from null_island.viewer import buildings
