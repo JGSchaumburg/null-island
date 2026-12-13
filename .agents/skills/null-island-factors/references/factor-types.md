@@ -15,18 +15,18 @@ For each kind of disruption an analyst is likely to ask for: the transit questio
 
 ## What the framework supports today
 
-A factor today is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-factor-may-touch)): extra seconds of **dwell** at each stop of one trip on one service date. The framework turns that into lateness that carries along the trip and through layovers, keeps vehicles in the feed while they are late, and writes predictions.
+A rule factor is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-factor-may-touch)): extra seconds of **dwell** at each stop of one trip on one service date. A `delays` record adds seconds of **running time** to chosen segments, and an `alerts` record posts a rider notice ([disruption-records.md](disruption-records.md)). The framework (`specs/behaviors/disruption.md`) turns dwell and running time into lateness that carries along the trip and through layovers, keeps vehicles in the feed while they are late, and writes predictions.
 
 | Need | Today | What it would take |
 |---|---|---|
 | Extra time stopped at a stop | Yes | Nothing |
 | Shorter dwells, down to zero | Yes, but never leaving before the scheduled departure | Nothing |
-| Extra running time between stops | No. Adding it as dwell would show the vehicle `STOPPED_AT` while it should be crawling `IN_TRANSIT_TO` | A running-time hook beside `extra`, and the position table on actual running times |
+| Extra running time between stops | Yes, as a `delays` record: by route, stretch, direction, service and period, fixed or scattered | Nothing |
 | Running early | No. Every stop is a timepoint; no departure before schedule | A spec decision on timepoints, then a change to `Model.runs` |
 | A vehicle's state depending on another vehicle | No. Every block is computed alone | A shared, bounded rule over vehicles on a line, with its own spec (determinism.md, "Cause and effect between factors") |
-| `SKIPPED` stops | No. Every stop update is `SCHEDULED` | Stop-level status in the run, and TripUpdates writing it |
-| `CANCELED` trips | No. Every trip runs | Trip-level status, vehicles leaving the feed, the next trip of the block |
-| Service alerts | No. The Alerts feed is always empty | An alerts model: entities with cause, effect, active period, informed entities, text; its own spec |
+| `SKIPPED` stops | No. Every stop update is `SCHEDULED` | Specified in disruption.md, planned in `plans/cancellations.md` |
+| `CANCELED` trips | No. Every trip runs | Specified in disruption.md, planned in `plans/cancellations.md` |
+| Service alerts | Yes, as an `alerts` record, attached to a record or standing alone | Nothing |
 | Detour shapes, new stops, added trips | No. Ids must all be in the schedule | Spec work on `ADDED` trips and shapes in GTFS Realtime; likely world data |
 | Depots, deadheads, pull-outs from a garage | No. There are no depots yet | World data (an operational extension in principles.md) |
 | Different behaviour by time of day | Yes, from the trip's scheduled times (`x.arr`, `x.dep`) | Nothing |
@@ -45,7 +45,7 @@ If the analyst's factor needs a "No" row, see [Writing up a framework change](#w
 
 **Feeds:** `delay` and predicted times in TripUpdates; vehicles crawl in VehiclePositions. For an incident, an alert with cause `TECHNICAL_PROBLEM` and effect `SIGNIFICANT_DELAYS` on the affected routes.
 
-**Not supported yet:** running-time hook; shared incidents across vehicles; alerts. A per-trip background slowdown that the analyst agrees can be held at stations (as extra dwell at the station before the slow segment) is buildable today, and some real systems do hold trains at stations for signals. Say this trade-off out loud.
+**Supported now:** a background slowdown on chosen segments and hours is a `delays` record, and its alert an `alerts` record ([disruption-records.md](disruption-records.md)). **Not supported yet:** shared incidents across vehicles, where the trains behind queue. A per-trip background slowdown that the analyst agrees can be held at stations (as extra dwell at the station before the slow segment) is buildable today, and some real systems do hold trains at stations for signals. Say this trade-off out loud.
 
 ## Vehicle breakdowns and trip cancellations
 

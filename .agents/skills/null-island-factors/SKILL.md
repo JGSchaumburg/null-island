@@ -5,7 +5,7 @@ description: Build, change, tune, test or review a disruption factor or a named 
 
 # Building a factor with a transit analyst
 
-A **factor** is one named source of disruption layered on SimTA's perfect schedule. Dwell scatter is the first one. A **named profile** (`baseline`, `realistic`) is a dated list of factor entries. You are here because someone wants a new factor, or a change to one, or a change to a profile.
+A **factor** is one named source of disruption layered on SimTA's perfect schedule. There are two sources: a **rule factor** is code with settings (dwell scatter), and a **disruption record** is a TOML file under `world/disruptions/` that says where, when and how much (a slow zone, a congested corridor, a rider alert). A **named profile** (`baseline`, `realistic`) is its rule factors' dated entries plus every record that lists it. The framework is `specs/behaviors/disruption.md`. You are here because someone wants a new factor, or a change to one, or a change to a profile.
 
 The person you are working with is usually a **transit analyst**. They know scheduling, on-time performance, GTFS and GTFS Realtime, and what really happens on the street. They do not write code. Split the work that way: they supply the transit judgment, you do all of the engineering. Never ask them to read code, a diff or a stack trace. Translate everything into what a rider, an operator or a dispatcher would see.
 
@@ -13,9 +13,9 @@ The person you are working with is usually a **transit analyst**. They know sche
 
 1. **Check what kind of request it is.** A factor changes only what the realtime feeds report. If they want a new stop, a new route, a different headway or a new timetable, that is a world change: say so plainly and point to "Editing the world" in `README.md` and the `gitsheets` skill. If they want a new feed or endpoint, that is its own spec and plan, not a factor. If they only want to look at the feed, run it for them (step 6) and stop.
 2. **Have the transit conversation first.** No code, no spec yet. Interview them, a few questions at a time, in their terms. Read [references/conversation.md](references/conversation.md) for the questions and how to reflect the factor back. End with a plain statement of the factor and get a clear yes.
-3. **Check it fits the framework.** Read [references/factor-types.md](references/factor-types.md). Today a factor can only change how long vehicles dwell at stops. Many real disruptions need more: extra running time, skipped stops, cancelled trips, alerts, vehicles that affect each other. If theirs does, tell them in transit terms what is missing, and write the framework change up as its own plan instead of forcing it in (see "When the framework is not ready" below).
+3. **Check it fits the framework.** Read [references/factor-types.md](references/factor-types.md). Extra running time on chosen segments and hours, and rider alerts, are **records**: follow [references/disruption-records.md](references/disruption-records.md), with no new code. Changes to dwell everywhere by a rule are a rule factor (dwell scatter is the pattern). Skipped stops, cancelled trips, detours and vehicles that affect each other are not built yet. If theirs does, tell them in transit terms what is missing, and write the framework change up as its own plan instead of forcing it in (see "When the framework is not ready" below).
 4. **Hold the rules.** Read [references/rules.md](references/rules.md) before designing. Each rule has a one-line reason you can give the analyst. These are not negotiable, and you never trade one away to make a test pass.
-5. **Build it spec first.** Follow [references/build-steps.md](references/build-steps.md): branch, plan, spec with test vectors, implementation mirroring dwell scatter, the required tests, the dated entry in a profile, every check CI runs. The repo's method is the `specops` skill (`.agents/skills/specops/`); invoke it for the plan and spec mechanics rather than inventing your own.
+5. **Build it spec first.** For a record, follow [references/disruption-records.md](references/disruption-records.md): the record, the windows rule, the checks and the pins. For a new rule factor, follow [references/build-steps.md](references/build-steps.md): branch, plan, spec with test vectors, implementation mirroring dwell scatter, the required tests, the dated entry in a profile, every check CI runs. The repo's method is the `specops` skill (`.agents/skills/specops/`); invoke it for the plan and spec mechanics rather than inventing your own.
 6. **Show, do not tell.** Before any pull request, give the analyst three things and ask whether it looks like real service:
    - a short plain-language summary of what the factor does;
    - the statistics table for a full weekday, by mode, with and without the factor, from `tools/factor_stats.py`;
@@ -40,7 +40,8 @@ The person you are working with is usually a **transit analyst**. They know sche
 - Small commits with conventional messages: `docs(specs):` for the spec, `chore(plans):` for the plan, `feat(realtime):` for the code, `test:` for tests.
 - **Never edit a pinned digest to make a test pass.** Never weaken, skip or delete a test to get green. Never widen a test's envelope without the analyst agreeing the new numbers are right and the spec saying so first.
 - If you are stuck after an honest effort, stop. Write up exactly where and why (what you tried, what failed, what you think is needed) in the plan's Risks section and in the pull request, and tell the analyst a maintainer needs to look. A clear write-up is a good outcome; a hack is not.
-- Do not touch `world/`, `.gitsheets/` or the GTFS Schedule build. A factor never changes them.
+- Do not touch the GTFS Schedule build, and touch `world/` and `.gitsheets/` only under `world/disruptions/`. A factor never changes the timetable.
+- **The windows rule.** A record's `added` is the merge day, its `start` no earlier, and a record that has started is only ever given an `end`. History before it never changes.
 
 ## When the framework is not ready
 

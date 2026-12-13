@@ -103,7 +103,7 @@ Today a factor is a module with two functions, called by `realtime.Perturbation`
 
 The framework then applies the shared rules: running time between stops is the schedule's, no departure before its scheduled time, lateness carries along the trip and into the next trip of the block minus the layover, predictions project current lateness. Several factors' extras are summed.
 
-So a factor may decide **extra dwell per stop**. It may not, without framework work: change running time between stops, make a vehicle early, skip a stop, cancel or add a trip, move a vehicle off its shape, delay another vehicle, or post an alert. See [factor-types.md](factor-types.md#what-the-framework-supports-today).
+So a rule factor may decide **extra dwell per stop**, and a `delays` record **extra running time per segment** (`running_time.Delay`: `running` and `bound`, summed by `Perturbation.running`). Neither may, without framework work: make a vehicle early, skip a stop, cancel or add a trip, move a vehicle off its shape, delay another vehicle, or post an alert. See [factor-types.md](factor-types.md#what-the-framework-supports-today).
 
 A factor never reads another factor's draws or results, and never changes `keyed_random`, the key encoding, or another factor's module.
 
@@ -134,7 +134,7 @@ Why: "The dice say what went wrong. The rules say what that does to everything e
 
 Source: principles.md, "One world for everyone" and "Display only"; `.claude/CLAUDE.md`, "World files".
 
-- A factor never edits `world/` or `.gitsheets/`. The world is changed only through gitsheets, in its own pull request, and that changes history under every profile (open question 3 in determinism.md).
+- A factor never edits the timetable: nothing under `world/transit/`, `world/service/` or their sheet configs. Disruption records under `world/disruptions/` are the one part of the world a factor writes, and they change only the realtime feeds of the profiles that pick them. Any other world change is its own pull request, and changes history under every profile (open question 3 in determinism.md and open question 1 in disruption.md).
 - If a factor needs data the world lacks (a list of signal segments, a depot), stop and discuss it with the analyst and a maintainer: it may belong in the world as new records, which is a separate change, or in the factor's own constants, cited in its spec. Dwell scatter keeps its per-mode table in its own module and spec.
 
 Why: "There is one island for everyone. A disruption changes how the service runs, not the map."
