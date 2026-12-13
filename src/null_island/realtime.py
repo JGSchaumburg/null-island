@@ -793,7 +793,7 @@ def _trip_modifications(tm, d):
     m.end_stop_selector.stop_sequence = plan.last
     m.end_stop_selector.stop_id = plan.not_served[-1].stop_id
     m.propagated_modification_delay = rec.delay
-    for st, (_, travel) in zip(plan.rep_stops, rec.replacements):
+    for st, travel in zip(plan.rep_stops, plan.rep_travel):
         r = m.replacement_stops.add()
         r.travel_time_to_stop = travel
         r.stop_id = st.stop_id
@@ -802,9 +802,17 @@ def _trip_modifications(tm, d):
     m.last_modified_time = day_midnight(datetime.date.fromisoformat(rec.added).toordinal())
 
 
+def _stop(e, stop):
+    """A temporary stop's Stop entity: the fields stops.txt gives a bus stop (specs/behaviors/disruption.md#detours)."""
+    e.stop_id = stop.stop_id
+    _text(e.stop_name, stop.name)
+    e.stop_lat = stop.lat
+    e.stop_lon = stop.lon
+
+
 def trip_updates(model, st):
-    """TripUpdates, with the TripModifications and Shape entities of the detours in force or coming, all sorted
-    by entity id (specs/feeds/gtfs-realtime.md)."""
+    """TripUpdates, with the TripModifications, Shape and Stop entities of the detours in force or coming, all
+    sorted by entity id (specs/feeds/gtfs-realtime.md)."""
     msg = rt.FeedMessage()
     _header(msg, st.t)
     out = []                             # (entity id, kind, item)
@@ -812,9 +820,13 @@ def trip_updates(model, st):
         out.append((trip_entity_id(p), "tu", p))
         if p.trip.mod is not None:
             out.append((f"{trip_entity_id(p)}/{p.trip.mod.record.id}", "modified", p))
+    stops = {}
     for d in st.detours:
         out.append((d.plan.entity_id, "tm", d))
         out.append((d.plan.shape.shape_id, "shape", d))
+        for s in d.record.temporary:
+            stops[s.stop_id] = s
+    out.extend((sid, "stop", s) for sid, s in stops.items())
     for eid, kind, item in sorted(out, key=lambda o: o[0].encode()):
         e = msg.entity.add()
         e.id = eid
@@ -824,6 +836,8 @@ def trip_updates(model, st):
             _modified_update(e.trip_update, item, st.t)
         elif kind == "tm":
             _trip_modifications(e.trip_modifications, item)
+        elif kind == "stop":
+            _stop(e.stop, item)
         else:
             e.shape.shape_id = item.plan.shape.shape_id
             e.shape.encoded_polyline = detours.encode_polyline(item.plan.shape.shape)

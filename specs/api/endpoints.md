@@ -9,7 +9,7 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 | `/` | `text/html` | The map viewer ([map-viewer.md](../screens/map-viewer.md)), with its assets under `/viewer/` ([assets](../screens/map-viewer.md#assets)) |
 | `/gtfs/schedule.zip` | `application/zip` | The GTFS Schedule feed ([gtfs-schedule.md](../feeds/gtfs-schedule.md)) |
 | `/gtfs-rt/vehicle-positions` | `application/x-protobuf` | VehiclePositions ([gtfs-realtime.md](../feeds/gtfs-realtime.md)) |
-| `/gtfs-rt/trip-updates` | `application/x-protobuf` | TripUpdates, with the `TripModifications` and `Shape` entities of detours ([detours](../feeds/gtfs-realtime.md#detours)) |
+| `/gtfs-rt/trip-updates` | `application/x-protobuf` | TripUpdates, with the `TripModifications`, `Shape` and `Stop` entities of detours ([detours](../feeds/gtfs-realtime.md#detours)) |
 | `/gtfs-rt/alerts` | `application/x-protobuf` | Alerts |
 | `/world/map.geojson` | `application/geo+json` | The base map file from the build, byte for byte |
 | `/world/alignments.geojson` | `application/geo+json` | The line and route alignments file from the build, byte for byte |

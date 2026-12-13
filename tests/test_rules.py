@@ -402,6 +402,20 @@ def two_detours_at_once(w):
     w.write_record("world/disruptions/alerts/bus-7-second-detour-alert.toml", a)
 
 
+TEMP_DETOUR = "world/disruptions/detours/bus-7-west-4th-closure.toml"
+
+
+@breaks("D14")
+def temporary_stop_off_the_path(w):
+    w.edit_record(TEMP_DETOUR, lambda r: r["replacements"][0].update(lon=-0.00928))     # 33 m west of West 5th
+
+
+@breaks("D15")
+def temporary_stop_not_in_the_alert(w):
+    w.edit_record("world/disruptions/alerts/bus-7-west-4th-closure-alert.toml",
+                  lambda r: r.update(description="Route 7 buses run along West 5th Avenue."))
+
+
 CASES = [(code, fn) for code, fns in BREAKS.items() for fn in fns]
 
 
@@ -414,4 +428,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 49
+    assert len(validate.RULES) == 51

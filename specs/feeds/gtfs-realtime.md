@@ -4,7 +4,7 @@
 
 The service publishes three GTFS Realtime feeds: VehiclePositions, TripUpdates and Alerts. Each is computed per request from the schedule, the simulated time `t`, the profile and the seed ([determinism](../behaviors/determinism.md)), with no stored state. The rules below are written for the `baseline` profile, in which vehicles are exactly on schedule and Alerts is empty. Each disruption factor's spec says what it changes in them; see [under a factor](#under-a-factor).
 
-A profile changes only what these feeds report against the schedule. It never changes the GTFS Schedule feed: every `trip_id`, `stop_id` and `route_id` in a realtime feed is one the schedule feed has, under every profile, and so is every scheduled time but a detour's modified ones. The one realtime id that is not in the schedule is a detour's `shape_id`, which the specification requires to differ from every schedule shape ([detours](#detours)).
+A profile changes only what these feeds report against the schedule. It never changes the GTFS Schedule feed: every `trip_id`, `stop_id` and `route_id` in a realtime feed is one the schedule feed has, under every profile, and so is every scheduled time but a detour's modified ones. Two realtime ids are not in the schedule, both because the specification requires them to differ from it: a detour's `shape_id`, and a detour's temporary stop's `stop_id` ([detours](#detours)). A temporary `stop_id` appears only in the TripUpdates feed: in its `Stop` entity, in a `ReplacementStop` and in the modified trip's update. Never in VehiclePositions, a fallback update or an alert's informed entities, which the specification ties to `stops.txt`.
 
 ## Applies To
 
@@ -90,12 +90,12 @@ A factor can make a trip run at other times than scheduled: its **actual** arriv
 
 ### Detours
 
-A [detour](../behaviors/disruption.md#detours) follows the GTFS Realtime trip modifications model. `TripModifications` and `Shape` are **experimental** in the specification and may change. This project carries them on purpose, so tools can be developed against a feed that has them. They need the `gtfs-realtime-bindings` 3.0.0 bindings or later, which compile a `gtfs-realtime.proto` that has them.
+A [detour](../behaviors/disruption.md#detours) follows the GTFS Realtime trip modifications model. `TripModifications`, `Shape` and `Stop` are **experimental** in the specification and may change. This project carries them on purpose, so tools can be developed against a feed that has them. They need the `gtfs-realtime-bindings` 3.0.0 bindings or later, which compile a `gtfs-realtime.proto` that has them.
 
-- The TripUpdates feed holds, besides its `trip_update` entities, one `trip_modifications` entity and one `shape` entity per detour and direction in force or coming within seven days, sorted with the rest by entity id. The specification says the kinds of data "can be combined witin a single realtime feed", and the ids a modified trip's update refers to are entity ids "in the same GTFS-RT feed". There is no separate endpoint.
-- A detoured trip has two updates: the modified trip's, whose `trip` has only `modified_trip` and `schedule_relationship`, numbered `1` to `m` over the modified trip, and the fallback on its own trip id, with the stops it does not serve `SKIPPED`.
+- The TripUpdates feed holds, besides its `trip_update` entities, one `trip_modifications` entity and one `shape` entity per detour and direction in force or coming within seven days, sorted with the rest by entity id. A detour with temporary stops adds one `stop` entity per temporary stop, with entity id its `stop_id`. The specification says a replacement stop may be "a new stop added using a GTFS-RT `Stop` message in the same GTFS-RT feed". The specification says the kinds of data "can be combined witin a single realtime feed", and the ids a modified trip's update refers to are entity ids "in the same GTFS-RT feed". There is no separate endpoint.
+- A detoured trip has two updates: the modified trip's, whose `trip` has only `modified_trip` and `schedule_relationship`, numbered `1` to `m` over the modified trip, with a prediction at every replacement stop, temporary ones included, and the fallback on its own trip id, with the stops it does not serve `SKIPPED` and no replacement stop.
 - VehiclePositions keeps every vehicle's own trip descriptor, with its `trip_id`. A detoured vehicle is on the detour path, up to hundreds of metres from its scheduled shape, which the best practices allow when an alert with effect `DETOUR` covers the trip.
-- VehiclePositions and Alerts have no `trip_modifications` or `shape` entities.
+- VehiclePositions and Alerts have no `trip_modifications`, `shape` or `stop` entities. A vehicle at a temporary stop is `IN_TRANSIT_TO` the stop where it rejoins its shape, because `VehiclePosition.stop_id` "must be the same as in stops.txt".
 
 The disruption framework's [detours](../behaviors/disruption.md#detours) section gives every field and the specification sentence behind it.
 

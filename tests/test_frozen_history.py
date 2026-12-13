@@ -16,7 +16,8 @@ Moments before 2026-12-13, when realistic's dwell scatter starts, give the basel
 Its disruption records (the R1 slow zone with its alert, and route 7's afternoon congestion) start on
 2026-12-14 (specs/behaviors/disruption.md#the-frozen-history-guard). Its cancellations (route 3's midday
 operator shortage and the closure of Bridgehead on the R2, each with an alert) start on 2026-12-15. Its detour
-(route 7 off East 4th Avenue near Origin, with its alert) runs from 2026-12-16 to 2026-12-22.
+(route 7 off East 4th Avenue near Origin, with its alert) runs from 2026-12-16 to 2026-12-22, and its second
+(route 7 off West 4th Avenue, with a temporary stop and its alert) from 2027-01-04 to 2027-01-08.
 """
 import calendar
 import datetime
@@ -91,6 +92,15 @@ FORECAST = {
     ("realistic", "2026-12-17T10:05:00Z", "vehicle-positions"): "13044e73e6a4d7738c88954a6565a1747fe1376eb24f164e23e7071c796fe9e4",
     ("realistic", "2026-12-17T10:05:00Z", "trip-updates"): "0039840c45331c4adfdd665c656f8716586aa6f440a8fbcb227c2e7b266c7cb7",
     ("realistic", "2026-12-17T10:05:00Z", "alerts"): "a1edb4638ea1cb335d74318626ba8c29f662ce24adb7b18e543da8582c554b49",
+    # Pinned on 2026-12-13: a weekday morning inside realistic's route 7 West 4th Avenue detour, with the Stop
+    # entity of its temporary stop at West 5th Avenue and Equator Street, the TripModifications and Shape
+    # entities, predictions at the temporary stop, and its DETOUR alert, and the baseline at the same moment.
+    ("baseline", "2027-01-06T10:05:00Z", "vehicle-positions"): "37703338e60fd0a0450042c98f70171235cf781a8259824108d15d2ff6c19840",
+    ("baseline", "2027-01-06T10:05:00Z", "trip-updates"): "7da4b0646aeeb7bff2507a35d94b633c412453ed901d40ac40792f4f8a3e646d",
+    ("baseline", "2027-01-06T10:05:00Z", "alerts"): "262e154fe392eab39708463b2f46b990e86a79656cb44393c388f3484b535055",
+    ("realistic", "2027-01-06T10:05:00Z", "vehicle-positions"): "fa8a2b4bb417f492d4fbc20df663fdbce3fb3bfbf7e70810330f9df6982d0755",
+    ("realistic", "2027-01-06T10:05:00Z", "trip-updates"): "ab7d55c97d23b58eb430fc5b03e1860586af8af42b25eb8c21896d8701b81480",
+    ("realistic", "2027-01-06T10:05:00Z", "alerts"): "9bea12718f103bfe9d47c827a828b390a6ea58dd2f36fc8571b8f0ed9c6baf82",
 }
 
 PINS = {key: digest for pins in FROZEN.values() for key, digest in pins.items()} | FORECAST

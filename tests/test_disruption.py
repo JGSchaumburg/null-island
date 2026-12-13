@@ -17,6 +17,7 @@ MONDAY = datetime.date(2026, 12, 14).toordinal()        # the first service date
 SLOW, CONGESTION, ALERT = "r1-slow-zone", "bus-7-west-congestion", "r1-slow-zone-alert"
 SHORTAGE, CLOSURE = "bus-3-operator-shortage", "r2-bridgehead-closure"     # from 2026-12-15 (test_cancellations.py)
 DETOUR = "bus-7-east-4th-closure"                                         # from 2026-12-16 (test_detours.py)
+TEMP_DETOUR = "bus-7-west-4th-closure"                                    # from 2027-01-04 (test_detours.py)
 PEAKS = ["2026-12-14T07:30:00", "2026-12-14T08:00:00", "2026-12-14T08:47:35", "2026-12-14T16:00:00",
          "2026-12-14T17:12:10", "2026-12-14T18:00:00"]
 
@@ -77,7 +78,7 @@ def test_the_records_are_what_the_spec_says(model):
     assert (bus.start, bus.end, bus.low, bus.high, bus.periods) == ("2026-12-14", None, 10, 40,
                                                                      ((15 * 3600 + 1800, 18 * 3600 + 1800),))
     assert d.alerts[ALERT].attach == SLOW
-    assert d.factor_names() == [SHORTAGE, DETOUR, CONGESTION, SLOW, CLOSURE]
+    assert d.factor_names() == [SHORTAGE, DETOUR, TEMP_DETOUR, CONGESTION, SLOW, CLOSURE]
 
 
 # -- which trips and segments a record touches
@@ -136,6 +137,10 @@ def test_the_window_by_service_date(model):
     assert names("2026-12-19") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE, DETOUR}
     assert names("2026-12-22") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE, DETOUR}
     assert names("2026-12-23") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE}
+    assert names("2027-01-03") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE}
+    assert names("2027-01-04") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE, TEMP_DETOUR}
+    assert names("2027-01-08") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE, TEMP_DETOUR}
+    assert names("2027-01-09") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE}
     assert names("2027-01-31") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE}
     assert names("2027-02-01") == {"dwell-scatter", CONGESTION, SHORTAGE}
     assert names("2030-06-03") == {"dwell-scatter", CONGESTION, SHORTAGE}
@@ -481,17 +486,18 @@ def test_version_lists_the_records():
     svc = service.Service(REPO)
     from starlette.testclient import TestClient
     body = TestClient(service.create_app(REPO)).get("/version").json()
-    assert body["factors"] == sorted(["dwell-scatter", CONGESTION, SLOW, SHORTAGE, CLOSURE, DETOUR])
+    assert body["factors"] == sorted(["dwell-scatter", CONGESTION, SLOW, SHORTAGE, CLOSURE, DETOUR, TEMP_DETOUR])
     entries = body["named_profiles"]["realistic"]["entries"]
     assert entries == [
         {"factor": "dwell-scatter", "settings": {}, "start": "2026-12-13", "end": None},
         {"factor": SHORTAGE, "settings": {}, "start": "2026-12-15", "end": None},
         {"factor": DETOUR, "settings": {}, "start": "2026-12-16", "end": "2026-12-23"},
+        {"factor": TEMP_DETOUR, "settings": {}, "start": "2027-01-04", "end": "2027-01-09"},
         {"factor": CONGESTION, "settings": {}, "start": "2026-12-14", "end": None},
         {"factor": SLOW, "settings": {}, "start": "2026-12-14", "end": "2027-02-01"},
         {"factor": CLOSURE, "settings": {}, "start": "2026-12-15", "end": "2026-12-19"}]
     assert body["named_profiles"]["baseline"]["entries"] == []
-    assert svc.model.factors.keys() == {"dwell-scatter", CONGESTION, SLOW, SHORTAGE, CLOSURE, DETOUR}
+    assert svc.model.factors.keys() == {"dwell-scatter", CONGESTION, SLOW, SHORTAGE, CLOSURE, DETOUR, TEMP_DETOUR}
 
 
 def test_a_record_in_a_custom_profile_over_http():
