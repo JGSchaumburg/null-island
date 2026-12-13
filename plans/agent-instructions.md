@@ -3,6 +3,7 @@ status: done
 depends: [factors-skill]
 specs:
   - specs/architecture.md
+pr: 27
 ---
 
 # Plan: Agent instructions
