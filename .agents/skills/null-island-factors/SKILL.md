@@ -21,7 +21,7 @@ The person you are working with is usually a **transit analyst**. They know sche
    - the statistics table for a full weekday, by mode, with and without the factor, from `tools/factor_stats.py`;
    - how to watch it in the map viewer, with exact addresses and what to look for.
 
-   The commands are in [references/build-steps.md](references/build-steps.md#show-the-analyst). Iterate on the settings with them until they say it looks right. Their judgment of "real service" is the acceptance test that no unit test can replace.
+   The commands are in [references/build-steps.md](references/build-steps.md#7-show-the-analyst). Iterate on the settings with them until they say it looks right. Their judgment of "real service" is the acceptance test that no unit test can replace.
 7. **Open the pull request**, never merge it. Write the body for a non-coder (template in build-steps).
 
 [references/worked-example.md](references/worked-example.md) traces dwell scatter through all of this. Read it once at the start: it is the pattern every factor copies.

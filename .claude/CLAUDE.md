@@ -56,7 +56,7 @@ CI also checks every record with the gitsheets command line, builds the zip twic
 
 - **Specs lead.** Change the spec first, then the code. Spec, plan and code ride in one PR; never a spec-only PR. Drift between them is a bug.
 - **A `done` plan is frozen.** Never edit one; follow-ups go in a new plan. A spec change ripples to its open plans: `grep -l '<spec-path>' plans/*.md`.
-- **History is frozen.** A past moment under a named profile keeps its bytes, because people build on past feeds. Named profiles are dated entries; a new or changed entry starts no earlier than the day its PR merges. Pinned digests in `tests/test_frozen_history.py` and CI are extended, never edited to make a test pass. ([determinism](../specs/behaviors/determinism.md#history-is-frozen))
+- **History is frozen.** A past moment under a named profile keeps its bytes, because people build on past feeds. Named profiles are dated entries; a new or changed entry starts no earlier than the day its PR merges. Pinned digests in `tests/test_frozen_history.py` and CI are extended, never edited to make a test pass; only a forecast pin (a future moment) changes, with a dated entry and its reason. ([determinism](../specs/behaviors/determinism.md#history-is-frozen))
 - **The one exception:** before the first public release, a world change may alter past output, and its PR says which outputs changed. ([open question 3](../specs/behaviors/determinism.md#open-questions))
 - **`baseline` bytes never change.** It is the perfect schedule consumers test against. ([perfect first](../specs/principles.md#perfect-first))
 - **Every random draw goes through `keyed_random`**, keyed by what it is about. Never `random`, `numpy.random` or the wall clock, so any moment replays on any machine. ([keyed randomness](../specs/behaviors/determinism.md#randomness-is-keyed-never-sequential))
@@ -66,7 +66,7 @@ CI also checks every record with the gitsheets command line, builds the zip twic
 - **Out-of-service vehicles are filtered at the output; the model keeps them**, because later operational feeds report them. ([vehicles in service](../specs/feeds/gtfs-realtime.md#vehicles-in-service))
 - **World files change only through their tools** ([World files](#world-files)), so a change is a reviewable one-line diff.
 - **Third-party code is pinned by hash, actions by full commit SHA**, so builds are reproducible and nothing changes under us.
-- **Nothing private.** The repo is public: no deployment host, cluster name, credential or private detail. ([container and hosting](../specs/architecture.md#container-and-hosting))
+- **Nothing private.** The repo is public: no private host, cluster name or credential, and no other private detail. The project's public address, `https://www.ridesimta.org`, is fine. ([container and hosting](../specs/architecture.md#container-and-hosting))
 
 ## World files
 

@@ -131,6 +131,12 @@ So any response can be reproduced from its URL and these headers, whatever chose
 - A profiled response without an explicit profile could differ by the cookie, so it carries `Vary: Cookie`. When the cookie chose the profile, its `Cache-Control` is `private` in place of `public`, with the same `max-age`, so no shared cache keeps it. When no cookie was sent and the default profile answered, it stays `public`: a shared cache keys it on the absent cookie through `Vary`.
 - `/version` carries no `Cache-Control`, and carries `Vary: Cookie` when the URL names no profile.
 - `/gtfs/schedule.zip` and `/world/` files carry an `ETag` of the feed version and `Cache-Control: public, max-age=300`.
+- The viewer page is always revalidated, and its files are addressed by content and cached forever. So a reload after a deploy runs the new viewer at once:
+  - The page (`/`, `/p/<profile>/` and `/p/<profile>`) carries an `ETag` of its bytes and `Cache-Control: no-cache`, so a browser checks it on every load.
+  - The page addresses every file it loads from `/viewer/` as `/viewer/<file>?v=<version>`, where `<version>` is the first 12 hex digits of the SHA-256 of the file's bytes, computed once when the service starts. A changed file has a changed address. The map label glyphs share one version, made from all of them, because the map library builds their addresses from one template.
+  - A request for a `/viewer/` file whose `v` is the current version carries `Cache-Control: public, max-age=31536000, immutable`.
+  - A request with no `v`, or with any other `v`, still answers `200` with the current bytes and `Cache-Control: public, max-age=300`, so a page loaded before a deploy keeps working. An old version is never a `404`.
+  - Every `/viewer/` file also carries an `ETag` of its bytes. These rules do not change the caching of the feeds or the world files above.
 
 ### Statelessness
 

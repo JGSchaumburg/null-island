@@ -20,6 +20,23 @@ const KEEP = ['profile', 'seed'];
 // sets the cookie.
 const PREFIX = (location.pathname.match(/^\/p\/[^/]+/) || [''])[0];
 const LOADED_AT = new Date();
+// The files this script fetches itself, at the versioned addresses the page lists in its viewer-assets
+// block, so a changed file has a changed address (specs/screens/map-viewer.md#assets). Without the block,
+// the plain addresses.
+const ASSETS = Object.assign({
+  proto: '/viewer/vendor/gtfs-realtime.proto',
+  buildings: '/viewer/buildings.geojson',
+  glyphs: '/viewer/vendor/fonts/{fontstack}/{range}.pbf',
+}, readAssets());
+
+function readAssets() {
+  const el = document.getElementById('viewer-assets');
+  try {
+    return el ? JSON.parse(el.textContent) : {};
+  } catch (e) {
+    return {};
+  }
+}
 const HAD_HASH = Boolean(location.hash);   // read before MapLibre writes the camera into it
 const STEP_S = 5;                    // the feed's update step, specs/feeds/gtfs-realtime.md
 const M_PER_DEG = 111320;            // the distance rule, specs/world/format.md
@@ -352,7 +369,7 @@ class Fleet {
 let FeedMessage = null;
 
 async function loadDecoder() {
-  const proto = await getOk('/viewer/vendor/gtfs-realtime.proto', 'text');
+  const proto = await getOk(ASSETS.proto, 'text');
   FeedMessage = protobuf.parse(proto, { keepCase: false }).root.lookupType('transit_realtime.FeedMessage');
 }
 
@@ -426,7 +443,7 @@ function style(world, alignments, buildings, schedule) {
   const byClass = (primary, secondary, residential) => ['match', ['get', 'highway'], 'primary', primary, 'secondary', secondary, residential];
   return {
     version: 8,
-    glyphs: `${location.origin}/viewer/vendor/fonts/{fontstack}/{range}.pbf`,
+    glyphs: `${location.origin}${ASSETS.glyphs}`,
     sources: {
       world: { type: 'geojson', data: world },
       labels: { type: 'geojson', data: labelPoints(world) },
@@ -794,7 +811,7 @@ async function main() {
   setupTimeForm(state);
   const [world, alignments, buildings, zip] = await Promise.all([
     getOk('/world/map.geojson', 'json'), getOk('/world/alignments.geojson', 'json'),
-    getOk('/viewer/buildings.geojson', 'json'), getOk('/gtfs/schedule.zip'), loadDecoder()]);
+    getOk(ASSETS.buildings, 'json'), getOk('/gtfs/schedule.zip'), loadDecoder()]);
   state.schedule = readSchedule(zip);
   $('note-buildings').hidden = !buildings.features.some((f) => f.properties && f.properties.provisional);
   setupLegend(state.schedule);

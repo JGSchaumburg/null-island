@@ -4,11 +4,17 @@ Null Island is a small made-up island city with its city hall at latitude 0, lon
 
 It exists so transit data tools can be built, tested and demonstrated against a system a person can fully understand: small enough to hold in your head, big enough to be a real feed.
 
+**Try it:** [https://www.ridesimta.org](https://www.ridesimta.org) is a public instance that is always on. It tracks `main` closely but may lag a release.
+
+- A weekday morning at 60 times speed: [https://www.ridesimta.org/?at=2027-03-01T08:00:00Z&speed=60](https://www.ridesimta.org/?at=2027-03-01T08:00:00Z&speed=60)
+- GTFS Realtime vehicle positions: `https://www.ridesimta.org/gtfs-rt/vehicle-positions`
+- GTFS Schedule: `https://www.ridesimta.org/gtfs/schedule.zip`
+
 ![The map viewer at 08:01 on a weekday: Null Island tilted, with the subway, rail and bus lines in their colours, stations, district names, downtown buildings, and 77 vehicles from the realtime feed. A legend on the left lists every line and route.](docs/images/viewer-island.png)
 
 ## Status
 
-Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed from it, and draws it all in a map viewer. Its container image is built and published from every commit to `main` ([Run the image](#run-the-image)), but no always-on instance is public yet. The seed world is in [`world/`](world/) and the design is written down as [specs](specs/README.md), with the work ahead in [plans](plans/README.md). Station, line and place names are provisional.
+Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed from it, and draws it all in a map viewer. Its container image is built and published from every commit to `main` ([Run the image](#run-the-image)), and an always-on instance runs it at `https://www.ridesimta.org`. The seed world is in [`world/`](world/) and the design is written down as [specs](specs/README.md), with the work ahead in [plans](plans/README.md). Station, line and place names are provisional.
 
 ## The seed network
 
