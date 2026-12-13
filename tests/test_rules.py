@@ -200,6 +200,30 @@ def stacked_parts_share_height(w):
     w.edit_feature(MAP, "building-part/city-hall-tower-clock", lambda f: f["properties"].update(min_height=80))
 
 
+STADIUM = "stadium/eastport-stadium"
+
+
+@breaks("M9")
+def stadium_without_capacity(w):
+    w.edit_feature(MAP, STADIUM, lambda f: f["properties"].update(capacity=0))
+
+
+@breaks("M9")
+def stadium_without_its_pitch(w):
+    w.remove_feature(MAP, "pitch/eastport-stadium")
+
+
+@breaks("M10")
+def gate_off_the_outline(w):
+    w.edit_feature(MAP, "entrance/eastport-stadium-gate-a",
+                   lambda f: f["geometry"].update(coordinates=[0.0222, -0.0002]))
+
+
+@breaks("M11")
+def nearest_station_too_far(w):
+    w.edit_feature(MAP, STADIUM, lambda f: f["properties"].update(nearest_station="station/compass-row"))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -428,4 +452,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 51
+    assert len(validate.RULES) == 54

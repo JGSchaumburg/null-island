@@ -44,6 +44,10 @@ DETOUR_STREET_M = 10         # D11
 DETOUR_OFF_STREET_M = 1      # D11
 PART_ALLOWANCE_M = 1             # M7
 PART_MAX_HEIGHT_M = 300      # M7
+STADIUM_ALLOWANCE_M = 1      # M9
+ENTRANCE_ON_OUTLINE_M = 1    # M10
+STADIUM_ENTRANCES = 4        # M10
+NEAREST_STATION_M = 800      # M11
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
@@ -64,6 +68,10 @@ MAP_KINDS = {
     "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape", "building:colour"}),
     "building-part": ("Polygon", {"building:part": {"yes"}, "height": ANY},
                       {"min_height", "roof:shape", "building:colour"}),
+    "stadium": ("Polygon", {"leisure": {"stadium"}, "capacity": ANY, "nearest_station": ANY}, set()),
+    "pitch": ("Polygon", {"leisure": {"pitch"}, "sport": ANY}, set()),
+    "plaza": ("Polygon", {"highway": {"pedestrian"}, "area": {"yes"}}, set()),
+    "entrance": ("Point", {"entrance": {"main", "yes"}}, {"ref"}),
 }
 ALIGNMENT_KINDS = {"line", "route"}
 
@@ -564,14 +572,14 @@ def m3_districts(ctx):
 
 @rule("M4")
 def m4_on_land(ctx):
-    for kind in ("road", "park", "district", "building", "building-part"):
+    for kind in ("road", "park", "district", "building", "building-part", "stadium", "pitch", "plaza", "entrance"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
             if g is None:
                 continue  # F5, F7
             if not ctx.land_with_allowance.covers(g):
                 off = g.difference(ctx.land)
-                size = f"{off.area:.0f} m²" if g.geom_type == "Polygon" else f"{off.length:.0f} m"
+                size = {"Polygon": f"{off.area:.0f} m²", "Point": "all"}.get(g.geom_type, f"{off.length:.0f} m")
                 yield f["id"], f"{size} of it is off land, more than {OFF_LAND_M} m from the shore"
 
 
@@ -661,6 +669,96 @@ def m8_stacked_parts(ctx):
         for b, bg, (blo, bhi), bo in parts[i + 1:]:
             if ao is bo and alo < bhi and blo < ahi and ag.relate_pattern(bg, "T********"):
                 yield a["id"], f"shares ground and height with {b['id']}: {alo} to {ahi} m and {blo} to {bhi} m"
+
+
+def _surface_ways(ctx):
+    """Roads, and rail and bus alignments, in metres: what runs on the ground."""
+    out = [(f, ctx.geom(f)) for f in ctx.of_kind("road")]
+    for f in ctx.alignments:
+        kind, _, ident = f["id"].partition("/")
+        if kind == "route" or (kind == "line" and (ctx.lines.get(ident) or {}).get("mode") == "rail"):
+            out.append((f, ctx.geom(f)))
+    return [(f, g) for f, g in out if g is not None]
+
+
+def _stadium_buildings(ctx, site):
+    """The buildings tagged building=stadium that lie inside a stadium site."""
+    sg = ctx.geom(site)
+    return [f for f in ctx.of_kind("building") if (f.get("properties") or {}).get("building") == "stadium"
+            and sg is not None and ctx.geom(f) is not None and sg.buffer(STADIUM_ALLOWANCE_M).covers(ctx.geom(f))]
+
+
+@rule("M9")
+def m9_stadiums(ctx):
+    sites = [(f, ctx.geom(f)) for f in ctx.of_kind("stadium")]
+    sites = [(f, g) for f, g in sites if g is not None]
+    ways = _surface_ways(ctx)
+    covered = [g for f in ctx.of_kind("building") + ctx.of_kind("building-part") if (g := ctx.geom(f)) is not None]
+    for f, g in sites:
+        cap = (f.get("properties") or {}).get("capacity")
+        if not (isinstance(cap, int) and not isinstance(cap, bool) and cap > 0):
+            yield f["id"], f"capacity {cap!r} is not a whole number above 0"
+        if len(_stadium_buildings(ctx, f)) != 1:
+            yield f["id"], f"holds {len(_stadium_buildings(ctx, f))} buildings tagged building=stadium, not 1"
+        inside = g.buffer(STADIUM_ALLOWANCE_M)
+        if not any(pg is not None and inside.covers(pg) for pg in map(ctx.geom, ctx.of_kind("pitch"))):
+            yield f["id"], "holds no pitch"
+        for b, bg in ways:
+            if g.relate_pattern(bg, "T********"):
+                yield f["id"], f"overlaps {b['id']}"
+    for kind in ("pitch", "plaza"):
+        for f in ctx.of_kind(kind):
+            g = ctx.geom(f)
+            if g is None:
+                continue  # F5, F7
+            if not any(sg.buffer(STADIUM_ALLOWANCE_M).covers(g) for _, sg in sites):
+                yield f["id"], f"a {kind} lies inside no stadium site"
+            if any(g.relate_pattern(bg, "T********") for bg in covered):
+                yield f["id"], f"a {kind} lies under a building or building part"
+            if kind == "plaza":
+                for b, bg in ways:
+                    if g.relate_pattern(bg, "T********"):
+                        yield f["id"], f"overlaps {b['id']}"
+
+
+@rule("M10")
+def m10_entrances(ctx):
+    outlines = [(f, g.exterior) for f in ctx.of_kind("building")
+                if (g := ctx.geom(f)) is not None and g.geom_type == "Polygon"]
+    count = {}
+    for f in ctx.of_kind("entrance"):
+        g = ctx.geom(f)
+        if g is None:
+            continue  # F5
+        on = [b for b, ring in outlines if ring.distance(g) <= ENTRANCE_ON_OUTLINE_M]
+        if not on:
+            yield f["id"], f"lies more than {ENTRANCE_ON_OUTLINE_M} m from every building's outline"
+        for b in on:
+            count[b["id"]] = count.get(b["id"], 0) + 1
+    for f in ctx.of_kind("building"):
+        if (f.get("properties") or {}).get("building") == "stadium" and count.get(f["id"], 0) < STADIUM_ENTRANCES:
+            yield f["id"], f"has {count.get(f['id'], 0)} entrances on its outline, a stadium has at least " \
+                           f"{STADIUM_ENTRANCES}"
+
+
+@rule("M11")
+def m11_nearest_station(ctx):
+    stations = {f"station/{i}": p for i, r in ctx.stations.items() if (p := ctx.point(r)) is not None}
+    for f in ctx.of_kind("stadium"):
+        named = (f.get("properties") or {}).get("nearest_station")
+        if named not in stations:
+            yield f["id"], f"nearest_station {named!r} is not a station"
+            continue
+        buildings = _stadium_buildings(ctx, f)
+        if len(buildings) != 1:
+            continue  # M9
+        bg = ctx.geom(buildings[0])
+        far = bg.distance(stations[named])
+        if far > NEAREST_STATION_M:
+            yield f["id"], f"nearest_station {named} is {far:.0f} m from its building, more than {NEAREST_STATION_M} m"
+        nearer = sorted(i for i, p in stations.items() if bg.distance(p) < far)
+        if nearer:
+            yield f["id"], f"nearest_station {named} is {far:.0f} m from its building, but {nearer[0]} is nearer"
 
 
 # ---------------------------------------------------------------- Network
