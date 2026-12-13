@@ -15,7 +15,7 @@ The owner set the scope on 2026-12-13: "I don't think we want to get into actual
 
 ## Applies To
 
-Bus trips only. The street model, the `world/traffic/` sheets, the `slowdowns` and `waits` disruption sheets, the bus timetable in the schedule feed, the realtime timeline of buses, VehiclePositions and TripUpdates for buses, the truth endpoints ([endpoints](../api/endpoints.md#ground-truth)), `tools/traffic_score.py`, and the validator. Rail and subway do not run on streets. Traffic changes nothing for them, and their slow zones stay `delays` records.
+Bus trips only. The street model, the `world/traffic/` sheets, the `slowdowns` and `waits` disruption sheets, the bus timetable in the schedule feed, the realtime timeline of buses, VehiclePositions and TripUpdates for buses, the truth endpoints ([endpoints](../api/endpoints.md#ground-truth)), `tools/traffic_score.py`, the validator, and the `null-island traffic` command. Rail and subway do not run on streets. Traffic changes nothing for them, and their slow zones stay `delays` records.
 
 ## Details
 
@@ -26,7 +26,7 @@ The design was accepted on 2026-12-13. Each part is built by one plan, in this o
 | Part | Plan | Built |
 |---|---|---|
 | Streets as segments and intersections, bus patterns and detour paths matched to them, `/world/streets.geojson`, rules T1 to T4 and D16 ([streets](../world/streets.md)) | `street-model` | Yes |
-| The `street-speeds`, `signals`, `slowdowns` and `waits` sheets, the cascade, rules T5 to T7, D17 and D18, and a neutral typical day: every class at the bus mode's 20 km/h and no signals, so nothing moves yet | `traffic-records` | No |
+| The `street-speeds`, `signals`, `slowdowns` and `waits` sheets, the cascade, rules T5 to T7, D17 and D18, attached alerts on slowdowns and waits, the `null-island traffic` check, and a neutral typical day: every class at the bus mode's 20 km/h and no signals, so nothing moves yet | `traffic-records` | Yes |
 | The bus timetable from the typical day ([decision 1](#decisions)). On the neutral day it gives today's bytes | `traffic-schedule` | No |
 | Legs, pieces, waits, draws, the near-side merge, the bound, the cache, and the `traffic` rule factor in custom profiles | `traffic-motion` | No |
 | Vehicles held at stop lines, predictions with expected waits | `traffic-feeds` | No |
@@ -84,6 +84,15 @@ They are read by the schedule build ([decision 1](#decisions)) and by the `traff
 
 **The cascade.** For a segment on a service date and period, the speed is the one from the most specific matching record: `segments`, then `streets`, then `areas`, then `class`. The same holds for an intersection's signal. An intersection that no `signals` record matches has no signal and no wait. A segment's period is the one that holds the leg's scheduled departure ([a leg of a trip](#a-leg-of-a-trip)).
 
+- A record matches a segment or intersection, a service and a period when its place field names it, and its `services` and `periods`, where given, hold that service and period. The service is the one that runs on the service date by the calendar. A typical record has no dates of its own.
+- A `signals` record's `class` matches an intersection whose class has the same classes, in any order.
+- **Areas.** A segment's **midpoint** is the point halfway along its length. A segment or intersection is in a district when the district's polygon holds its midpoint or point, its edge included. Today every one of the 560 midpoints and 299 points lies more than 1 m inside exactly one district.
+- Rule T5 allows no two records at one level for the same place, service and period, so the cascade always has one answer. Should a world break T5, the first id by bytes wins, as for factor records.
+
+**The neutral typical day.** Until [the first typical day](#the-first-typical-day-and-profile), `world/traffic/` holds one `street-speeds` record per class, `primary`, `secondary` and `residential`, each at 20 km/h, the bus mode's speed, and no `signals` record. Every bus segment resolves to 20 km/h and no intersection has a wait, so the records change no output but `feed_version`.
+
+**Checking a profile.** `null-island traffic --route <route> --period <period>` prints, for each direction of a bus route in order along its path, each segment's typical speed and each mid-trip intersection's signal, each with the record that decided it, and the `slowdowns` and `waits` records of a profile that replace them on a service date. `--profile` defaults to `realistic` and `--date` to 2027-03-01, a Monday, as for `tools/factor_stats.py`. An author runs it before a record or a typical day affects anything.
+
 **A fixed cycle.** With `cycle_s`, nothing is drawn. The red is the first `frequency × cycle_s` seconds of each cycle, counted from `offset_s` after the service date's midnight. A bus that reaches the stop line in the red waits until it ends. Offsets that grow by a block's running time make a green wave. Equal offsets make every signal red at once. This is optional, and the first profile does not use it.
 
 Examples:
@@ -129,10 +138,12 @@ Two disruption sheets, `slowdowns` (root `world/disruptions/slowdowns`) and `wai
 | `frequency` | both | decimal | no for a slowdown, yes for a wait | 0 to 1: the share of passes affected. Without it, a slowdown affects every pass |
 | `low_s`, `high_s` | `waits` | integer | yes | 0 to 300: the duration range |
 
+- A record matches a segment or intersection as a typical record does: its `segments` or `intersections`, every segment or intersection of its `streets`, or every one in its `areas`, then its `services` and `periods`. It also needs its window to hold the service date and a profile to pick it.
+- A bus route **uses** a segment it runs on and an intersection it crosses mid-trip. A crossing at a path's first or last point never holds a bus ([the draws](#the-draws)), so it does not count.
 - A record **replaces** the typical value where it matches, for the passes it affects. A slowdown sets the segment's speed for that pass. A wait sets the intersection's wait for that pass, also where the typical day has no signal.
 - When two records of one sheet match one segment or intersection in one period, the more specific one wins (`segments` or `intersections`, then `streets`, then `areas`), then the first id by bytes, as for two detours.
 - `periods` selects by the leg's scheduled departure, as for running-time delays ([time of day](disruption.md#time-of-day)).
-- **An attached alert** of a slowdown or a wait informs, unless it gives its own `routes` or `stops`, every bus route with a pattern that runs on one of its segments or crosses one of its intersections, one route-only selector each. A slowdown or wait has no stretch of stops, so it adds no stop selectors. Congestion is not news to riders by default, so a record has no alert unless its author adds one.
+- **An attached alert** of a slowdown or a wait informs, unless it gives its own `routes` or `stops`, every bus route with a pattern that uses one of its segments or intersections, and the route of every detour whose path does, one route-only selector each in `route_id` order. Rule D18 makes the list never empty. A slowdown or wait has no stretch of stops, so it adds no stop selectors. Congestion is not news to riders by default, so a record has no alert unless its author adds one.
 
 Example, the route 7 afternoon congestion moved onto its street. The dates are those of the day its pull request merges:
 
@@ -177,12 +188,12 @@ The rules, with the rest of [validation.md](../world/validation.md#streets):
 | T2 | No road slug contains `--` or is digits alone. | Yes |
 | T3 | Every edge of a bus alignment lies within 2 m of one road feature along its whole length. | Yes |
 | T4 | Every bus stop lies within 5 m of a road. T3 and N4 imply it. | Yes |
-| T5 | `street-speeds` has a `class` record for every class, service and period, so every segment has a speed. No two records at one level of the cascade match the same segment, service and period. The same for `signals`, for intersections. | No |
-| T6 | Every name in `streets`, `segments`, `intersections` and `areas` is an existing road, derived id or district. | No |
-| T7 | A `signals` record has `low_s` and `high_s` or `cycle_s`, never both. `offset_s` is below `cycle_s`, and `frequency × cycle_s` is a whole number. | No |
+| T5 | `street-speeds` has a `class` record for every class a segment has, every service and every period, so every segment has a speed. No two records at one level of the cascade match the same segment, service and period. The same for `signals` and intersections, except that no `signals` record is needed: an intersection with none has no signal. | Yes |
+| T6 | Every name in `streets`, `segments`, `intersections` and `areas` is an existing road, derived id or district, in the typical sheets and the factor sheets. Every name in a typical record's `services` and `periods` is an existing record. No list names one thing twice. | Yes |
+| T7 | A `street-speeds` or `signals` record has exactly one of its place fields. A `signals` record has `low_s` and `high_s` or `cycle_s`, never both, and its `low_s` is not above its `high_s`. `offset_s` is given only with `cycle_s` and is below it, and `frequency × cycle_s` is a whole number. | Yes |
 | D16 | Every edge of a detour's path lies within 2 m of one road feature along its whole length. | Yes |
-| D17 | A slowdown or wait has exactly one of its place fields, and its `low_` is not above its `high_`. | No |
-| D18 | A slowdown or wait matches at least one segment or intersection that a bus route pattern or a detour path uses, so a record never does nothing by mistake. | No |
+| D17 | A slowdown or wait has exactly one of its place fields, and its `low_` is not above its `high_`. | Yes |
+| D18 | A slowdown or wait matches at least one segment or intersection that a bus route pattern or a detour path uses, so a record never does nothing by mistake. | Yes |
 
 ### The motion model
 

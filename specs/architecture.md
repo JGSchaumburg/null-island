@@ -14,7 +14,7 @@ Nothing flows back. No running component writes to the source or keeps state bet
 
 | Path | Kind | Contents |
 |---|---|---|
-| `world/` | Source | `map.geojson`, `alignments.geojson`, and the records under `transit/`, `service/` and `disruptions/` (see [world/format.md](world/format.md)) |
+| `world/` | Source | `map.geojson`, `alignments.geojson`, and the records under `transit/`, `service/`, `traffic/` and `disruptions/` (see [world/format.md](world/format.md)) |
 | `.gitsheets/` | Source | One config per sheet: root, path template, schema |
 | `specs/` | Source | What should be true |
 | `plans/` | Source | Work in flight |
@@ -30,6 +30,7 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `src/null_island/realtime.py`, `src/null_island/service.py` | Source | The realtime state and its three feeds, a pure function of the schedule model, `t`, the profile and the seed; and the HTTP service over it, run by `null-island serve`. |
 | `src/null_island/disruptions.py`, `src/null_island/running_time.py`, `src/null_island/dwell_scatter.py` | Source | The disruption framework: records, effective windows, composition and alerts ([disruption](behaviors/disruption.md)), and the running-time delay and dwell scatter factors. |
 | `src/null_island/streets.py` | Source | The street model: segments and intersections derived from the base map's roads, and every bus pattern and detour path matched to them ([streets](world/streets.md)). |
+| `src/null_island/traffic.py` | Source | The typical day of traffic and the `slowdowns` and `waits` records resolved by the cascade for a segment or intersection, a period and a service date ([traffic](behaviors/traffic.md#the-typical-day)). |
 | `src/null_island/profiles.py`, `src/null_island/keyed_random.py` | Source | Profile strings: grammar, canonical form and the registry of factors ([determinism](behaviors/determinism.md#profiles)); and the reference for keyed random draws ([determinism](behaviors/determinism.md#randomness-is-keyed-never-sequential)). |
 | `src/null_island/viewer/` | Source | The map viewer: the page, its script and style sheet, the manifest of pinned third-party files, the provisional buildings generator, and the routes the service adds for them ([map-viewer.md](screens/map-viewer.md#assets)). Installed with the package. |
 | `Dockerfile`, `.dockerignore` | Source | The service image ([Container and hosting](#container-and-hosting)). The build context holds only what the image needs: the package, the world and the sheet configs. |
