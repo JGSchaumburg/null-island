@@ -41,15 +41,49 @@ const HAD_HASH = Boolean(location.hash);   // read before MapLibre writes the ca
 const STEP_S = 5;                    // the feed's update step, specs/feeds/gtfs-realtime.md
 const M_PER_DEG = 111320;            // the distance rule, specs/world/format.md
 const PITCH = 50;                    // the default pitch
-const SPEED = QS.has('speed') ? Number(QS.get('speed')) : (QS.has('at') ? 0 : 1);
-const FIXED = !(SPEED > 0);          // a fixed moment: read the feed once
-const POLL_MS = FIXED ? 0 : Math.max(1000, (STEP_S * 1000) / SPEED);
+const SPEED = QS.has('speed') ? Number(QS.get('speed')) : (QS.has('at') ? 0 : 1);   // the speed the page loaded at
+const FIXED = !(SPEED > 0);          // loaded on a fixed moment: read the feed once
+// The speed Resume plays at: the page's speed, else `resume` from the URL, else 1
+// (specs/screens/map-viewer.md#time-controls).
+const RESUME = (() => {
+  if (!FIXED) return SPEED;
+  const r = Number(QS.get('resume'));
+  return QS.has('resume') && r > 0 && r <= 1000 ? r : 1;
+})();
 
-function feedQuery() {
+// Real milliseconds between polls at a speed: one feed step of simulated time, but at most once a second.
+function pollMs(speed) {
+  return Math.max(1000, (STEP_S * 1000) / speed);
+}
+
+// Simulated seconds in one update interval at a speed: the lag aimed for while playing.
+function intervalS(speed) {
+  return speed > 0 ? speed * pollMs(speed) / 1000 : 0;
+}
+
+// One step of the time controls: one update interval at the resume speed, in whole feed steps.
+function stepS(speed) {
+  return Math.max(1, Math.round(Math.max(STEP_S, intervalS(speed)) / STEP_S)) * STEP_S;
+}
+
+// The feed's query. Without `anchor`, the page's own time parameters, as loaded. With one, a fixed moment
+// ({ at }) or the clock a Resume started ({ at, speed, from }).
+function feedQuery(anchor) {
   const q = new URLSearchParams();
+  if (anchor) {
+    q.set('at', isoSecond(anchor.at));
+    if (anchor.speed) { q.set('speed', String(anchor.speed)); q.set('from', anchor.from.toISOString()); }
+    for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
+    return q;
+  }
   for (const name of PASS_THROUGH) if (QS.has(name)) q.set(name, QS.get(name));
   if (q.has('speed')) q.set('from', LOADED_AT.toISOString());
   return q;
+}
+
+// Unix seconds as ISO 8601 UTC to the second: 2027-03-01T08:03:15Z.
+function isoSecond(t) {
+  return `${new Date(Math.floor(t) * 1000).toISOString().slice(0, 19)}Z`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -183,6 +217,25 @@ function onRestOfShape(shape, lon, lat, from) {
   return Math.hypot(at.lon - lon, at.lat - lat) * M_PER_DEG <= 1;
 }
 
+// Project a reported point onto the shape at the distance nearest `near`: among the places within 1 m of
+// the point, the one closest along the shape to `near`, else the closest place. Used when the time controls
+// move a vehicle forward or back on its trip.
+function projectNear(shape, lon, lat, near) {
+  const px = lon * M_PER_DEG, py = lat * M_PER_DEG;
+  let best = null, bestKey = Infinity;
+  for (let i = 0; i < shape.n - 1; i++) {
+    const ax = shape.xs[i], ay = shape.ys[i];
+    const dx = shape.xs[i + 1] - ax, dy = shape.ys[i + 1] - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+    const d = Math.hypot(ax + dx * t - px, ay + dy * t - py);
+    const s = shape.cum[i] + Math.sqrt(len2) * t;
+    const key = d < 1 ? Math.abs(s - near) : 1e12 + d;
+    if (key < bestKey) { bestKey = key; best = s; }
+  }
+  return best === null ? near : best;
+}
+
 function distanceToShape(shape, lon, lat) {
   const px = lon * M_PER_DEG, py = lat * M_PER_DEG;
   let best = Infinity;
@@ -200,12 +253,18 @@ function distanceToShape(shape, lon, lat) {
 // The schedule: routes, stops, trips and shapes from /gtfs/schedule.zip. stop_times.txt is never
 // unpacked.
 
-const WANTED = new Set(['routes.txt', 'stops.txt', 'trips.txt', 'shapes.txt']);
+const WANTED = new Set(['routes.txt', 'stops.txt', 'trips.txt', 'shapes.txt', 'feed_info.txt']);
 
 function readSchedule(buffer) {
   const files = fflate.unzipSync(new Uint8Array(buffer), { filter: (f) => WANTED.has(f.name) });
   const dec = new TextDecoder();
-  const table = (name) => parseCsv(dec.decode(files[name]));
+  const table = (name) => (files[name] ? parseCsv(dec.decode(files[name])) : []);
+  // The calendar range the service answers, as the first and last moment on the feed's step
+  // (specs/api/endpoints.md#time-parameters).
+  const info = table('feed_info.txt')[0];
+  const day = (s) => Date.UTC(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8))) / 1000;
+  const range = info && /^\d{8}$/.test(info.feed_start_date) && /^\d{8}$/.test(info.feed_end_date)
+    ? [day(info.feed_start_date), day(info.feed_end_date) + 86400 - STEP_S] : [-Infinity, Infinity];
   const routes = new Map();
   for (const r of table('routes.txt')) {
     routes.set(r.route_id, { id: r.route_id, ref: r.route_short_name, name: r.route_long_name,
@@ -236,7 +295,7 @@ function readSchedule(buffer) {
     pts.sort((a, b) => a[0] - b[0]);
     shapes.set(id, makeShape(pts.map((p) => [p[1], p[2]])));
   }
-  return { routes, stops, trips, shapes };
+  return { routes, stops, trips, shapes, range };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -247,11 +306,11 @@ function readSchedule(buffer) {
 // timestamp. Each vehicle slides from where it is drawn when an update arrives to its new position, which
 // it reaches when the drawn time reaches the update. So nothing jumps however unevenly updates arrive.
 
-const INTERVAL_S = SPEED * POLL_MS / 1000;   // simulated seconds in one update interval: the lag aimed for
 const RATE_MIN = 0.5, RATE_MAX = 2;          // the drawn time's pace, as a multiple of the page's speed
 const STEER_INTERVALS = 2;                   // a clock error is closed over about this many intervals
 const RISE = 0.1;                            // how far the arrival estimate rises per earlier-than-expected update
 const SNAP_INTERVALS = 4;                    // a longer gap between drawn and newest is drawn at once
+const SLIDE_MS = 250;                        // a step or a pause slides every vehicle there in this much real time
 
 // A vehicle's distance along its shape at drawn time d: its slide from (t0, s0) to (t1, s1).
 function slideAt(v, d) {
@@ -261,20 +320,28 @@ function slideAt(v, d) {
 }
 
 class Fleet {
-  constructor(schedule) {
+  // speed: simulated seconds per real second while playing; 0 while the time stands still.
+  constructor(schedule, speed = FIXED ? 0 : SPEED) {
     this.schedule = schedule;
     this.list = [];
     this.byId = new Map();
     this.tCur = null;         // header.timestamp of the newest update
     this.clockAt = 0;         // the drawn time's plan: drawn time clockD at real time clockAt (ms,
-    this.clockD = null;       // performance.now), running at clockRate times the page's speed
+    this.clockD = null;       // performance.now), running at clockRate times the speed
     this.clockRate = 1;
     this.offset = null;       // estimate of (timestamp - speed * arrival time) of updates arriving early
+    this.tween = null;        // a step's slide in real time: { at, ms, d0, d1 }
     this.updates = 0;
     this.snaps = 0;           // updates drawn at once: the first, and any after a long gap
     this.skipped = 0;         // entities whose trip or shape the schedule does not have
     this.out = { lon: 0, lat: 0, bearing: 0, seg: 0 };
+    this.setSpeed(speed);
     this.realloc(0);
+  }
+
+  setSpeed(speed) {
+    this.speed = speed > 0 ? speed : 0;
+    this.interval = intervalS(this.speed);   // simulated seconds in one update interval: the lag aimed for
   }
 
   realloc(n) {
@@ -287,19 +354,33 @@ class Fleet {
   // The simulated time of the vehicles as drawn at real time `now`.
   drawnTime(now) {
     if (this.tCur === null) return null;
-    const d = this.clockD + SPEED * this.clockRate * Math.max(0, now - this.clockAt) / 1000;
+    const tw = this.tween;
+    if (tw) return tw.d0 + (tw.d1 - tw.d0) * this.tweenAt(now);
+    if (!(this.speed > 0)) return this.clockD;
+    const d = this.clockD + this.speed * this.clockRate * Math.max(0, now - this.clockAt) / 1000;
     return Math.min(this.tCur, d);
+  }
+
+  // How far a step's slide has gone at real time `now`, 0 to 1.
+  tweenAt(now) {
+    const tw = this.tween;
+    return tw ? Math.min(1, Math.max(0, now - tw.at) / tw.ms) : 1;
+  }
+
+  // Real milliseconds left in a step's slide.
+  tweenLeft(now) {
+    return this.tween ? Math.max(0, this.tween.at + this.tween.ms - now) : 0;
   }
 
   // Re-plan the drawn time at an update with timestamp t arriving at real time now, from drawn time d.
   steer(t, now, d, snap) {
-    const sample = t - SPEED * now / 1000;
+    const sample = t - this.speed * now / 1000;
     if (snap || this.offset === null || sample < this.offset) this.offset = sample;
     else this.offset += RISE * (sample - this.offset);
     let rate = 1;
-    if (!snap && INTERVAL_S > 0) {
-      const error = (SPEED * now / 1000 + this.offset - INTERVAL_S) - d;
-      rate = Math.min(RATE_MAX, Math.max(RATE_MIN, 1 + error / (STEER_INTERVALS * INTERVAL_S)));
+    if (!snap && this.interval > 0) {
+      const error = (this.speed * now / 1000 + this.offset - this.interval) - d;
+      rate = Math.min(RATE_MAX, Math.max(RATE_MIN, 1 + error / (STEER_INTERVALS * this.interval)));
     }
     this.clockAt = now;
     this.clockD = d;
@@ -311,7 +392,8 @@ class Fleet {
     const t = Number(feed.header.timestamp);
     if (this.tCur !== null && t <= this.tCur) return false;
     const was = this.drawnTime(now);
-    const snap = was === null || FIXED || t - was > SNAP_INTERVALS * INTERVAL_S;
+    this.tween = null;
+    const snap = was === null || !(this.speed > 0) || t - was > SNAP_INTERVALS * this.interval;
     const d = snap ? t : was;
     const next = new Map();
     let skipped = 0;
@@ -364,6 +446,15 @@ class Fleet {
       }
       next.set(id, v);
     }
+    this.adopt(next, skipped);
+    this.tCur = t;
+    this.steer(t, now, d, snap);
+    if (snap) this.snaps++;
+    this.updates++;
+    return true;
+  }
+
+  adopt(next, skipped) {
     this.byId = next;
     this.list = [...next.values()];
     this.skipped = skipped;
@@ -373,11 +464,84 @@ class Fleet {
       this.colors.set([c[0], c[1], c[2], 255], i * 4);
       this.sizes[i] = ICON_PX[v.route ? v.route.mode : 'bus'];
     });
+  }
+
+  // Stop the drawn time where it is at real time `now` (Pause). Returns the drawn time.
+  freeze(now) {
+    const d = this.drawnTime(now);
+    if (d === null) return null;
+    this.tween = null;
+    this.clockD = d;
+    this.clockAt = now;
+    this.setSpeed(0);
+    return d;
+  }
+
+  // Run the drawn time again at `speed` from where it stands at real time `now` (Resume). Every vehicle
+  // holds where it is drawn until the next update slides it on.
+  play(speed, now) {
+    const d = this.drawnTime(now);
+    this.tween = null;
+    this.setSpeed(speed);
+    this.clockD = d;
+    this.clockAt = now;
+    this.clockRate = 1;
+    this.offset = null;
+    for (const v of this.list) v.checkAt = null;
+  }
+
+  // Show the feed at a fixed moment (Pause and the steps), taken at real time `now`. Each vehicle that keeps
+  // its trip slides along its shape, forward or back, from where it is drawn to its new position over `ms` of
+  // real time, and the drawn time runs to the moment with it. A vehicle whose new position is on the rest of
+  // the shape it is drawn on runs along that shape, then takes its new trip; stepping back, one whose drawn
+  // position is on the rest of its earlier trip's shape runs back along it. Any other is drawn there at once.
+  place(feed, now, ms) {
+    const t = Number(feed.header.timestamp);
+    const d0 = this.drawnTime(now);
+    if (d0 !== null) this.interpolate(now);
+    const back = d0 !== null && t < d0;
+    const at = { lon: 0, lat: 0, bearing: 0, seg: 0 };
+    const next = new Map();
+    let skipped = 0;
+    for (const e of feed.entity || []) {
+      const vp = e.vehicle;
+      if (!vp || !vp.position || !vp.trip) continue;
+      const trip = this.schedule.trips.get(vp.trip.tripId);
+      const shape = trip && this.schedule.shapes.get(trip.shape);
+      if (!shape) { skipped++; continue; }
+      const id = (vp.vehicle && vp.vehicle.id) || e.id;
+      const lon = vp.position.longitude, lat = vp.position.latitude;
+      const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
+      const old = d0 === null ? null : this.byId.get(id);
+      let s, tw = null;
+      if (old && old.trip === trip && old.drawShape === shape) {
+        s = projectNear(shape, lon, lat, old.drawnS);
+        tw = { shape, s0: old.drawnS, s1: s };
+      } else {
+        s = projectForward(shape, lon, lat, 0);
+        const cur = old && old.drawShape;
+        if (cur && !back && onRestOfShape(cur, lon, lat, old.drawnS)) {
+          tw = { shape: cur, s0: old.drawnS, s1: projectForward(cur, lon, lat, old.drawnS) };
+        } else if (cur && back) {
+          pointAt(cur, old.drawnS, 0, at);
+          if (onRestOfShape(shape, at.lon, at.lat, s)) tw = { shape, s0: projectForward(shape, at.lon, at.lat, s), s1: s };
+        }
+      }
+      const v = old || { id, vmax: 0 };
+      Object.assign(v, { trip, shape, route, vp, seg: 0, next: null, feedS: s, feedT: t, checkAt: null, tw });
+      if (!tw) { v.drawnS = s; v.drawShape = shape; }
+      this.slide(v, t, s, t, s);
+      next.set(id, v);
+    }
+    this.adopt(next, skipped);
     this.tCur = t;
-    this.steer(t, now, d, snap);
-    if (snap) this.snaps++;
+    this.clockD = t;
+    this.clockAt = now;
+    this.clockRate = 1;
+    this.offset = null;
+    this.setSpeed(0);
+    this.tween = d0 !== null && ms > 0 ? { at: now, ms, d0, d1: t } : null;
     this.updates++;
-    return true;
   }
 
   slide(v, t0, s0, t1, s1) {
@@ -395,12 +559,20 @@ class Fleet {
 
   interpolate(now) {
     const d = this.drawnTime(now), out = this.out, list = this.list;
+    const f = this.tween && now < this.tween.at + this.tween.ms ? this.tweenAt(now) : null;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
-      const s = slideAt(v, d);
+      let shape = v.shape, s;
+      if (f !== null && v.tw) {
+        shape = v.tw.shape;
+        s = v.tw.s0 + (v.tw.s1 - v.tw.s0) * f;
+      } else {
+        s = slideAt(v, d);
+      }
       v.drawnS = s;
-      pointAt(v.shape, s, v.seg, out);
-      v.seg = out.seg;
+      v.drawShape = shape;
+      pointAt(shape, s, shape === v.shape ? v.seg : 0, out);
+      if (shape === v.shape) v.seg = out.seg;
       this.positions[i * 2] = out.lon;
       this.positions[i * 2 + 1] = out.lat;
       this.angles[i] = out.bearing;
@@ -414,11 +586,11 @@ class Fleet {
     this.interpolate(now);
     let maxOff = 0, ahead = 0, behind = 0, fast = 0;
     this.list.forEach((v, i) => {
-      maxOff = Math.max(maxOff, distanceToShape(v.shape, this.positions[i * 2], this.positions[i * 2 + 1]));
-      if (v.drawnS > v.feedS + 1e-6) ahead++;
+      maxOff = Math.max(maxOff, distanceToShape(v.drawShape, this.positions[i * 2], this.positions[i * 2 + 1]));
+      if (v.drawShape === v.shape && v.drawnS > v.feedS + 1e-6) ahead++;
       if (v.checkAt !== null && v.checkTrip === v.trip && now > v.checkAt) {
         if (v.drawnS < v.checkS - 1e-6) behind++;
-        if (v.drawnS - v.checkS > RATE_MAX * SPEED * v.vmax * (now - v.checkAt) / 1000 + 1e-3) fast++;
+        if (v.drawnS - v.checkS > RATE_MAX * this.speed * v.vmax * (now - v.checkAt) / 1000 + 1e-3) fast++;
       }
       v.checkAt = now; v.checkS = v.drawnS; v.checkTrip = v.trip;
     });
@@ -441,8 +613,8 @@ async function loadDecoder() {
   FeedMessage = protobuf.parse(proto, { keepCase: false }).root.lookupType('transit_realtime.FeedMessage');
 }
 
-async function readFeed() {
-  const r = await fetch(`${PREFIX}/gtfs-rt/vehicle-positions?${feedQuery()}`, { cache: 'no-store' });
+async function readFeed(query, signal) {
+  const r = await fetch(`${PREFIX}/gtfs-rt/vehicle-positions?${query}`, { cache: 'no-store', signal });
   if (!r.ok) {
     let message = `the feed answered ${r.status}`;
     try { const body = await r.json(); if (body.message) message = `The feed says: ${body.message}`; } catch (e) { /* not JSON */ }
@@ -697,7 +869,231 @@ function clockText(t) {
 }
 
 function speedText() {
-  return FIXED ? 'paused' : `${SPEED}x`;
+  return T.playing ? `${T.speed}x` : 'paused';
+}
+
+// ---------------------------------------------------------------------------------------------
+// Time controls: step back, pause and resume, step forward, copy link
+// (specs/screens/map-viewer.md#time-controls)
+
+const HOLD_MS = 400, REPEAT_MS = 250;   // a held step button or key: first repeat, then every
+
+const T = {
+  playing: !FIXED,
+  speed: RESUME,        // the speed while playing, and the speed Resume plays at
+  moment: null,         // the paused moment, Unix seconds on the feed's step
+  anchor: null,         // the feed's clock after a Resume: { at, speed, from }
+  gen: 0,               // bumped to stop a polling loop
+  seq: 0,               // the newest fixed-moment read; older answers are ignored
+  abort: null,
+  pending: false,       // a fixed-moment read is in flight
+  hold: null,
+  resumeTimer: null,
+};
+
+function stepText(seconds) {
+  return seconds % 60 === 0 ? `±${seconds / 60} min` : `±${seconds} s`;
+}
+
+// The address of what is on screen: paused, the moment and the speed to resume at; playing, the moment
+// Resume was pressed and the speed. Keeps the path, profile, seed and camera.
+function sessionPath() {
+  const parts = T.playing
+    ? [`at=${isoSecond(T.anchor.at)}`, `speed=${T.speed}`]
+    : [`at=${isoSecond(T.moment)}`, ...(T.speed !== 1 ? [`resume=${T.speed}`] : [])];
+  for (const name of KEEP) if (QS.has(name)) parts.push(`${name}=${encodeURIComponent(QS.get(name))}`);
+  return `${location.pathname}?${parts.join('&')}${location.hash}`;
+}
+
+function writeAddress() {
+  history.replaceState(history.state, '', sessionPath());
+}
+
+// The link Copy link copies: the full address of the paused moment. Null while playing.
+function momentLink() {
+  return T.playing || T.moment === null ? null : `${location.origin}${sessionPath()}`;
+}
+
+let flashTimer = null;
+function flash(text) {
+  const el = $('flash');
+  el.textContent = text;
+  $('status-line').classList.add('flashing');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { $('status-line').classList.remove('flashing'); el.textContent = ''; }, 2000);
+}
+
+function renderTime(state) {
+  const ready = Boolean(state.fleet && state.fleet.tCur !== null) && (T.playing || T.moment !== null);
+  const range = state.schedule ? state.schedule.range : [-Infinity, Infinity];
+  const step = stepS(T.speed);
+  const pp = $('play-pause');
+  pp.setAttribute('aria-pressed', String(!T.playing));
+  pp.title = T.playing ? 'Pause (Space)' : 'Resume (Space)';
+  pp.disabled = !ready;
+  $('step-back').disabled = !ready || (!T.playing && T.moment - step < range[0]);
+  $('step-forward').disabled = !ready || (!T.playing && T.moment + step > range[1]);
+  $('copy-link').disabled = !ready || T.playing;
+  $('step-size').textContent = stepText(step);
+  if (T.playing) $('link-box').hidden = true;
+  if (state.report) setStatus(state.report);
+}
+
+function setStatus(r) {
+  const s = $('status');
+  s.textContent = (r.n ? `${r.n} vehicle${r.n === 1 ? '' : 's'} in service` : 'No vehicles in service at this time')
+    + ` · ${speedText()}${r.produced}`;
+}
+
+// Read the feed at a fixed moment and show it, sliding every vehicle there. One request per call; a newer
+// call cancels this one, and an answer that arrives after a newer call is ignored.
+async function showMoment(state, t) {
+  writeAddress();
+  if (T.abort) T.abort.abort();
+  const ctl = new AbortController(), seq = ++T.seq;
+  T.abort = ctl;
+  T.pending = true;
+  try {
+    const feed = await readFeed(feedQuery({ at: t }), ctl.signal);
+    if (seq !== T.seq || T.playing) return;
+    state.fleet.place(feed, performance.now(), SLIDE_MS);
+    report(state, feed);
+  } catch (e) {
+    if (seq !== T.seq || T.playing || e.name === 'AbortError') return;
+    // The service refused the moment: stay on the moment shown.
+    T.moment = Math.floor(state.fleet.drawnTime(performance.now()) / STEP_S) * STEP_S;
+    writeAddress();
+    fail(String(e.message || e));
+  } finally {
+    if (seq === T.seq) { T.pending = false; T.abort = null; }
+    renderTime(state);
+  }
+}
+
+function pause(state) {
+  if (!T.playing || !state.fleet || state.fleet.tCur === null) return;
+  T.playing = false;
+  T.gen++;
+  const d = state.fleet.freeze(performance.now());
+  const range = state.schedule.range;
+  T.moment = Math.min(range[1], Math.max(range[0], Math.floor(d / STEP_S) * STEP_S));
+  renderTime(state);
+  showMoment(state, T.moment);
+}
+
+function resume(state) {
+  if (T.playing || T.moment === null || !state.fleet) return;
+  // Let a step's slide finish, so nothing jumps.
+  const left = state.fleet.tweenLeft(performance.now());
+  clearTimeout(T.resumeTimer);
+  if (left > 0) { T.resumeTimer = setTimeout(() => resume(state), left + 1); return; }
+  if (T.abort) T.abort.abort();
+  T.seq++;
+  T.pending = false;
+  T.playing = true;
+  T.anchor = { at: T.moment, speed: T.speed, from: new Date() };
+  state.fleet.play(T.speed, performance.now());
+  writeAddress();
+  renderTime(state);
+  startPolling(state);
+}
+
+function toggle(state) {
+  if (T.playing) pause(state); else resume(state);
+}
+
+function step(state, dir) {
+  if (!state.fleet || state.fleet.tCur === null) return;
+  clearTimeout(T.resumeTimer);
+  if (T.playing) pause(state);
+  if (T.moment === null) return;
+  const to = T.moment + dir * stepS(T.speed);
+  const range = state.schedule.range;
+  if (to < range[0] || to > range[1]) return;
+  T.moment = to;
+  renderTime(state);
+  showMoment(state, to);
+}
+
+function hold(state, dir) {
+  release();
+  step(state, dir);
+  T.hold = setTimeout(() => { T.hold = setInterval(() => step(state, dir), REPEAT_MS); }, HOLD_MS);
+}
+
+function release() {
+  clearTimeout(T.hold);
+  clearInterval(T.hold);
+  T.hold = null;
+}
+
+async function copyLink() {
+  const url = momentLink();
+  if (!url) return;
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      flash('Link copied');
+      return;
+    } catch (e) { /* refused: fall back to a field */ }
+  }
+  const field = $('link-field');
+  $('link-box').hidden = false;
+  field.value = url;
+  field.focus();
+  field.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
+  flash(copied ? 'Link copied' : 'Copy the selected link');
+}
+
+function setupTimeControls(state) {
+  $('play-pause').onclick = () => toggle(state);
+  $('copy-link').onclick = () => copyLink();
+  for (const [id, dir] of [['step-back', -1], ['step-forward', 1]]) {
+    const b = $(id);
+    let pressed = false;   // a pointer press already stepped; its click must not step again
+    b.addEventListener('pointerdown', (e) => {
+      if (b.disabled || e.button !== 0) return;
+      pressed = true;
+      hold(state, dir);
+    });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, release);
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    b.addEventListener('click', () => {
+      if (pressed) { pressed = false; return; }
+      step(state, dir);
+    });
+  }
+  // Keys: Space pauses and resumes; comma and full stop step; the arrows step only on the bar, since the map
+  // pans with them. Never while typing in a form field, and Space keeps its meaning on other buttons.
+  let held = null;
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = e.target instanceof Element ? e.target : null;
+    const tag = el ? el.tagName : '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (el && el.isContentEditable)) return;
+    const onBar = Boolean(el && el.closest('#transport'));
+    let dir = 0;
+    if (e.key === ',') dir = -1;
+    else if (e.key === '.') dir = 1;
+    else if (onBar && e.key === 'ArrowLeft') dir = -1;
+    else if (onBar && e.key === 'ArrowRight') dir = 1;
+    if (dir) {
+      e.preventDefault();
+      if (e.repeat) return;   // the hold timer repeats, at its own pace
+      held = e.key;
+      hold(state, dir);
+      return;
+    }
+    if (e.key === ' ' && !e.repeat && tag !== 'BUTTON' && tag !== 'A' && tag !== 'SUMMARY') {
+      e.preventDefault();
+      toggle(state);
+    }
+  });
+  addEventListener('keyup', (e) => { if (e.key === held) { held = null; release(); } });
+  addEventListener('blur', () => { held = null; release(); });
+  renderTime(state);
 }
 
 function setupTimeForm(state) {
@@ -711,7 +1107,8 @@ function setupTimeForm(state) {
       const d = new Date((t === null || t === undefined ? Date.now() / 1000 : t) * 1000).toISOString();
       $('time-date').value = d.slice(0, 10);
       $('time-time').value = d.slice(11, 16);
-      $('time-speed').value = [...$('time-speed').options].some((o) => Number(o.value) === SPEED) ? String(SPEED) : '1';
+      const speed = T.playing ? T.speed : 0;
+      $('time-speed').value = [...$('time-speed').options].some((o) => Number(o.value) === speed) ? String(speed) : '1';
     }
   };
   form.onsubmit = (e) => {
@@ -812,39 +1209,47 @@ function defaultCamera(map) {
   map.jumpTo({ pitch: PITCH, bearing: 0, zoom: map.getZoom() + (innerWidth > innerHeight ? 0.15 : 0.3) });
 }
 
-async function poll(state) {
+// What the status line and the headless check read after an update or a fixed moment is shown.
+function report(state, feed) {
+  state.feedCount = (feed.entity || []).length;
+  window.__viewer.updates = state.fleet.updates;
+  window.__viewer.feedCount = state.feedCount;
+  window.__viewer.tCur = state.fleet.tCur;
+  const p = feed.producedBy;
+  window.__viewer.producedBy = p;
+  $('status').classList.remove('error');
+  state.report = { n: state.fleet.list.length, produced: p.profile ? ` · profile ${p.profile}, seed ${p.seed}` : '' };
+  setStatus(state.report);
+  if (state.fleet.skipped) fail(`${state.fleet.skipped} vehicles name a trip the schedule does not have`);
+}
+
+async function poll(state, gen) {
   try {
-    const feed = await readFeed();
-    const now = performance.now();
-    state.fleet.ingest(feed, now);
-    state.feedCount = (feed.entity || []).length;
-    window.__viewer.updates = state.fleet.updates;
-    window.__viewer.feedCount = state.feedCount;
-    window.__viewer.tCur = state.fleet.tCur;
-    const s = $('status');
-    s.classList.remove('error');
-    const n = state.fleet.list.length;
-    const p = feed.producedBy;
-    const produced = p.profile ? ` · profile ${p.profile}, seed ${p.seed}` : '';
-    window.__viewer.producedBy = p;
-    s.textContent = (n ? `${n} vehicle${n === 1 ? '' : 's'} in service` : 'No vehicles in service at this time')
-      + ` · ${speedText()}${produced}`;
-    if (state.fleet.skipped) fail(`${state.fleet.skipped} vehicles name a trip the schedule does not have`);
+    const feed = await readFeed(feedQuery(T.anchor));
+    if (gen !== T.gen) return;
+    state.fleet.ingest(feed, performance.now());
+    if (!T.playing && T.moment === null) T.moment = state.fleet.tCur;   // loaded on a fixed moment
+    report(state, feed);
+    renderTime(state);
   } catch (e) {
-    fail(String(e.message || e));
+    if (gen === T.gen) fail(String(e.message || e));
   }
 }
 
 function startPolling(state) {
-  if (FIXED) { poll(state); return; }
-  // Polls on a fixed cadence from the page load. After a slow response it skips the polls it missed and
-  // waits for the next one on the cadence, rather than sending them back to back.
+  const gen = ++T.gen;
+  if (!T.playing) { poll(state, gen); return; }
+  // Polls on a fixed cadence from the start. After a slow response it skips the polls it missed and waits
+  // for the next one on the cadence, rather than sending them back to back. Stops when paused.
+  const ms = pollMs(T.speed);
   const start = performance.now();
   let k = 0;
   const next = async () => {
-    await poll(state);
-    k = Math.max(k + 1, Math.ceil((performance.now() - start) / POLL_MS));
-    setTimeout(next, Math.max(0, start + k * POLL_MS - performance.now()));
+    if (gen !== T.gen) return;
+    await poll(state, gen);
+    if (gen !== T.gen) return;
+    k = Math.max(k + 1, Math.ceil((performance.now() - start) / ms));
+    setTimeout(next, Math.max(0, start + k * ms - performance.now()));
   };
   next();
 }
@@ -876,6 +1281,9 @@ async function main() {
   }
   const state = { map: null, schedule: null, fleet: null, vehicles: null, feedCount: null };
   window.__viewer.state = state;
+  window.__viewer.time = T;
+  window.__viewer.link = momentLink;
+  window.__viewer.stepS = () => stepS(T.speed);
   setupTimeForm(state);
   const [world, alignments, buildings, zip] = await Promise.all([
     getOk('/world/map.geojson', 'json'), getOk('/world/alignments.geojson', 'json'),
@@ -894,6 +1302,7 @@ async function main() {
   state.fleet = new Fleet(state.schedule);
   state.vehicles = new VehicleLayer(state.map, state.fleet);
   setupDetails(state);
+  setupTimeControls(state);
   $('status').textContent = 'Reading the feed';
   startPolling(state);
   loop(state);
