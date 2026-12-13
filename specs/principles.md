@@ -10,7 +10,7 @@ The project publishes realistic GTFS Schedule and GTFS Realtime feeds for SimTA,
 
 These are named so the design leaves room for them. Each is out of scope for the first specs and needs its own spec before it is built:
 
-- disruption factors (delays, cancellations, detours, service alerts), chosen through [profiles](behaviors/determinism.md#profiles). The [disruption framework](behaviors/disruption.md) specifies them. Dwell scatter, running-time delays and alerts are built
+- disruption factors (delays, cancellations, detours, service alerts), chosen through [profiles](behaviors/determinism.md#profiles). The [disruption framework](behaviors/disruption.md) specifies them. Dwell scatter, running-time delays, cancellations, detours and alerts are built
 - station pathways
 - fares
 - ridership and passenger events
