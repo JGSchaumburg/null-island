@@ -39,7 +39,7 @@ function feedQuery() {
 // Look. Few colours, plain fills.
 
 const COLOURS = {
-  water: '#b9d3e3', waterLabel: '#2b5d7d', land: '#f2efe6', residential: '#ece6d8', commercial: '#f1e0d2',
+  water: '#b9d3e3', waterLabel: '#17425e', land: '#f2efe6', residential: '#ece6d8', commercial: '#f1e0d2',
   industrial: '#e3e2e6', park: '#cfe2bf', road: '#ffffff', casing: '#cdc7ba', building: '#d9d3c7',
   label: '#2a2a2a', halo: '#ffffff',
 };
@@ -468,9 +468,6 @@ function style(world, alignments, buildings, schedule) {
       { id: 'label-bus-stop', type: 'symbol', source: 'busStops', minzoom: 16.5,
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11, 'text-anchor': 'left', 'text-offset': [0.7, 0], 'text-optional': true },
         paint: { 'text-color': '#3d3d3d', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
-      { id: 'label-water', type: 'symbol', source: 'labels', filter: ['in', ['get', 'kind'], ['literal', ['water', 'place']]],
-        layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 13, 'text-letter-spacing': 0.1 },
-        paint: { 'text-color': COLOURS.waterLabel, 'text-halo-color': 'rgba(255,255,255,0.6)', 'text-halo-width': 1 } },
       { id: 'label-park', type: 'symbol', source: 'labels', minzoom: 13, filter: ['==', ['get', 'kind'], 'park'],
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 12 },
         paint: { 'text-color': '#2f5d1e', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
@@ -480,6 +477,12 @@ function style(world, alignments, buildings, schedule) {
       { id: 'label-island', type: 'symbol', source: 'labels', maxzoom: 11.5, filter: ['==', ['get', 'kind'], 'island'],
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT_BOLD, 'text-size': 15 },
         paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 2 } },
+      // Water names sit above the district names in the stack so they win a collision,
+      // and are drawn dark with a solid halo: pale blue text on blue water was hard to see.
+      { id: 'label-water', type: 'symbol', source: 'labels', filter: ['in', ['get', 'kind'], ['literal', ['water', 'place']]],
+        layout: { 'text-field': ['get', 'name'], 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 10, 12, 14, 15],
+          'text-letter-spacing': 0.08, 'text-padding': 1 },
+        paint: { 'text-color': COLOURS.waterLabel, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
       { id: 'label-station', type: 'symbol', source: 'stations', minzoom: 11.8,
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 16, 14],
           'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-optional': true },
