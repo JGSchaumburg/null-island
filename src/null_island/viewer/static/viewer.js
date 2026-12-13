@@ -3,8 +3,8 @@
 // and the time lives in the URL.
 //
 // Vehicles come from the real GTFS Realtime VehiclePositions feed, decoded with protobuf.js and the
-// official gtfs-realtime.proto. Each vehicle is drawn one update behind the feed: between the two
-// latest updates it moves along its trip's shape at constant speed, and never past the latest update.
+// official gtfs-realtime.proto. Each vehicle is drawn about one update behind the feed: it slides along its
+// trip's shape from where it is drawn toward its newest position, and never past the newest update.
 'use strict';
 
 // ---------------------------------------------------------------------------------------------
@@ -240,19 +240,40 @@ function readSchedule(buffer) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The vehicles as drawn: one update behind the feed
+// The vehicles as drawn: about one update behind the feed (specs/screens/map-viewer.md#vehicles)
+//
+// Every vehicle is drawn at one drawn time. Each update re-plans it as a straight line in real time that
+// starts where it is, runs between half and twice the page's speed, and stops at the newest update's
+// timestamp. Each vehicle slides from where it is drawn when an update arrives to its new position, which
+// it reaches when the drawn time reaches the update. So nothing jumps however unevenly updates arrive.
+
+const INTERVAL_S = SPEED * POLL_MS / 1000;   // simulated seconds in one update interval: the lag aimed for
+const RATE_MIN = 0.5, RATE_MAX = 2;          // the drawn time's pace, as a multiple of the page's speed
+const STEER_INTERVALS = 2;                   // a clock error is closed over about this many intervals
+const RISE = 0.1;                            // how far the arrival estimate rises per earlier-than-expected update
+const SNAP_INTERVALS = 4;                    // a longer gap between drawn and newest is drawn at once
+
+// A vehicle's distance along its shape at drawn time d: its slide from (t0, s0) to (t1, s1).
+function slideAt(v, d) {
+  if (!(v.t1 > v.t0) || d >= v.t1) return v.s1;
+  if (d <= v.t0) return v.s0;
+  return v.s0 + (v.s1 - v.s0) * (d - v.t0) / (v.t1 - v.t0);
+}
 
 class Fleet {
   constructor(schedule) {
     this.schedule = schedule;
     this.list = [];
     this.byId = new Map();
-    this.tPrev = null;        // header.timestamp of the earlier and the later update
-    this.tCur = null;
-    this.arrivedAt = 0;       // real time (ms, performance.now) the later update arrived
-    this.intervalMs = POLL_MS;
+    this.tCur = null;         // header.timestamp of the newest update
+    this.clockAt = 0;         // the drawn time's plan: drawn time clockD at real time clockAt (ms,
+    this.clockD = null;       // performance.now), running at clockRate times the page's speed
+    this.clockRate = 1;
+    this.offset = null;       // estimate of (timestamp - speed * arrival time) of updates arriving early
     this.updates = 0;
+    this.snaps = 0;           // updates drawn at once: the first, and any after a long gap
     this.skipped = 0;         // entities whose trip or shape the schedule does not have
+    this.out = { lon: 0, lat: 0, bearing: 0, seg: 0 };
     this.realloc(0);
   }
 
@@ -263,10 +284,35 @@ class Fleet {
     this.sizes = new Float32Array(n);
   }
 
+  // The simulated time of the vehicles as drawn at real time `now`.
+  drawnTime(now) {
+    if (this.tCur === null) return null;
+    const d = this.clockD + SPEED * this.clockRate * Math.max(0, now - this.clockAt) / 1000;
+    return Math.min(this.tCur, d);
+  }
+
+  // Re-plan the drawn time at an update with timestamp t arriving at real time now, from drawn time d.
+  steer(t, now, d, snap) {
+    const sample = t - SPEED * now / 1000;
+    if (snap || this.offset === null || sample < this.offset) this.offset = sample;
+    else this.offset += RISE * (sample - this.offset);
+    let rate = 1;
+    if (!snap && INTERVAL_S > 0) {
+      const error = (SPEED * now / 1000 + this.offset - INTERVAL_S) - d;
+      rate = Math.min(RATE_MAX, Math.max(RATE_MIN, 1 + error / (STEER_INTERVALS * INTERVAL_S)));
+    }
+    this.clockAt = now;
+    this.clockD = d;
+    this.clockRate = rate;
+  }
+
   // Take one decoded FeedMessage that arrived at real time `now`. Returns false if it is not new.
   ingest(feed, now) {
     const t = Number(feed.header.timestamp);
-    if (this.tCur !== null && t === this.tCur) return false;
+    if (this.tCur !== null && t <= this.tCur) return false;
+    const was = this.drawnTime(now);
+    const snap = was === null || FIXED || t - was > SNAP_INTERVALS * INTERVAL_S;
+    const d = snap ? t : was;
     const next = new Map();
     let skipped = 0;
     for (const e of feed.entity || []) {
@@ -280,29 +326,42 @@ class Fleet {
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
       let v = this.byId.get(id);
       if (v && v.next) {
-        // It finished its previous trip over the last interval: from here on it is on the new one.
-        Object.assign(v, v.next);
-        v.next = null;
-        v.seg = 0;
+        if (v.next.trip === trip) {
+          // Still running in, or just in: the position waiting on the new trip moves on, the run is not cut.
+          const n = v.next, s = projectForward(n.shape, lon, lat, n.feedS);
+          v.vmax = Math.max(v.vmax, (s - n.feedS) / (t - n.feedT));
+          Object.assign(n, { route, vp, feedS: s, feedT: t });
+          if (snap || d >= v.t1) this.takeNextTrip(v, d, t, snap);
+          next.set(id, v);
+          continue;
+        }
+        v = null;   // yet another trip: drawn where the feed puts it
       }
-      if (v && v.trip !== trip && onRestOfShape(v.shape, lon, lat, v.curS)) {
-        // It reached the end of its trip and the feed already has it on the next one, at the same
-        // place. Finish the previous trip along its shape first; take up the new shape next update.
-        v.prevS = v.curS;
-        v.curS = projectForward(v.shape, lon, lat, v.curS);
-        v.next = { trip, shape, route, vp, curS: projectForward(shape, lon, lat, 0) };
+      if (v && v.trip !== trip && !snap && onRestOfShape(v.shape, lon, lat, v.feedS)) {
+        // It reached the end of its trip and the feed already has it on the next one, at the same place.
+        // It runs along the old shape to that point; it takes up the new trip once it is drawn there.
+        const end = projectForward(v.shape, lon, lat, v.feedS);
+        v.vmax = Math.max(v.vmax, (end - v.feedS) / (t - v.feedT));
+        this.slide(v, d, slideAt(v, d), t, end);
+        v.feedS = end;
+        v.feedT = t;
+        const start = projectForward(shape, lon, lat, 0);
+        v.next = { trip, shape, route, vp, feedS: start, feedT: t, startS: start };
         next.set(id, v);
         continue;
       }
       if (!v || v.trip !== trip) {
         // New vehicle, or a new trip that starts somewhere else: drawn at its new position without animation.
-        v = { id, trip, shape, route, seg: 0, next: null };
-        v.prevS = v.curS = projectForward(shape, lon, lat, 0);
+        const s = projectForward(shape, lon, lat, 0);
+        v = { id, trip, shape, route, vp, seg: 0, next: null, vmax: 0, feedS: s, feedT: t, drawnS: s, checkAt: null };
+        this.slide(v, t, s, t, s);
       } else {
-        v.prevS = v.curS;
-        v.curS = projectForward(shape, lon, lat, v.curS);
+        const s = projectForward(shape, lon, lat, v.feedS);
+        v.vmax = Math.max(v.vmax, (s - v.feedS) / (t - v.feedT));
+        this.slide(v, d, snap ? s : slideAt(v, d), t, s);
+        if (snap) v.checkAt = null;
+        Object.assign(v, { route, vp, feedS: s, feedT: t });
       }
-      v.vp = vp;
       next.set(id, v);
     }
     this.byId = next;
@@ -314,48 +373,57 @@ class Fleet {
       this.colors.set([c[0], c[1], c[2], 255], i * 4);
       this.sizes[i] = ICON_PX[v.route ? v.route.mode : 'bus'];
     });
-    this.tPrev = this.tCur === null ? t : this.tCur;
     this.tCur = t;
-    this.arrivedAt = now;
+    this.steer(t, now, d, snap);
+    if (snap) this.snaps++;
     this.updates++;
     return true;
   }
 
-  fraction(now) {
-    if (FIXED || this.intervalMs <= 0) return 1;
-    return Math.min(1, Math.max(0, (now - this.arrivedAt) / this.intervalMs));
+  slide(v, t0, s0, t1, s1) {
+    v.t0 = t0; v.s0 = s0; v.t1 = t1; v.s1 = s1;
   }
 
-  // The simulated time of the vehicles as drawn.
-  drawnTime(now) {
-    if (this.tCur === null) return null;
-    return this.tPrev + (this.tCur - this.tPrev) * this.fraction(now);
+  // A vehicle drawn at the end of its trip (or any vehicle after a long gap) takes up its next trip, from
+  // that trip's first stop at drawn time d toward the newest position.
+  takeNextTrip(v, d, t, snap) {
+    const n = v.next;
+    Object.assign(v, { trip: n.trip, shape: n.shape, route: n.route, vp: n.vp, feedS: n.feedS, feedT: n.feedT, seg: 0, next: null });
+    this.slide(v, d, snap ? n.feedS : n.startS, t, n.feedS);
+    if (snap) v.checkAt = null;
   }
 
   interpolate(now) {
-    const f = this.fraction(now);
-    const out = { lon: 0, lat: 0, bearing: 0, seg: 0 };
-    this.list.forEach((v, i) => {
-      const s = v.prevS + (v.curS - v.prevS) * f;
+    const d = this.drawnTime(now), out = this.out, list = this.list;
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      const s = slideAt(v, d);
       v.drawnS = s;
       pointAt(v.shape, s, v.seg, out);
       v.seg = out.seg;
       this.positions[i * 2] = out.lon;
       this.positions[i * 2 + 1] = out.lat;
       this.angles[i] = out.bearing;
-    });
+    }
   }
 
-  // The motion rule, checked on the state drawn at real time `now` (used by the headless check).
+  // The motion rule, checked on the state drawn at real time `now` against the state the previous check
+  // saw (used by the headless check): each vehicle on its shape, between where it was last drawn and its
+  // newest position, and no faster than the bound since the last check.
   check(now) {
     this.interpolate(now);
-    let maxOff = 0, ahead = 0, behind = 0;
+    let maxOff = 0, ahead = 0, behind = 0, fast = 0;
     this.list.forEach((v, i) => {
       maxOff = Math.max(maxOff, distanceToShape(v.shape, this.positions[i * 2], this.positions[i * 2 + 1]));
-      if (v.drawnS > v.curS + 1e-6) ahead++;
-      if (v.drawnS < v.prevS - 1e-6) behind++;
+      if (v.drawnS > v.feedS + 1e-6) ahead++;
+      if (v.checkAt !== null && v.checkTrip === v.trip && now > v.checkAt) {
+        if (v.drawnS < v.checkS - 1e-6) behind++;
+        if (v.drawnS - v.checkS > RATE_MAX * SPEED * v.vmax * (now - v.checkAt) / 1000 + 1e-3) fast++;
+      }
+      v.checkAt = now; v.checkS = v.drawnS; v.checkTrip = v.trip;
     });
-    return { vehicles: this.list.length, maxOffShapeM: maxOff, aheadOfLatestUpdate: ahead, behindPreviousUpdate: behind };
+    return { vehicles: this.list.length, maxOffShapeM: maxOff, aheadOfLatestUpdate: ahead, behindPreviousDrawn: behind,
+      fasterThanBound: fast };
   }
 
   snapshot() {
@@ -769,14 +837,14 @@ async function poll(state) {
 
 function startPolling(state) {
   if (FIXED) { poll(state); return; }
-  // Polls on a fixed cadence from the page load, so the update interval stays even.
+  // Polls on a fixed cadence from the page load. After a slow response it skips the polls it missed and
+  // waits for the next one on the cadence, rather than sending them back to back.
   const start = performance.now();
   let k = 0;
   const next = async () => {
     await poll(state);
-    k++;
-    const wait = Math.max(0, start + k * POLL_MS - performance.now());
-    setTimeout(next, wait);
+    k = Math.max(k + 1, Math.ceil((performance.now() - start) / POLL_MS));
+    setTimeout(next, Math.max(0, start + k * POLL_MS - performance.now()));
   };
   next();
 }
