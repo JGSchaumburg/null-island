@@ -1,0 +1,6 @@
+attach = "r2-bridgehead-closure"
+cause = "CONSTRUCTION"
+description = "Bridgehead station is closed for platform repairs from Tuesday 15 December to Friday 18 December. Epsilon Line trains pass through without stopping. Use Zero Market or Epsilon Landing instead."
+effect = "NO_SERVICE"
+header = "Epsilon Line: trains do not stop at Bridgehead from 15 to 18 December"
+id = "r2-bridgehead-closure-alert"

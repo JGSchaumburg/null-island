@@ -15,6 +15,7 @@ from test_realtime import decode, ts
 IN_TRANSIT_TO = rt.VehiclePosition.IN_TRANSIT_TO
 MONDAY = datetime.date(2026, 12, 14).toordinal()        # the first service date of the committed records
 SLOW, CONGESTION, ALERT = "r1-slow-zone", "bus-7-west-congestion", "r1-slow-zone-alert"
+SHORTAGE, CLOSURE = "bus-3-operator-shortage", "r2-bridgehead-closure"     # from 2026-12-15 (test_cancellations.py)
 PEAKS = ["2026-12-14T07:30:00", "2026-12-14T08:00:00", "2026-12-14T08:47:35", "2026-12-14T16:00:00",
          "2026-12-14T17:12:10", "2026-12-14T18:00:00"]
 
@@ -75,7 +76,7 @@ def test_the_records_are_what_the_spec_says(model):
     assert (bus.start, bus.end, bus.low, bus.high, bus.periods) == ("2026-12-14", None, 10, 40,
                                                                      ((15 * 3600 + 1800, 18 * 3600 + 1800),))
     assert d.alerts[ALERT].attach == SLOW
-    assert d.factor_names() == [CONGESTION, SLOW]
+    assert d.factor_names() == [SHORTAGE, CONGESTION, SLOW, CLOSURE]
 
 
 # -- which trips and segments a record touches
@@ -128,9 +129,12 @@ def test_the_window_by_service_date(model):
     assert names("2026-12-12") == set()
     assert names("2026-12-13") == {"dwell-scatter"}
     assert names("2026-12-14") == {"dwell-scatter", SLOW, CONGESTION}
-    assert names("2027-01-31") == {"dwell-scatter", SLOW, CONGESTION}
-    assert names("2027-02-01") == {"dwell-scatter", CONGESTION}
-    assert names("2030-06-03") == {"dwell-scatter", CONGESTION}
+    assert names("2026-12-15") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE, CLOSURE}
+    assert names("2026-12-18") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE, CLOSURE}
+    assert names("2026-12-19") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE}
+    assert names("2027-01-31") == {"dwell-scatter", SLOW, CONGESTION, SHORTAGE}
+    assert names("2027-02-01") == {"dwell-scatter", CONGESTION, SHORTAGE}
+    assert names("2030-06-03") == {"dwell-scatter", CONGESTION, SHORTAGE}
 
 
 EDGES = {
@@ -139,9 +143,11 @@ EDGES = {
     "2026-12-13T23:30:00": "dwell-scatter",                             # service date 2026-12-13, the day before
     "2026-12-14T00:30:00": "dwell-scatter",                             # after midnight, still 2026-12-13's trips
     "2026-12-14T08:00:00": f"{CONGESTION},dwell-scatter,{SLOW}",        # at the start
-    "2027-01-29T17:00:00": f"{CONGESTION},dwell-scatter,{SLOW}",        # the last weekday before the end
-    "2027-02-01T08:00:00": f"{CONGESTION},dwell-scatter",               # at the end: the slow zone is off
-    "2027-02-02T17:00:00": f"{CONGESTION},dwell-scatter",               # after it
+    "2026-12-14T12:00:00": f"{CONGESTION},dwell-scatter,{SLOW}",        # the day before the cancellations
+    "2026-12-15T12:00:00": f"{SHORTAGE},{CONGESTION},dwell-scatter,{SLOW},{CLOSURE}",
+    "2027-01-29T17:00:00": f"{SHORTAGE},{CONGESTION},dwell-scatter,{SLOW}",   # the last weekday before the end
+    "2027-02-01T08:00:00": f"{SHORTAGE},{CONGESTION},dwell-scatter",          # at the end: the slow zone is off
+    "2027-02-02T17:00:00": f"{SHORTAGE},{CONGESTION},dwell-scatter",          # after it
 }
 
 
@@ -367,11 +373,13 @@ def test_the_alert(model):
 
 
 def test_alert_edges(model):
+    def slow(iso):
+        return [e for e in alert_at(model, iso) if e.id == ALERT]
     assert not alert_at(model, "2026-12-13T23:59:55")              # before its start date
-    assert alert_at(model, "2026-12-14T00:00:00")                  # from 00:00 on its start date
-    (e,) = alert_at(model, "2027-01-29T18:29:55")                  # in the last window
+    assert slow("2026-12-14T00:00:00")                             # from 00:00 on its start date
+    (e,) = slow("2027-01-29T18:29:55")                             # in the last window
     assert len(e.alert.active_period) == 1
-    assert not alert_at(model, "2027-01-29T18:30:00")              # after the last window
+    assert not slow("2027-01-29T18:30:00")                         # after the last window
     assert not alert_at(model, "2026-12-14T08:00:00", parse(model, "dwell-scatter"))
     assert alert_at(model, "2026-12-14T08:00:00", parse(model, SLOW))  # it comes with its record
 
@@ -469,14 +477,16 @@ def test_version_lists_the_records():
     svc = service.Service(REPO)
     from starlette.testclient import TestClient
     body = TestClient(service.create_app(REPO)).get("/version").json()
-    assert body["factors"] == sorted(["dwell-scatter", CONGESTION, SLOW])
+    assert body["factors"] == sorted(["dwell-scatter", CONGESTION, SLOW, SHORTAGE, CLOSURE])
     entries = body["named_profiles"]["realistic"]["entries"]
     assert entries == [
         {"factor": "dwell-scatter", "settings": {}, "start": "2026-12-13", "end": None},
+        {"factor": SHORTAGE, "settings": {}, "start": "2026-12-15", "end": None},
         {"factor": CONGESTION, "settings": {}, "start": "2026-12-14", "end": None},
-        {"factor": SLOW, "settings": {}, "start": "2026-12-14", "end": "2027-02-01"}]
+        {"factor": SLOW, "settings": {}, "start": "2026-12-14", "end": "2027-02-01"},
+        {"factor": CLOSURE, "settings": {}, "start": "2026-12-15", "end": "2026-12-19"}]
     assert body["named_profiles"]["baseline"]["entries"] == []
-    assert svc.model.factors.keys() == {"dwell-scatter", CONGESTION, SLOW}
+    assert svc.model.factors.keys() == {"dwell-scatter", CONGESTION, SLOW, SHORTAGE, CLOSURE}
 
 
 def test_a_record_in_a_custom_profile_over_http():

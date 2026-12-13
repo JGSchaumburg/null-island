@@ -14,7 +14,8 @@ in two groups:
 
 Moments before 2026-12-13, when realistic's dwell scatter starts, give the baseline's bytes under realistic.
 Its disruption records (the R1 slow zone with its alert, and route 7's afternoon congestion) start on
-2026-12-14 (specs/behaviors/disruption.md#the-frozen-history-guard).
+2026-12-14 (specs/behaviors/disruption.md#the-frozen-history-guard). Its cancellations (route 3's midday
+operator shortage and the closure of Bridgehead on the R2, each with an alert) start on 2026-12-15.
 """
 import calendar
 import datetime
@@ -72,6 +73,14 @@ FORECAST = {
     ("realistic", "2026-12-14T17:00:00Z", "vehicle-positions"): "52c9fe651a6643e306747260feed15d53721ff41d0fe34f414a549f8cd71905f",
     ("realistic", "2026-12-14T17:00:00Z", "trip-updates"): "2448abc2b3be601ce93adb90cd9a0941722874085098a01a0c2a89c518edb074",
     ("realistic", "2026-12-14T17:00:00Z", "alerts"): "5700a455649f6f048c25d147cb8dcb969e0112bcf67b759b7a6272fd3e36c6c2",
+    # Pinned on 2026-12-13: the first weekday midday of realistic's cancellations, with route 3 trips
+    # CANCELED and Bridgehead SKIPPED on the R2 and their two alerts, and the baseline at the same moment.
+    ("baseline", "2026-12-15T12:20:00Z", "vehicle-positions"): "064bdc9dd1afbfd449dcd55ed31bce81a7770ddb2e7681f6eaa923a1092aa450",
+    ("baseline", "2026-12-15T12:20:00Z", "trip-updates"): "c8c8df6e5ac4d6d66659b2fd0b0be621a4417a60c10ac7fb9e2bc2cc80b10cfb",
+    ("baseline", "2026-12-15T12:20:00Z", "alerts"): "aef1a7d44203a6063c9e3a380908b22e5e735b13d91ee66d72dac718b55742be",
+    ("realistic", "2026-12-15T12:20:00Z", "vehicle-positions"): "9f3995de9f53a148d43b3f19bc6aa2190822f3a868fe2627f4e4ad627d437c61",
+    ("realistic", "2026-12-15T12:20:00Z", "trip-updates"): "0b8e01076b386399d277cad844b8620c594dd27408a3c1d077860ffc9fb25d48",
+    ("realistic", "2026-12-15T12:20:00Z", "alerts"): "42f6cd59a629642fe307bca381516f5e87ee8d246bdd0e6423143c6b76932159",
 }
 
 PINS = {key: digest for pins in FROZEN.values() for key, digest in pins.items()} | FORECAST
@@ -122,7 +131,7 @@ def guard(d):
     """The frozen pins a world's disruption records reach without having been part of them
     (specs/behaviors/disruption.md#the-frozen-history-guard): every record in a pinned profile that starts on
     or before a frozen moment's day must have been added on or before the day that moment was pinned."""
-    records = [*d.delays.values(), *(a for a in d.alerts.values() if a.attach is None)]
+    records = d.records()
     out = []
     for pinned_on, pins in FROZEN.items():
         for profile, iso, _ in pins:
@@ -136,7 +145,8 @@ def guard(d):
 def test_no_record_reaches_a_frozen_pin_it_was_not_part_of(model):
     assert guard(model.disruptions) == []
     d = model.disruptions
-    for r in [*d.delays.values(), *(a for a in d.alerts.values() if a.attach is None)]:
+    assert {r.id for r in d.cancellations.values()} <= {r.id for r in d.records()}
+    for r in d.records():
         assert r.window.start >= r.added, f"{r.id} starts before it was added"
 
 

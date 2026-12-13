@@ -1,0 +1,9 @@
+added = "2026-12-13"
+id = "bus-3-operator-shortage"
+name = "Midday trips dropped for operator shortage"
+periods = ["midday"]
+profiles = ["realistic"]
+rate = 0.1
+routes = ["bus-3"]
+services = ["weekday"]
+start = "2026-12-15"
