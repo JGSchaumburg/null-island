@@ -18,6 +18,8 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `.gitsheets/` | Source | One config per sheet: root, path template, schema |
 | `specs/` | Source | What should be true |
 | `plans/` | Source | Work in flight |
+| `.claude/CLAUDE.md` | Source | The instructions a coding agent loads first: what the project is, its commands, the rules that must not be broken, and which skill to use when. The only such file; there is none at the repo root. |
+| `.agents/skills/`, `.claude/skills/` | Source | The agent skills: `specops` and `gitsheets`, installed and pinned in `skills-lock.json`, and `null-island-factors`, written here. Each is linked into `.claude/skills/`. |
 | `docs/` | Source | Documentation and images. The sketch images are rendered from `world/` but committed as documentation. |
 | `pyproject.toml`, `src/null_island/` | Source | The `null_island` Python package: the world reader and the world validator, and the build as later plans add it. It installs the `null-island` command. |
 | `tests/` | Source | Tests for the package, run with pytest. They run offline and never change the committed world. |
