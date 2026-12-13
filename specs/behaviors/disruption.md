@@ -31,7 +31,7 @@ The realtime state and the three GTFS Realtime feeds under every profile, the wo
 | Dwell scatter | rule factor `dwell-scatter` | Seconds added to or taken from the dwell at each intermediate stop | Yes ([dwell-scatter.md](dwell-scatter.md)) |
 | Running-time delay | `delays` records | Seconds added to the running time of chosen segments | Yes |
 | Cancellation | `cancellations` records | A whole trip does not run, or chosen stops are skipped | Yes |
-| Detour | `detours` records | A trip leaves its shape between two stops, skips the stops between and follows another path | No, [planned](../../plans/detours.md) |
+| Detour | `detours` records | A bus trip leaves its shape after one stop, follows another path, does not serve the stops before it rejoins, may serve replacement stops, and runs later by a set delay | Yes |
 | Service alert | `alerts` records | Nothing in the timeline. A rider-facing notice in the Alerts feed, alone or attached to a record of another kind | Yes |
 
 Dwell scatter keeps its spec, its draws, its settings and its bytes. This framework only moves its window and composition onto the shared rules, which give the same results it gave before.
@@ -45,7 +45,7 @@ Each record kind is one gitsheets sheet, declared by `.gitsheets/<sheet>.toml` l
 | `delays` | `world/disruptions/delays` | `${{ id }}` | Yes |
 | `alerts` | `world/disruptions/alerts` | `${{ id }}` | Yes |
 | `cancellations` | `world/disruptions/cancellations` | `${{ id }}` | Yes |
-| `detours` | `world/disruptions/detours` | `${{ id }}` | With its plan |
+| `detours` | `world/disruptions/detours` | `${{ id }}` | Yes |
 
 A record's `id` is its **factor name**. It follows the factor [name grammar](determinism.md#grammar) (at most 32 characters), it is unique across all four sheets, and it is not the name of a named profile or a rule factor. The id is the factor name field of every draw the record makes, so two records never share a draw.
 
@@ -78,7 +78,7 @@ Inside a service date, `periods` narrows a record to parts of the day, by the sc
 
 - A **running-time delay** applies to a segment when the segment's **scheduled departure** from its first stop is inside one of the periods, `[start, end)`. A trip straddling a period's edge gets the delay on the segments that depart inside it and not on the others.
 - A **cancellation** applies to a trip when its scheduled first departure is inside one of the periods.
-- A **detour** applies to a trip when its scheduled departure from the detour's first stop is inside one of the periods.
+- A **detour** applies to a trip when its scheduled departure from the stop where it leaves its shape is inside one of the periods.
 - Scheduled times decide, never actual ones, so whether a factor applies never depends on another factor's draws.
 
 #### The frozen-history guard
@@ -87,6 +87,7 @@ Inside a service date, `periods` narrows a record to parts of the day, by the sc
 2. A pull request gives a new record an `added` no earlier than the day it merges, and never edits a record that has started, except to set or move its `end` to a date no earlier than the day it merges. A reviewer checks the date, as for dated entries today.
 3. `tests/test_frozen_history.py` refuses a record that reaches a frozen pin it was not part of: for every frozen pin of a named profile pinned on day `P` at a moment on day `M`, every record in that profile with a start on or before `M` was added on or before `P`. It also checks every pinned digest, so a record that changes a pinned past fails twice.
 4. There are no corrections. A past moment that was wrong stays wrong in the feed. The fix is a new record or an `end` from the day it merges. A correction would need its own rule for which pins may move, and a feed consumer could never trust a past moment again. Before the first public release, world changes keep their [one exception](determinism.md#open-questions), which does not extend to disruption records.
+5. **The world-building phase.** On 2026-12-13 the project owner ruled that the project is in a world-building phase: history may be changed where that keeps building fast, and the rule will be tightened after a first stable version ([determinism](determinism.md#the-world-building-phase)). The guard, rule D3 and the pins stay as they are, because they still catch accidents. The ruling changes what a pull request may do on purpose, not what the tests check by default.
 
 ### Running-time delays
 
@@ -218,33 +219,82 @@ stops = ["bridgehead"]
 
 ### Detours
 
-A `detours` record sends trips off their shape between two stops. Not built yet. This is its design.
+A `detours` record sends bus trips off their shape for a stretch: a street closure, a water main repair, a parade. It follows the GTFS Realtime **trip modifications** model ([the specification](https://gtfs.org/documentation/realtime/feed-entities/trip-modifications/)): each detoured trip becomes a **modified trip** with a new shape, fewer stops, perhaps replacement stops, and later times after the detour.
+
+`TripModifications` and `Shape` are **experimental** in the GTFS Realtime specification and may change. This project carries them on purpose, so tools can be developed against a feed that has them. If the specification changes them, this spec follows.
 
 | Field | Type | Required | Rule |
 |---|---|---|---|
 | common fields | | | as above |
-| `route` | string | yes | one line or route slug |
-| `direction` | integer | no | `0` or `1`. Without it, both, with the path reversed for direction 1 |
-| `leave` | string | yes | the station or stop slug where trips leave the shape |
-| `rejoin` | string | yes | the station or stop slug where trips rejoin it, later than `leave` in direction 0 |
-| `path` | string | yes | the id of a `detour/<slug>` feature in `world/detours.geojson`: a LineString from the `leave` stop to the `rejoin` stop, within 3 m of each, on land, in [canonical form](../world/format.md#canonical-geojson-form) |
+| `route` | string | yes | one bus route slug, such as `bus-7` |
+| `direction` | integer | no | `0` or `1`: only trips in that direction. Without it, both, with the path reversed for direction 1. A loop has only direction 0 |
+| `leave` | string | yes | the bus stop where trips in direction 0 leave their shape. It is served, and it is the **reference stop** of the modification |
+| `rejoin` | string | yes | the bus stop where trips in direction 0 rejoin their shape: the first time the trip serves it after `leave`. At least one stop lies strictly between the two |
+| `path` | array of `[lon, lat]` | yes | the street path the bus follows from `leave` to `rejoin` in direction 0, at least two points, coordinates rounded to 5 decimals. It starts within 3 m of the `leave` stop and ends within 3 m of the `rejoin` stop, and runs along streets of the base map ([D11](#validation)) |
+| `delay_s` | integer | yes | 0 to 1,800: the seconds the detour adds to every stop from `rejoin` on, the modification's `propagated_modification_delay` |
+| `replacements` | array of tables | no | the replacement stops, in the order the trip serves them. Each has `stop`, an existing bus stop that the route does not serve, within 3 m of the path, and `travel_s`, its scheduled arrival in seconds after the scheduled arrival at the stop where the trip leaves its shape (`leave` in direction 0, `rejoin` in direction 1). Strictly increasing. With it, `direction` is required, because the times are for one direction |
 
-**In the timeline.** The stops strictly between `leave` and `rejoin` are skipped, as for a cancellation's `stops`. The segments between them are replaced by one segment along the path, whose scheduled running time is the path's length by [the distance rule](../world/format.md#the-distance-rule) divided by the mode's `speed_kmh`, rounded half up. The difference from the scheduled time from `leave` to `rejoin` (which includes the skipped dwells) is added as running time, and may be negative: a shorter detour runs ahead and the `rejoin` stop holds it to its schedule. A detour makes no draws.
+In direction 1 the trip meets `rejoin` first: it leaves its shape there, follows the path reversed, and rejoins at `leave`. A record without `direction` on a two-way route covers both.
 
-Example:
+**Which trips.** A trip is **detoured** by a record when its route is `route`, its direction is `direction` (when given), its service date is in the window, its service is in `services` (when given), and its scheduled departure from the stop where it leaves its shape is inside one of the `periods` (when given). A record names a pattern of service, never single trips, and makes no draws. At most one detour applies to a trip on a service date: validation refuses two detours on one route whose windows can share a date (rule D13), because the specification says "On any given service date, a trip MUST NOT be assigned to more than one `TripModifications` object."
+
+**The modified trip.** For a detoured trip with stops `i = 1..n`, the stop where it leaves its shape `L` and the stop where it rejoins `R` (`L < R - 1`), the modified trip is the trip with the stops `L+1 .. R-1` taken out, the replacement stops put in their place, and new times, exactly as the specification builds it from the `TripModifications` entity below:
+
+- Stops `1..L` keep their scheduled times.
+- Replacement stop `k` arrives and departs at `a_L + travel_s_k`. The specification: "The `departure_time` always equals the `arrival_time`." So a replacement stop has no scheduled dwell.
+- Stops `R..n` keep their scheduled times plus `delay_s`.
+- Stop sequences are `1` to `m`, the modified trip's own numbering. The specification: "`stop_sequence` for all stop times are replaced by a new value of 1 to n."
+- The **modified shape** is the trip's shape up to the point at the `leave` stop's distance, then the path, then the trip's shape from the point at the `rejoin` stop's distance. Each stop's distance along it is its distance along the trip's shape before `L`, its distance along the path (the nearest point, plus the length before the path) for a replacement stop, and its distance minus the shape it no longer drives plus the path for a stop from `R` on, each with one decimal as `stop_times.txt` writes distances.
+
+The stops `L+1 .. R-1` are not served. They are not skipped stops of the modified trip: they are not in it.
+
+**Settings.** A record has no settings, and no draws, so its `seed` override does nothing.
+
+**In the timeline.** A detoured trip runs as its modified trip: the [actual timeline](#the-actual-timeline) is computed over the modified trip's stops and scheduled times. So lateness is measured against the modified schedule. Its first stop is the trip's first stop, so a detour never moves a trip's first departure.
+
+- Dwell scatter draws for a stop of the trip with the stop's original stop sequence, so a detour changes no draw. A replacement stop has no dwell and no draw.
+- A running-time delay applies to a segment of the modified trip that is a segment of the original trip, with the original segment's seconds. A delay on a segment that the detour replaces does nothing.
+- A stop skipped by a cancellation is skipped in the modified trip too, if it is still in it.
+- Between `D_L` and `A_R` the vehicle moves along the path, at constant speed between consecutive stops of the modified trip, by the [position table](../feeds/gtfs-realtime.md#position-along-a-trip) over the modified shape. So its position is on the path.
+- **Bound.** A detour adds `delay_s` to the bound of each trip it can detour, because the actual times of a detoured trip are later than the original schedule by up to `delay_s` plus its lateness against the modified schedule. Its other factors' bounds are unchanged.
+
+**In TripUpdates.** The trip updates feed carries, for every detour in force or coming within seven days, one `TripModifications` entity and one `Shape` entity per direction it covers, and for every detoured trip in the TripUpdates window two `TripUpdate` entities. The specification's [linkage rules](https://gtfs.org/documentation/realtime/feed-entities/trip-modifications/#linkage-to-tripupdates) decide each choice:
+
+- **The feed.** `TripModifications` and `Shape` entities are in the TripUpdates feed. The specification says the three kinds of data "can be combined witin a single realtime feed", a `ModifiedTripSelector`'s `modifications_id` is "The 'id' from the `FeedEntity` in which the contained `TripModifications` object affects this trip", and `SelectedTrips.shape_id` "May refer to a new shape added using a `Shape` message in the same GTFS-RT feed". A consumer that reads the trip updates feed therefore finds every id it needs in the same message. There is no separate endpoint: it would hold entities that the trip updates refer to from another message.
+- **`TripModifications`**, entity id `<record id>/<direction>`, for example `bus-7-east-4th-closure/0`:
+  - `selected_trips`: one `SelectedTrips`, with `trip_ids` the detoured trips of that direction whose service runs on at least one of the `service_dates`, sorted by bytes, and `shape_id` the modified shape's id.
+  - `service_dates`: every service date in the window, whose service matches, from the earliest service date whose blocks can still be on the road at `t` ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)) to the last that starts before `t + 604800`, as `YYYYMMDD`. The specification: "Producers SHOULD only transmit detours occurring within the next week." The entity is in the feed only from 00:00:00 on the record's start date, as an alert is, so it never reaches a past frozen without it.
+  - No `start_times`: no trip is frequency based.
+  - `modifications`: one `Modification`, with `start_stop_selector` the first stop not served (`stop_sequence` and `stop_id`), `end_stop_selector` the last one, `propagated_modification_delay` the `delay_s`, `replacement_stops` each with `stop_id` and `travel_time_to_stop` the `travel_s`, `service_alert_id` the attached alert's entity id, and `last_modified_time` 00:00:00Z on the record's `added` date. The specification: "The stop selector of the first stop_time of the original trip that is to be affected by this modification", "The selection is inclusive", and `travel_time_to_stop` is "The difference in seconds between the arrival time at this stop and the arrival time at the reference stop. The reference stop is the stop prior to start_stop_selector."
+  - `last_modified_time` is "the moment when the modification has last been changed". A record is changed after it starts only to set its `end`, which changes `service_dates` and not the `Modification`, so its `added` date is that moment, it is the same at every `t`, and it is never after `t`.
+- **`Shape`**, entity id equal to its `shape_id`, `<route_id>/<direction>/<record id>`, for example `route/bus-7/0/bus-7-east-4th-closure`. It differs from every schedule `shape_id`, which is `<route_id>/<direction>`: the specification says a realtime shape id "Must be different than any shape_id defined in the (CSV) GTFS." `encoded_polyline` is the whole modified shape, not only the path, because the polyline must "represent the full shape of the trip where it's used". It is encoded by [Google's polyline algorithm](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) at precision 5 (1e-5 degrees), the world's own coordinate precision, from the modified shape's points rounded half away from zero to 5 decimals, with consecutive equal points written once.
+- **The modified trip's `TripUpdate`**, entity id `<trip_id>@<start_date>/<record id>`. Its `trip` has only `modified_trip` (`modifications_id` the `TripModifications` entity id, `affected_trip_id` the trip id, `start_date` the service date) and `schedule_relationship SCHEDULED`. The specification: "When providing a `ModifiedTripSelector`, the `trip_id`, `route_id`, `direction_id`, `start_time`, `start_date` fields of the `TripDescriptor` MUST be left empty." Its `vehicle`, `timestamp` and `delay` are as for every TripUpdate, `delay` against the modified schedule. One `stop_time_update` per stop of the modified trip not yet departed, numbered `1..m`, with times against the modified schedule, so a replacement stop has a prediction.
+- **The fallback `TripUpdate`**, entity id `<trip_id>@<start_date>` as for every trip, with the trip's own descriptor. The specification: producers "SHOULD also include a TripUpdate targeting clients that don't support TripModifications". Its stop time updates are the original trip's stops, numbered as the schedule numbers them: a stop not served is `SKIPPED` with no times, and listed until the vehicle departs `L`. Every other stop has the same predicted times as in the modified trip's update, with `arrival.delay` and `departure.delay` against the original schedule. Its `delay` is the modified update's `delay`, plus `delay_s` once the first stop not yet departed is `R` or later. A replacement stop is not in it: the specification says "Providing a TripUpdate with a `ModifiedTripSelector` is the only way to create predictions at replacement stops."
+- A **cancelled** trip is not detoured. It has one `TripUpdate`, `CANCELED`, on its own trip id, and no modified one. It may still be among a `TripModifications` entity's `trip_ids`, which select by trip id and date only. The specification: "If no such TripUpdate is found, TripUpdates for the original `trip_id` will apply to the modified trip", so the `CANCELED` update cancels the modified trip too.
+
+**In VehiclePositions.** A detoured vehicle's `trip` is the trip's own descriptor, as for every vehicle, with `trip_id`, `route_id`, `direction_id`, `start_time` and `start_date`, never `modified_trip`. The best practices say that if separate VehiclePosition and TripUpdate feeds are provided, "ID values pairing should match between the two feeds", and a descriptor with `modified_trip` would have no `trip_id` to join on. So `current_stop_sequence` and `stop_id` are the original trip's: from its departure from `L` to its arrival at `R`, the vehicle is `IN_TRANSIT_TO` `R`, with `R`'s original stop sequence, also while it passes a replacement stop. Its position, bearing and speed are on the modified shape, so it may be far from the scheduled shape. The best practices allow that: "The vehicle position should be within 200 meters of the GTFS `shapes.txt` data for the current trip unless there is an alert with the effect of `DETOUR` for this `trip_id`." Every detour has an attached alert with effect `DETOUR` (rule D8), and its route selector covers every trip of the route.
+
+**Alerts.** The attached alert lists one selector for the route, then one per stop not served with `route_id` and `stop_id`, in the order of direction 0. Its window, and so its active periods, are the detour's.
+
+**Temporary stops are out of scope.** The specification has a `Stop` entity for a stop that exists only in realtime. Such a stop is not in the schedule feed, which breaks this project's rule that every realtime `stop_id` is one the schedule has, and it needs its own design. A replacement stop is an existing bus stop.
+
+Example, `world/disruptions/detours/bus-7-east-4th-closure.toml`:
 
 ```toml
-added = "2027-01-04"
-end = "2027-01-18"
-id = "bus-2-water-main"
-leave = "bus-0021"
-name = "Water main work on North Shore Road"
-path = "detour/bus-2-water-main"
+added = "2026-12-13"
+delay_s = 120
+end = "2026-12-23"
+id = "bus-7-east-4th-closure"
+leave = "bus-0089"
+name = "Water main work on East 4th Avenue near Origin"
+path = [[0.00719, -0.00719], [0.00719, -0.00359], [0.01078, -0.00359], [0.01078, 0.00359], [0.00719, 0.00359], [0.00719, 0.00719]]
 profiles = ["realistic"]
-rejoin = "bus-0024"
-route = "bus-2"
-start = "2027-01-05"
+rejoin = "bus-0083"
+route = "bus-7"
+start = "2026-12-16"
 ```
+
+Route 7 is a loop, so the record covers its one direction. Trips leave East 4th Avenue at South 2nd Street, run along South 2nd Street, East 6th Avenue and North 2nd Street, and rejoin East 4th Avenue for their last stop. They do not serve Origin Terminal Station and East 4th Avenue at Origin.
 
 ### Service alerts
 
@@ -265,7 +315,7 @@ An `alerts` record is a rider-facing notice. It changes nothing in the timeline.
 
 **Attached.** An attached alert has none of the common fields: it takes its window, profiles, services and periods from its record, and is on exactly when its record is on. A record has at most one attached alert. Without `routes` and `stops`, its informed entities come from its record (below).
 
-**Informed entities.** One `EntitySelector` per informed route, with `route_id` only, in `route_id` order. Then, for an attached alert whose record has a stretch (`between`, `stops`, or a detour's skipped stops), one selector per route and stop in it, with `route_id` and `stop_id` (the platform's stop id for a line, such as `station/peak-hour/rail-r1`), in route then trip order of direction 0. An attached alert whose record is a cancellation with `stops` has no route-only selector unless it gives its own `routes` or `stops`: the route still runs, and a route-only selector would tell riders it does not. Its `NO_SERVICE` then means no service at those stops on those routes. A standalone alert's `stops` give one selector per stop with `stop_id` only, a platform per line serving the station, in `stop_id` order. Every id is one the schedule feed has.
+**Informed entities.** One `EntitySelector` per informed route, with `route_id` only, in `route_id` order. Then, for an attached alert whose record has a stretch (`between`, `stops`, or a detour's stops not served), one selector per route and stop in it, with `route_id` and `stop_id` (the platform's stop id for a line, such as `station/peak-hour/rail-r1`), in route then trip order of direction 0. An attached alert whose record is a cancellation with `stops` has no route-only selector unless it gives its own `routes` or `stops`: the route still runs, and a route-only selector would tell riders it does not. Its `NO_SERVICE` then means no service at those stops on those routes. A standalone alert's `stops` give one selector per stop with `stop_id` only, a platform per line serving the station, in `stop_id` order. Every id is one the schedule feed has.
 
 **Active periods.** An alert's **windows** are, for each service date `D` in its window whose service matches:
 
@@ -329,17 +379,17 @@ When several factors apply to one trip on one service date, the framework applie
 
 1. **Windows.** Each factor is on or off for the trip's service date, its service and (per segment or trip) its periods.
 2. **Trip status.** If any cancellation cancels the trip whole, the trip is cancelled and steps 3 to 6 do nothing for it. The other factors' draws for it are still what their keys say, but they change nothing.
-3. **Stops.** A stop skipped by any cancellation or detour is skipped.
-4. **Path.** If several detours apply, the one whose id is first by bytes is taken and the others do nothing for this trip.
-5. **Running time.** Each segment's extra running time is the sum of every running-time delay's `e_i` on it, plus a detour's difference on its replacement segment. A delay on a segment that a detour replaces does nothing.
-6. **Dwell.** Each served intermediate stop's dwell deviation is the sum of every dwell factor's `δ_i`. A skipped stop has no dwell.
+3. **Stops.** A stop skipped by any cancellation is skipped.
+4. **Path.** At most one detour applies (rule D13). If one does, the trip runs as its [modified trip](#detours) from here on: its stops not served are gone, its replacement stops are in, and its scheduled times are the modified ones. A stop skipped in step 3 stays skipped if it is still in the trip.
+5. **Running time.** Each segment's extra running time is the sum of every running-time delay's `e_i` on it. On a modified trip, a segment that is a segment of the original trip keeps that segment's `e_i`, and a segment that the detour made gets none: a delay on a segment that a detour replaces does nothing. The detour's own delay is in the modified schedule, not in `e_i`.
+6. **Dwell.** Each served intermediate stop's dwell deviation is the sum of every dwell factor's `δ_i`, drawn with the stop's original stop sequence. A skipped stop and a replacement stop have no dwell.
 7. **Lateness.** One rule turns the sums into the actual timeline (below).
 
 Alerts are computed apart from the timeline: an attached alert shows whenever its record is on, even for a trip that a cancellation has taken away.
 
 #### The actual timeline
 
-For a trip with stops `i = 1..n`, scheduled arrival `a_i`, departure `d_i`, scheduled dwell `w_i = d_i - a_i`, extra running time `e_i` on the segment from stop `i` to `i+1` and dwell deviation `δ_i`, the lateness arriving at stop `i` is `α_i` and leaving it `L_i`:
+For a trip with stops `i = 1..n` (a detoured trip's modified stops and times), scheduled arrival `a_i`, departure `d_i`, scheduled dwell `w_i = d_i - a_i`, extra running time `e_i` on the segment from stop `i` to `i+1` and dwell deviation `δ_i`, the lateness arriving at stop `i` is `α_i` and leaving it `L_i`:
 
 - `L_1 = c`, the lateness carried in ([dwell-scatter.md](dwell-scatter.md#propagation)): `c = max(0, L_n(previous trip) - g)`, with `g` the scheduled layover.
 - `α_(i+1) = L_i + e_i`. The vehicle arrives as late as it left, plus the extra running time.
@@ -359,7 +409,7 @@ With every `e_i = 0` this is the propagation of [dwell scatter](dwell-scatter.md
 | Dwell scatter | Delays from its predictions ([dwell-scatter.md](dwell-scatter.md#predictions)) | Late vehicles, stopped longer or shorter | Nothing | Unchanged |
 | Running-time delay | Non-zero `delay`, `arrival.delay` and `departure.delay`, carried down the trip and into the block's next trip | Vehicles crawl: in transit for longer between the affected stops, at lower speed | Nothing, unless an alert is attached | Unchanged |
 | Cancellation | Whole trip: `schedule_relationship CANCELED`, no `stop_time_update`, listed until its scheduled last arrival. Skipped stops: those updates `SKIPPED` with no times, and the times after them without the skipped dwell | The vehicle is not in the feed from the end of the trip before a cancelled one until the pull-out of the next trip that runs. It passes a skipped stop and is never `STOPPED_AT` it | Nothing, unless attached | Unchanged |
-| Detour | Skipped stops `SKIPPED`. Times at later stops carry the detour's difference | The vehicle is drawn along the detour path between `leave` and `rejoin`, `IN_TRANSIT_TO` the `rejoin` stop | Nothing, unless attached | Unchanged |
+| Detour | A `TripModifications` and a `Shape` entity per direction, and two updates per detoured trip: the modified trip by `modified_trip`, renumbered, with replacement stops, and the original trip with the stops not served `SKIPPED`. Times from the `rejoin` stop on are later by `delay_s` | The vehicle keeps its trip's own descriptor and moves along the path between `leave` and `rejoin`, `IN_TRANSIT_TO` the `rejoin` stop | Nothing, unless attached, and every detour has a `DETOUR` alert attached | Unchanged |
 | Service alert | Nothing | Nothing | One entity, with cause, effect, informed entities, active periods and text | Unchanged |
 
 The rules shared by all kinds:
@@ -383,7 +433,12 @@ The rules shared by all kinds:
 | D5 | Every name in `routes`, `services`, `periods` and `stops` names an existing record, with no repeats. |
 | D6 | `between` names two different stations or stops, each served once by every listed route (so not a loop's first and last stop). A cancellation's `stops` are each served once by every listed route and are none of its first or last stops. A loop takes no `direction` 1. |
 | D7 | `low_s` is not more than `high_s`. |
-| D8 | An alert's `attach` names an existing `delays`, `cancellations` or `detours` record, and no record has two alerts. An attached alert has none of `name`, `added`, `start`, `end`, `profiles`, `services` and `periods`. A standalone alert has `name`, `added` and `profiles`, and at least one route or stop. |
+| D8 | An alert's `attach` names an existing `delays`, `cancellations` or `detours` record, and no record has two alerts. An attached alert has none of `name`, `added`, `start`, `end`, `profiles`, `services` and `periods`. A standalone alert has `name`, `added` and `profiles`, and at least one route or stop. Every detour has an attached alert, with effect `DETOUR`. |
+| D9 | A detour's `route` is a bus route. Its `leave` and `rejoin` are stops of it: `leave` is served, and is not its last stop, and `rejoin` is served after it with at least one stop between. A loop takes no `direction` 1. A detour with `replacements` has a `direction`. |
+| D10 | A detour's `path` has at least two points, no two consecutive points the same, every coordinate within -0.1 to 0.1 with at most 5 decimals, and no point more than 2 m off land. It starts within 3 m of the `leave` stop and ends within 3 m of the `rejoin` stop. |
+| D11 | A detour's `path` runs along streets: no more than 1 m of it in all is farther than 10 m from every `road` of the base map. |
+| D12 | Each replacement stop is a bus stop that the route does not serve, within 3 m of the path, in the order the trip meets them along it, and listed once. Its `travel_s` are strictly increasing, the first is more than the scheduled dwell at the stop where the trip leaves its shape, and the last is less than the scheduled time from that stop to the stop where it rejoins plus `delay_s`, so the modified trip's times only go forward. |
+| D13 | No two detours on one route can apply on the same service date to the same direction: their date windows do not overlap, or their directions differ. |
 
 The sheet schemas check types, required fields, ranges and the cause and effect names (R3).
 
@@ -393,7 +448,7 @@ Nothing for running-time delays: vehicles already move on the feeds' timeline. F
 
 - an alert list, from `/gtfs-rt/alerts`, with the routes it informs highlighted,
 - a cancelled trip shown as missing (no vehicle), and skipped stops marked on the vehicle's info,
-- a detour path drawn while it is in force, from a new `/world/detours.geojson`.
+- a detoured vehicle drawn along its modified shape, read from the `Shape` entity that the `TripModifications` entity in the trip updates feed names, and the stops not served marked. Until then the viewer draws a detoured bus along its scheduled shape between feed updates ([the viewer plan](../../plans/disruption-viewer.md) says by how much it is off).
 
 ## Principles
 
@@ -413,8 +468,8 @@ Nothing for running-time delays: vehicles already move on the feeds' timeline. F
 
 1. **How the world changes without rewriting history.** This spec settles the rule for factors only: a factor starts no earlier than the day it is added and never edits its past. It does not settle world changes: a new stop, a new route or a new timetable still changes past output under every profile, `baseline` included, which the [pre-release exception](determinism.md#open-questions) allows today. Recommendation, not decided: after the first public release, a change to service takes effect from a service date, using the schedule's own calendar. A new timetable is a new `services` record whose `start_date` is the effective date, and the old service gets an `end_date` the day before, so the zip keeps the old trips for the old dates. Stops, stations and routes are only added, never removed or moved while a service uses them, and a change to a stop list or alignment becomes a new route pattern under the new service. The frozen pins then hold across world changes, at the cost of a bigger zip and a model that can hold two patterns per route.
 2. **`feed_version` and disruption records.** Adding a record changes the zip's `feed_version` and nothing else in it. Recommendation: keep it so, because `feed_version` is in every realtime `ETag` and a record changes realtime answers. The other choice is to leave `world/disruptions/` out of the digest and add a second version to the `ETag`.
-3. **Predictions of known delays ahead.** A slow zone is published, so a real prediction system might add it to the stops beyond it. Recommendation: keep predictions projected for now, as dwell scatter does, and revisit with detours, whose path is known.
-4. **Detour shapes in the realtime feeds.** GTFS Realtime can carry a new shape (`TripProperties.shape_id` and the `Shape` entity), but those ids would not be in the schedule feed. Recommendation: publish detour paths in `/world/detours.geojson` for the viewer and keep realtime ids to the schedule's until validators support the new fields.
+3. **Predictions of known delays ahead.** A slow zone is published, so a real prediction system might add it to the stops beyond it. Recommendation: keep predictions projected for now, as dwell scatter does. A detour is the exception that settles the pattern: its known delay is in the modified schedule, so the stops beyond it are predicted with it, and the fallback update shows it against the original schedule.
+4. **Experimental entities.** `TripModifications`, `Shape` and `modified_trip` are experimental in GTFS Realtime. Recommendation: follow the specification as it changes, and say in each change which feeds move. Temporary stops (the `Stop` entity) wait for a design that keeps every other realtime id in the schedule feed.
 5. **Free hours.** `periods` is the only way to narrow a record within a day. Recommendation: keep it until an analyst needs a window that no period fits, then add `from` and `to` times.
 6. **Checking `added` by machine.** A reviewer checks that `added` is no earlier than the merge day. Recommendation: a small CI check that a record new to the branch has an `added` no earlier than the date CI runs, in a follow-up.
 7. **Shared incidents.** A signal failure that holds every train through a segment for a time, with queueing behind, is a delay shared by vehicles. Recommendation: a separate kind keyed by segment and time window, with its own bound, after cancellations.

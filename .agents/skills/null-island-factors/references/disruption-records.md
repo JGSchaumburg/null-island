@@ -1,8 +1,8 @@
-# Disruption records: running-time delays, cancellations and alerts
+# Disruption records: running-time delays, cancellations, detours and alerts
 
-Most disruptions an analyst names are "this place, these hours, this much": a slow zone, a congested corridor, a notice to riders. Those are **records**, not code. Write one TOML file under `world/disruptions/`, run the checks, show the analyst. No spec of its own and no new module. The framework is in `specs/behaviors/disruption.md`. Read its sections on windows, running-time delays and service alerts before you write a record.
+Most disruptions an analyst names are "this place, these hours, this much": a slow zone, a congested corridor, a notice to riders. Those are **records**, not code. Write one TOML file under `world/disruptions/`, run the checks, show the analyst. No spec of its own and no new module. The framework is in `specs/behaviors/disruption.md`. Read its sections on windows, running-time delays, cancellations, detours and service alerts before you write a record.
 
-Write code (a new rule factor, the build steps in [build-steps.md](build-steps.md)) only when the disruption is a new **kind**: random everywhere by a rule (like dwell scatter), or something no record kind can say yet (detours, bunching). See [factor-types.md](factor-types.md#what-the-framework-supports-today).
+Write code (a new rule factor, the build steps in [build-steps.md](build-steps.md)) only when the disruption is a new **kind**: random everywhere by a rule (like dwell scatter), or something no record kind can say yet (bunching, spares). See [factor-types.md](factor-types.md#what-the-framework-supports-today).
 
 ## Contents
 
@@ -10,6 +10,7 @@ Write code (a new rule factor, the build steps in [build-steps.md](build-steps.m
 - The windows rule
 - A running-time delay
 - A cancellation or a closed stop
+- A detour
 - An alert
 - Checks
 - Show the analyst
@@ -24,7 +25,7 @@ Write code (a new rule factor, the build steps in [build-steps.md](build-steps.m
 | "Post a notice for the holiday" with no change in service | a standalone `alerts` record |
 | "Some trips do not run", "operator shortage", "we drop every tenth trip" | `cancellations` without `stops`, with a `rate` |
 | "The station is closed", "trains run through X", "skip that stop" | `cancellations` with `stops`, usually with an `end` |
-| "Detour" | Not built yet: `plans/detours.md` |
+| "Detour", "the bus goes around", "street closed", "the stop is not served while they dig" | `detours`, with an attached `DETOUR` alert |
 
 ## The windows rule
 
@@ -96,6 +97,33 @@ With `stops` the trips still run and pass those stops without stopping:
 - **Alerts.** Attach one so riders know. A trip cancellation usually takes `REDUCED_SERVICE` and informs the route. A closed stop takes `NO_SERVICE` and informs only the route and stop pairs, never the whole route, because the route still runs. Its active periods come from the record's window, like any attached alert.
 - Pick windows that do not reach an existing forecast pin's moment if you can: a new record on a future date moves no pin.
 
+## A detour
+
+`world/disruptions/detours/<id>.toml`. A bus route leaves its street after one stop, follows a street path, and comes back at a later stop. The stops between are not served. It is a GTFS Realtime trip modification: the feed carries a `TripModifications` entity and a `Shape` entity, which the specification marks experimental, and two TripUpdates per trip.
+
+    added = "2026-12-13"
+    delay_s = 120
+    end = "2026-12-23"
+    id = "bus-7-east-4th-closure"
+    leave = "bus-0089"
+    name = "Water main work on East 4th Avenue near Origin"
+    path = [[0.00719, -0.00719], [0.00719, -0.00359], [0.01078, -0.00359], [0.01078, 0.00359], [0.00719, 0.00359], [0.00719, 0.00719]]
+    profiles = ["realistic"]
+    rejoin = "bus-0083"
+    route = "bus-7"
+    start = "2026-12-16"
+
+- `route`: one bus route. Rail and subway lines do not detour.
+- `leave` and `rejoin`: the stop where the bus leaves its street and the stop where it is back, in direction 0. At least one stop lies between them. In direction 1 the bus meets `rejoin` first and drives the path backwards. On a loop, `rejoin` may be its last stop.
+- `path`: the street path as `[lon, lat]` points, from the `leave` stop to the `rejoin` stop (within 3 m of each), 5 decimals, along roads of `world/map.geojson` (no more than 1 m in all farther than 10 m from a road, rule D11). Draw it corner to corner on the street grid. Read the road coordinates from the map file.
+- `delay_s`: how much later the bus is at `rejoin` and every stop after it, 0 to 1,800. Work it out with the analyst: the extra distance at the mode's speed (buses run 20 km/h), less the dwell of the stops no longer served, plus something for the turns. Route 7's detour adds 800 m (144 s) and drops two 20 s dwells, so 120 s.
+- `direction`: `0` or `1` for one direction only. A loop has only direction 0.
+- `replacements`: existing bus stops on the path that the route does not serve, as `{stop, travel_s}` tables in the order the bus meets them, where `travel_s` is the scheduled arrival in seconds after the scheduled arrival at the stop where it leaves its street. Needs `direction`. A new stop that exists only during the detour is not supported: every stop in the feed must be in the schedule.
+- `services` and `periods` narrow it like any record, by the scheduled departure from the stop where the bus leaves its street.
+- Only one detour per route at a time (rule D13). Every detour needs an attached alert with effect `DETOUR` (rule D8), which tells riders and lets the bus be far from its scheduled shape.
+- **What riders see.** In TripUpdates, a `TripModifications` entity per direction lists the trips and service dates, the stops not served, the replacement stops and `delay_s`, and names a `Shape` entity with the whole new path as an encoded polyline. Each detoured trip has an update by `modified_trip`, renumbered over the new stop list, and a fallback update on its own trip id with the stops not served `SKIPPED`. In VehiclePositions the bus keeps its trip id and is drawn on the detour path, `IN_TRANSIT_TO` the `rejoin` stop. The map viewer still slides it along its old street between updates until the [viewer plan](../../../../plans/disruption-viewer.md) is built.
+- Dwell scatter and delays still apply to the stops and segments the bus keeps. A delay on a replaced segment does nothing. A cancelled trip is not detoured.
+
 ## An alert
 
 `world/disruptions/alerts/<id>.toml`. Attached to a record, it has no window of its own:
@@ -117,6 +145,7 @@ With `stops` the trips still run and pass those stops without stopping:
 
     npx -y gitsheets check delays world/disruptions/delays/<id>.toml --fix
     npx -y gitsheets check cancellations world/disruptions/cancellations/<id>.toml --fix
+    npx -y gitsheets check detours world/disruptions/detours/<id>.toml --fix
     npx -y gitsheets check alerts world/disruptions/alerts/<id>.toml --fix
     .venv/bin/null-island validate
     .venv/bin/pytest
@@ -128,6 +157,7 @@ Tests that compare `realistic` with a custom profile at a future moment (`test_r
 ## Show the analyst
 
 - Statistics with and without it: `.venv/bin/python tools/factor_stats.py --profile realistic --against dwell-scatter --date <a date in its window>`.
-- Its trips: `/gtfs-rt/trip-updates?at=<a moment in a period>Z&format=json`, the `delay` of the route's trips, `CANCELED` trips and `SKIPPED` stops.
+- Its trips: `/gtfs-rt/trip-updates?at=<a moment in a period>Z&format=json`, the `delay` of the route's trips, `CANCELED` trips and `SKIPPED` stops. For a detour, the `trip_modifications` and `shape` entities, and each detoured trip's two updates.
+- A detour on a map: decode the `Shape` entity's polyline (`null_island.detours.decode_polyline`) and draw it, or check the bus in `/gtfs-rt/vehicle-positions` is on the path.
 - Its alert: `/gtfs-rt/alerts?at=<a moment on or after the start>Z&format=json`.
 - The record alone, before it joins a profile: `/p/<id>/?at=...&speed=60` in the viewer, or `profile=<id>` on any feed.

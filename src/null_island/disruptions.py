@@ -4,8 +4,8 @@ Records live under world/disruptions/, one sheet per kind. A record's id is its 
 named profiles in its `profiles` field, and a custom profile that names its id, and applies on the service
 dates of its effective window [start, end), where start defaults to `added`. This module reads the records
 of a world that passes the validator, decides which ones a profile picks, and computes the alerts in force
-at a moment. How a record changes the timeline is its kind's module (running_time, cancellations) and
-realtime.Model.runs.
+at a moment. How a record changes the timeline is its kind's module (running_time, cancellations, detours)
+and realtime.Model.runs.
 
     from null_island import disruptions, schedule, world
     d = schedule.build(world.load()).disruptions
@@ -14,10 +14,10 @@ realtime.Model.runs.
 import datetime
 from dataclasses import dataclass
 
-from . import cancellations, running_time
+from . import cancellations, detours, running_time
 
-SHEETS = ("delays", "cancellations", "alerts")   # the record sheets this build knows, in validation order
-TIMELINE_SHEETS = ("delays", "cancellations")    # the ones that change the timeline: a parent an alert may attach to
+SHEETS = ("delays", "cancellations", "detours", "alerts")   # the record sheets this build knows, in validation order
+TIMELINE_SHEETS = ("delays", "cancellations", "detours")    # the ones that change the timeline: an alert's parents
 HORIZON = 7 * 86400                    # an alert lists its windows that start within this many seconds
 DAY = 86400
 EPOCH = datetime.date(1970, 1, 1).toordinal()
@@ -114,6 +114,48 @@ class CancelRecord:
 
 
 @dataclass(frozen=True)
+class DetourRecord:
+    id: str
+    name: str
+    added: str
+    window: Window
+    route: str                    # the GTFS route id: route/<id>
+    direction: int | None
+    leave: str                    # bus stop slugs, as written
+    rejoin: str
+    path: tuple                   # (lon, lat) points, in direction 0
+    delay: int                    # delay_s: seconds added to every stop from the rejoin stop on
+    replacements: tuple = ()      # (schedule.Stop, travel_s), in the order the trip serves them
+
+    @property
+    def routes(self):
+        return frozenset((self.route,))
+
+    @property
+    def start(self):
+        return self.window.start
+
+    @property
+    def end(self):
+        return self.window.end
+
+    @property
+    def services(self):
+        return self.window.services
+
+    @property
+    def periods(self):
+        return self.window.periods
+
+    def not_served(self, pattern):
+        """The stops of a direction 0 pattern strictly between leave and rejoin, in trip order."""
+        places = [st.place for st in pattern.stops]
+        i = places.index(f"stop/{self.leave}")
+        j = places.index(f"stop/{self.rejoin}", i + 1)
+        return pattern.stops[i + 1:j]
+
+
+@dataclass(frozen=True)
 class AlertRecord:
     id: str
     attach: str | None
@@ -125,6 +167,12 @@ class AlertRecord:
     window: Window                # its own, or its record's when attached
     entities: tuple               # (route_id or "", stop_id or ""), in feed order
     added: str | None = None      # a standalone alert's added date; an attached one has its record's
+
+
+def schedule_stop(r):
+    """A bus stop record as the schedule model's Stop."""
+    from .schedule import Stop
+    return Stop(f"stop/{r['id']}", f"stop/{r['id']}", r["name"], r["lat"], r["lon"])
 
 
 def route_id(slug):
@@ -142,21 +190,24 @@ def _window(rec, periods):
 class Disruptions:
     """Every disruption record of a world, read once."""
 
-    def __init__(self, delays=(), alerts=(), span=DAY, cancels=()):
+    def __init__(self, delays=(), alerts=(), span=DAY, cancels=(), detours_=()):
         self.delays = {r.id: r for r in delays}           # id -> DelayRecord
         self.cancellations = {r.id: r for r in cancels}   # id -> CancelRecord
+        self.detours = {r.id: r for r in detours_}        # id -> DetourRecord
         self.alerts = {a.id: a for a in alerts}           # id -> AlertRecord
         self.span = span                                  # the service day's length: the latest period end
         self.impls = {r.id: running_time.Delay(r) for r in delays}
         self.impls.update({r.id: cancellations.Cancel(r) for r in cancels})
+        self.impls.update({r.id: detours.Detour(r) for r in detours_})
 
     def timeline(self, rid):
-        """The delays or cancellations record with this id, or None: the records that change the timeline."""
-        return self.delays.get(rid) or self.cancellations.get(rid)
+        """The delays, cancellations or detours record with this id, or None: the records that change the
+        timeline."""
+        return self.delays.get(rid) or self.cancellations.get(rid) or self.detours.get(rid)
 
     def records(self):
         """Every record but an attached alert: the ones a profile picks."""
-        return [*self.delays.values(), *self.cancellations.values(),
+        return [*self.delays.values(), *self.cancellations.values(), *self.detours.values(),
                 *(a for a in self.alerts.values() if a.attach is None)]
 
     @classmethod
@@ -174,7 +225,17 @@ class Disruptions:
             cancels.append(CancelRecord(
                 r["id"], r["name"], r["added"], _window(r, periods), frozenset(route_id(s) for s in r["routes"]),
                 r.get("direction"), r.get("rate", 1), tuple(r["stops"]) if r.get("stops") else None))
-        by_id = {d.id: d for d in [*delays, *cancels]}
+        stops = {r["id"]: r for r in w.records("stops")}
+        dets = []
+        for r in w.records("detours") if "detours" in w.sheets else ():
+            reps = []
+            for rep in r.get("replacements", ()):
+                st = stops[rep["stop"]]
+                reps.append((schedule_stop(st), rep["travel_s"]))
+            dets.append(DetourRecord(
+                r["id"], r["name"], r["added"], _window(r, periods), route_id(r["route"]), r.get("direction"),
+                r["leave"], r["rejoin"], tuple(tuple(p) for p in r["path"]), r["delay_s"], tuple(reps)))
+        by_id = {d.id: d for d in [*delays, *cancels, *dets]}
         stations = {}                                      # station slug -> platform stop ids, sorted
         for rid, p in sorted(patterns.items()):
             for st in p.stops:
@@ -202,6 +263,9 @@ class Disruptions:
                     places = [st.place for st in stops]
                     i, j = sorted(places.index(p) for p in parent.places(rid))
                     ents.extend((rid, st.stop_id) for st in stops[i:j + 1])
+            elif parent is not None and not a.get("routes") and isinstance(parent, DetourRecord):
+                rid = parent.route
+                ents.extend((rid, st.stop_id) for st in parent.not_served(patterns[rid]))
             elif parent is not None and not a.get("routes") and getattr(parent, "stops", None) is not None:
                 for rid in sorted(parent.routes, key=str.encode):
                     skipped = set(parent.places(rid))
@@ -209,7 +273,7 @@ class Disruptions:
             alerts.append(AlertRecord(a["id"], a.get("attach"), a["cause"], a["effect"], a["header"],
                                       a["description"], a.get("url"), window, tuple(ents),
                                       a.get("added") or (parent.added if parent is not None else None)))
-        return cls(delays, alerts, span, cancels)
+        return cls(delays, alerts, span, cancels, dets)
 
     def factor_names(self):
         """The record ids a custom profile may name: every record but an attached alert."""
@@ -224,7 +288,7 @@ class Disruptions:
             return {r.id: None for r in self.records() if profile.canonical in r.window.profiles}
         out = {}
         for name, settings in profile.factors:
-            if name in self.delays or name in self.cancellations or name in self.alerts:
+            if name in self.delays or name in self.cancellations or name in self.detours or name in self.alerts:
                 s = dict(settings).get("seed")
                 out[name] = int(s) if s is not None else None
         return out

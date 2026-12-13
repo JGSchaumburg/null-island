@@ -67,7 +67,7 @@ The committed definitions are reported by `/version` ([endpoints](../api/endpoin
 |---|---|---|---|---|
 | `realistic` | `dwell-scatter` | defaults | 2026-12-13 | none |
 
-Disruption records join named profiles by their own `profiles` field and carry their own window ([effective windows](disruption.md#effective-windows)). Today `realistic` has two, `r1-slow-zone` (2026-12-14 to 2027-02-01) and `bus-7-west-congestion` (from 2026-12-14), and one attached alert.
+Disruption records join named profiles by their own `profiles` field and carry their own window ([effective windows](disruption.md#effective-windows)). Today `realistic` has five: `r1-slow-zone` (2026-12-14 to 2027-02-01) and `bus-7-west-congestion` (from 2026-12-14), `bus-3-operator-shortage` (from 2026-12-15) and `r2-bridgehead-closure` (2026-12-15 to 2026-12-19), and the detour `bus-7-east-4th-closure` (2026-12-16 to 2026-12-23), with four attached alerts.
 
 So every moment before service date 2026-12-13 gives the same bytes under `realistic` as under `baseline`. On service date 2026-12-13, VehiclePositions and TripUpdates under `realistic` are those of `dwell-scatter` alone.
 
@@ -79,6 +79,14 @@ A named profile's past does not change. A moment that has happened gives the byt
 - The tests pin the bytes of fixed moments under every named profile as committed digests (`tests/test_frozen_history.py`), in two groups. A **frozen** pin is a moment on or before the day it was pinned: it never changes, and a change to it is a change to history that needs its own reason, stated in the pull request. A **forecast** pin is a moment after the day it was pinned: it is expected to change when a named profile gains a dated entry that reaches it, and is then updated in the same pull request, with the reason.
 - A change to the world or to a factor's code that would change those bytes is a change to history too. Prefer a new dated entry, or a new factor, over changing what an existing one does.
 - A disruption record keeps the same rule through its `added` date: it starts no earlier than the day it merges, and a record that has started is edited only to set its `end` ([the frozen-history guard](disruption.md#the-frozen-history-guard)).
+
+##### The world-building phase
+
+On 2026-12-13 the project owner ruled that the project is in a world-building phase. History may be changed where that keeps building fast, and the rule will be tightened after a first stable version. Until then:
+
+- The rules above stay the default, and the tests keep checking them: the frozen and forecast pins, the frozen-history guard and rule D3 catch a change nobody meant.
+- A pull request may change a past moment on purpose. It says which pins move and why, and updates them in the same pull request.
+- The ruling changes what is allowed deliberately, not what the tests do by default. No pin is loosened, skipped or removed because of it.
 
 A profile changes only what GTFS Realtime reports. The GTFS Schedule feed and the world files are the same under every profile.
 

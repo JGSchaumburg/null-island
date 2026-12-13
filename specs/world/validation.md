@@ -79,7 +79,7 @@ Each rule has a stable code so reports and tests can name it.
 
 ### Disruptions
 
-The rules D1 to D8 of the [disruption framework](../behaviors/disruption.md#validation), for every record under `world/disruptions/`:
+The rules D1 to D13 of the [disruption framework](../behaviors/disruption.md#validation), for every record under `world/disruptions/`:
 
 | Code | Rule |
 |---|---|
@@ -90,7 +90,12 @@ The rules D1 to D8 of the [disruption framework](../behaviors/disruption.md#vali
 | D5 | `routes`, `services`, `periods` and `stops` name existing records, once each. |
 | D6 | `between` names two different stops served once by every listed route. A cancellation's `stops` are served once by every listed route and are not its first or last stop. A loop takes no direction 1. |
 | D7 | `low_s` is not more than `high_s`. |
-| D8 | Alerts are attached to an existing record, at most one per record, with no fields of their own window, or stand alone with a window, profiles and an informed entity. |
+| D8 | Alerts are attached to an existing record, at most one per record, with no fields of their own window, or stand alone with a window, profiles and an informed entity. Every detour has an attached `DETOUR` alert. |
+| D9 | A detour's route is a bus route, and its `leave` and `rejoin` stops are served in that order with a stop between. |
+| D10 | A detour's path has at least two points, on land, rounded to 5 decimals, from within 3 m of `leave` to within 3 m of `rejoin`. |
+| D11 | A detour's path runs along streets: at most 1 m of it is farther than 10 m from every road. |
+| D12 | Replacement stops are bus stops the route does not serve, within 3 m of the path, in the order the trip meets them, with times that only go forward. |
+| D13 | No two detours on one route can apply to the same direction on the same service date. |
 
 ### Not rules
 
@@ -104,5 +109,5 @@ Counts of stations, stops and lines describe the seed. The validator may report 
 
 ## Open questions
 
-1. The tolerances (3 m for stops on alignments, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land) are first guesses from the seed and may need tuning.
+1. The tolerances (3 m for stops on alignments and for a detour path's ends and replacement stops, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land) are first guesses from the seed and may need tuning.
 2. Whether a minimum spacing between bus stops on a route should be a rule.

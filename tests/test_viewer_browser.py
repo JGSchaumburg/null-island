@@ -206,6 +206,29 @@ def test_vehicles_move_between_updates_at_a_multiple(base, browser):
         p.close()
 
 
+def test_the_motion_rule_holds_through_a_detour(base, browser):
+    # Route 7 bus #2 runs its detour on East 6th Avenue from 10:01:33 to 10:09:01 on 2026-12-17. The viewer slides
+    # vehicles along their scheduled shapes until the disruption-viewer plan draws modified shapes, so it draws
+    # this bus on East 4th Avenue, up to about 400 m from its feed position. The motion rule still holds: every
+    # vehicle on its shape, never ahead of its newest update, never back, never too fast.
+    p = Page(browser, f"{base}/?at=2026-12-17T10:01:00Z&speed=20")
+    try:
+        p.updates(3)
+        p.js("window.__viewer.state.fleet.check(performance.now())")
+        seen = 0
+        for _ in range(12):
+            p.page.wait_for_timeout(500)
+            check = p.js("window.__viewer.state.fleet.check(performance.now())")
+            assert check["aheadOfLatestUpdate"] == 0 and check["behindPreviousDrawn"] == 0
+            assert check["fasterThanBound"] == 0 and check["maxOffShapeM"] < 0.5
+            seen += p.js("window.__viewer.state.fleet.snapshot().filter((v) => v.id === 'route/bus-7/weekday/2'"
+                         " && v.trip === 'route/bus-7/weekday/0/094500').length")
+        assert seen == 12
+        p.clean(base)
+    finally:
+        p.close()
+
+
 R1_INBOUND = "line/rail-r1/weekday/1/074000"   # Headway Heights to Origin Terminal, via Farebox Lane
 R1_VEHICLE = "line/rail-r1/weekday/2"            # its block, which turns around onto the 08:00 outbound
 FAREBOX_LANE_M = 4428.8                          # Farebox Lane's shape_dist_traveled on that trip

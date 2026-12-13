@@ -1,0 +1,6 @@
+attach = "bus-7-east-4th-closure"
+cause = "CONSTRUCTION"
+description = "Water main work closes East 4th Avenue and East 5th Avenue between South 2nd Street and North 2nd Street from Wednesday 16 December to Tuesday 22 December. Route 7 buses run along South 2nd Street, East 6th Avenue and North 2nd Street, and do not stop at Origin Terminal Station or East 4th Avenue at Origin. Board at East 4th Avenue & South 4th Street or East 4th Avenue & North 4th Street. Allow 2 extra minutes."
+effect = "DETOUR"
+header = "Route 7: detour via East 6th Avenue from 16 to 22 December"
+id = "bus-7-east-4th-closure-alert"

@@ -77,8 +77,8 @@ Why: "The timetable is the promise. A disruption is the service failing to keep 
 
 Source: gtfs-realtime.md, "Rule" and "Under a factor".
 
-- Every `trip_id`, `route_id`, `stop_id`, `start_time` and vehicle id in a realtime feed is one the schedule has, under every profile. Ids and `start_time` stay the schedule's.
-- No added trips and no new stops. A detour that serves an unscheduled stop or a replacement trip needs framework and spec work first (GTFS Realtime has `ADDED` and `NEW` trips, but this project has not specified them).
+- Every `trip_id`, `route_id`, `stop_id`, `start_time` and vehicle id in a realtime feed is one the schedule has, under every profile. Ids and `start_time` stay the schedule's. The one exception is a detour's `shape_id`, which GTFS Realtime requires to differ from every schedule shape.
+- No added trips and no new stops. A detour serves existing stops only. A temporary stop or a replacement trip needs framework and spec work first (GTFS Realtime has a `Stop` entity and `NEW` trips, but this project has not specified them).
 
 Why: "Any consumer must be able to join each realtime row to the timetable."
 

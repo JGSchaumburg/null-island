@@ -10,7 +10,7 @@ The world is two GeoJSON files and a set of gitsheets sheets, all under `world/`
 | `world/alignments.geojson` | The path of each line and bus route ([transit-network.md](transit-network.md#alignments)) | GeoJSON, one feature per line |
 | `world/transit/<sheet>/` | Stations, stops, lines, routes and their stop lists ([transit-network.md](transit-network.md)) | gitsheets records |
 | `world/service/<sheet>/` | When and how often vehicles run ([service.md](service.md)) | gitsheets records |
-| `world/disruptions/<sheet>/` | Disruption records: running-time delays, cancellations and service alerts, chosen through profiles ([disruption.md](../behaviors/disruption.md#the-record-sheets)) | gitsheets records |
+| `world/disruptions/<sheet>/` | Disruption records: running-time delays, cancellations, detours and service alerts, chosen through profiles ([disruption.md](../behaviors/disruption.md#the-record-sheets)) | gitsheets records |
 
 Each sheet is declared by `.gitsheets/<sheet>.toml` at the repo root: its root directory, its path template and its schema. These files and the sheet configs are the only source of truth for the world. People change them by pull request, and every change must leave them in the canonical forms below.
 
@@ -79,7 +79,7 @@ Every feature and every station, stop, line and route record has a `name`. Names
 ### Coordinates
 
 - GeoJSON: WGS84 longitude, latitude order, as RFC 7946 requires. No altitude.
-- Records: separate `lat` and `lon` fields.
+- Records: separate `lat` and `lon` fields. A detour's `path` is the one record field that holds a line: an array of `[lon, lat]` pairs in GeoJSON order, because it is a short street path that belongs with the rest of the detour.
 - Rounded to 5 decimal places, about 1.1 m.
 - Every coordinate lies within longitude and latitude -0.1 to 0.1, about 11 km from 0, 0 in each direction.
 - City Hall (`poi/city-hall`) and City Hall station (`station/city-hall`) are at exactly 0, 0.

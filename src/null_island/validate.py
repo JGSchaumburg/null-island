@@ -38,6 +38,9 @@ INTERCHANGE_M = 300          # N8
 DISTRICT_OVERLAP_M2 = 1      # M3
 DISTRICT_GAPS_M2 = 100       # M3
 OFF_LAND_M = 2               # M4
+DETOUR_END_M = 3             # D10, D12
+DETOUR_STREET_M = 10         # D11
+DETOUR_OFF_STREET_M = 1      # D11
 PART_ALLOWANCE_M = 1             # M7
 PART_MAX_HEIGHT_M = 300      # M7
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
@@ -916,7 +919,7 @@ def s5_modes(ctx):
 # ---------------------------------------------------------------- Disruptions
 
 
-DISRUPTION_SHEETS = ("delays", "cancellations", "alerts")       # specs/behaviors/disruption.md#the-record-sheets, as built
+DISRUPTION_SHEETS = ("delays", "cancellations", "detours", "alerts")       # specs/behaviors/disruption.md#the-record-sheets, as built
 FACTOR_NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 WINDOW_FIELDS = ("name", "added", "start", "end", "profiles", "services", "periods")
 
@@ -1054,13 +1057,16 @@ def d7_amounts(ctx):
 
 @rule("D8")
 def d8_alerts(ctx):
-    parents = {**by_id(ctx.w.records("delays")), **by_id(ctx.w.records("cancellations"))}
+    detours = by_id(ctx.w.records("detours"))
+    parents = {**by_id(ctx.w.records("delays")), **by_id(ctx.w.records("cancellations")), **detours}
     attached = {}
     for path, r in ctx.w.record_files("alerts"):
         parent = r.get("attach")
         if parent is not None:
             if parent not in parents:
-                yield path, f"attach names {parent!r}, which is not a delays or cancellations record"
+                yield path, f"attach names {parent!r}, which is not a delays, cancellations or detours record"
+            elif parent in detours and r.get("effect") != "DETOUR":
+                yield path, f"is attached to the detour {parent!r}, so its effect is DETOUR, not {r.get('effect')!r}"
             attached.setdefault(parent, []).append(path)
             for key in WINDOW_FIELDS:
                 if key in r:
@@ -1074,6 +1080,175 @@ def d8_alerts(ctx):
     for parent, paths in attached.items():
         for path in paths[1:]:
             yield path, f"{parent!r} already has an alert, {paths[0]}"
+    for path, r in ctx.w.record_files("detours"):
+        if r.get("id") not in attached:
+            yield path, "a detour needs an attached alert with effect DETOUR"
+
+
+def _detour_stops(ctx, r):
+    """(listed stop slugs of the detour's route, loop, index of leave, index of rejoin), or None when the route
+    is not a bus route or the stops are not served in order with one between."""
+    route = r.get("route")
+    if route not in ctx.routes:
+        return None
+    listed = [row.get("stop") for _, row in ctx.stop_rows("route-stops", "route", route)]
+    loop = len(listed) > 2 and listed[0] == listed[-1]
+    leave, rejoin = r.get("leave"), r.get("rejoin")
+    if leave not in listed[:-1]:
+        return None
+    i = listed.index(leave)
+    if rejoin not in listed[i + 1:]:
+        return None
+    j = listed.index(rejoin, i + 1)
+    return (listed, loop, i, j) if j > i + 1 else None
+
+
+def _detour_path(r):
+    """The path as a list of (lon, lat), or None when it is not one."""
+    pts = r.get("path")
+    if not isinstance(pts, list) or len(pts) < 2:
+        return None
+    if not all(isinstance(p, list) and len(p) == 2 and all(is_number(v) for v in p) for p in pts):
+        return None
+    return [tuple(p) for p in pts]
+
+
+@rule("D9")
+def d9_detour_stops(ctx):
+    for path, r in ctx.w.record_files("detours"):
+        route = r.get("route")
+        if route not in ctx.routes:
+            yield path, f"route {route!r} is not a bus route"
+            continue
+        if _detour_stops(ctx, r) is None:
+            yield path, (f"{route} does not serve leave {r.get('leave')!r} and then rejoin {r.get('rejoin')!r} "
+                         f"with at least one stop between")
+            continue
+        listed, loop, _, _ = _detour_stops(ctx, r)
+        if loop and r.get("direction") == 1:
+            yield path, f"{route} is a loop, with direction 0 only"
+        if r.get("replacements") and r.get("direction") is None:
+            yield path, "has replacements, whose times are for one direction, so it needs a direction"
+
+
+@rule("D10")
+def d10_detour_path(ctx):
+    for path, r in ctx.w.record_files("detours"):
+        pts = _detour_path(r)
+        if pts is None:
+            yield path, "path is not a list of at least two [lon, lat] points"
+            continue
+        for v in (v for p in pts for v in p):
+            why = _bad_number(v)
+            if why:
+                yield path, f"path: {why}"
+        if any(a == b for a, b in zip(pts, pts[1:])):
+            yield path, "path repeats a point"
+        g = metres(shapely.LineString(pts))
+        if not ctx.land_with_allowance.covers(g):
+            yield path, f"path is more than {OFF_LAND_M} m off land"
+        for key, end in (("leave", pts[0]), ("rejoin", pts[-1])):
+            st = ctx.stops.get(r.get(key))
+            p = ctx.point(st) if st else None
+            if p is not None and p.distance(Point(end[0] * M_PER_DEG, end[1] * M_PER_DEG)) > DETOUR_END_M:
+                yield path, f"path {'starts' if key == 'leave' else 'ends'} more than {DETOUR_END_M} m from its {key} stop"
+
+
+@rule("D11")
+def d11_detour_streets(ctx):
+    roads = [ctx.geom(f) for f in ctx.of_kind("road")]
+    near = unary_union([g.buffer(DETOUR_STREET_M) for g in roads if g is not None])
+    for path, r in ctx.w.record_files("detours"):
+        pts = _detour_path(r)
+        if pts is None or any(a == b for a, b in zip(pts, pts[1:])):
+            continue
+        off = metres(shapely.LineString(pts)).difference(near).length
+        if off > DETOUR_OFF_STREET_M:
+            yield path, f"{off:.0f} m of the path is more than {DETOUR_STREET_M} m from every road"
+
+
+@rule("D12")
+def d12_replacements(ctx):
+    for path, r in ctx.w.record_files("detours"):
+        reps = r.get("replacements")
+        pts = _detour_path(r)
+        found = _detour_stops(ctx, r)
+        if not isinstance(reps, list) or pts is None or found is None:
+            continue
+        listed, _, i, j = found
+        d = r.get("direction") or 0
+        line = metres(shapely.LineString(pts if d == 0 else pts[::-1]))
+        slugs = [x.get("stop") for x in reps if isinstance(x, dict)]
+        if len(set(slugs)) != len(slugs):
+            yield path, "replacements lists a stop twice"
+        along = []
+        for slug in slugs:
+            st = ctx.stops.get(slug)
+            if st is None:
+                yield path, f"replacements names {slug!r}, which is not a bus stop"
+                continue
+            if slug in listed:
+                yield path, f"replacements names {slug!r}, which {r['route']} already serves"
+            p = ctx.point(st)
+            if p is None:
+                continue
+            if line.distance(p) > DETOUR_END_M:
+                yield path, f"replacement stop {slug!r} is more than {DETOUR_END_M} m from the path"
+            along.append(line.project(p))
+        if along != sorted(along):
+            yield path, "replacements are not in the order the trip meets them along the path"
+        times = [x.get("travel_s") for x in reps if isinstance(x, dict)]
+        if not all(isinstance(t, int) for t in times):
+            continue
+        if any(b <= a for a, b in zip(times, times[1:])):
+            yield path, "travel_s is not strictly increasing"
+        span = _detour_span(ctx, r, d, i, j)
+        if span is not None:
+            dwell, run = span
+            if times and times[0] <= dwell:
+                yield path, f"the first replacement stop's travel_s {times[0]} is not after the departure, {dwell} s after the arrival where the trip leaves its shape"
+            if times and times[-1] >= run + (r.get("delay_s") or 0):
+                yield path, f"the last replacement stop's travel_s {times[-1]} is not before the arrival where the trip rejoins its shape, {run + (r.get('delay_s') or 0)} s after"
+
+
+def _detour_span(ctx, r, d, i, j):
+    """(scheduled dwell at the stop where the trip leaves its shape, scheduled seconds from its arrival there to
+    the arrival where it rejoins) for the detour's direction, or None when the schedule cannot be built."""
+    try:
+        from . import schedule
+        built = ctx.__dict__.setdefault("_schedule", schedule.build(ctx.w))
+    except Exception:
+        return None
+    for route in built.routes:
+        if route.route_id != f"route/{r['route']}" or d >= len(route.patterns):
+            continue
+        trip = next((t for t in built.trips if t.pattern is route.patterns[d]), None)
+        if trip is None:
+            return None
+        places = [st.stop.place for st in trip.stop_times]
+        leave, rejoin = (r["leave"], r["rejoin"]) if d == 0 else (r["rejoin"], r["leave"])
+        a = places.index(f"stop/{leave}")
+        b = places.index(f"stop/{rejoin}", a + 1)
+        sa, sb = trip.stop_times[a], trip.stop_times[b]
+        return sa.departure - sa.arrival, sb.arrival - sa.arrival
+    return None
+
+
+@rule("D13")
+def d13_detour_overlap(ctx):
+    seen = []
+    for path, r in ctx.w.record_files("detours"):
+        first, end = _date(r.get("start")) or _date(r.get("added")), _date(r.get("end"))
+        if first is None:
+            continue
+        for other_path, o, ofirst, oend in seen:
+            if o.get("route") != r.get("route"):
+                continue
+            if r.get("direction") is not None and o.get("direction") is not None and r["direction"] != o["direction"]:
+                continue
+            if (end is None or ofirst < end) and (oend is None or first < oend):
+                yield path, f"can apply to the same trips on the same service dates as {other_path}"
+        seen.append((path, r, first, end))
 
 
 # ---------------------------------------------------------------- Counts
