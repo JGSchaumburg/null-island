@@ -50,11 +50,15 @@ def test_buildings_keep_the_rules_real_buildings_would(committed):
     assert codes <= {"F4", "F5"}
 
 
-def test_no_provisional_buildings_once_the_base_map_has_some(committed):
+def test_no_provisional_buildings_on_a_block_with_a_base_map_building(committed):
+    before = buildings.features(committed)
     w = world.load(REPO)
-    real = dict(buildings.features(committed)[0], id="building/real")
+    real = dict(before[0], id="building/real")
     w.geo[world.MAP].features = w.map + [real]
-    assert buildings.features(w) == []
+    after = buildings.features(w)
+    block = before[0]["id"].rsplit("-", 1)[0] + "-"
+    assert [f for f in after if f["id"].startswith(block)] == []
+    assert after == [f for f in before if not f["id"].startswith(block)]
 
 
 def test_buildings_are_never_written_to_the_world(client):

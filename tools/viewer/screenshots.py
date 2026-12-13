@@ -7,7 +7,8 @@
 
 Without --base it starts `null-island serve` on a free port and stops it after. Both images show a
 weekday (Monday 2027-03-01) from 08:00 at ten times speed, a few feed updates in, so vehicles are
-between stops: the whole island with the legend open, and downtown with the legend folded. Each is
+between stops: the whole island with the legend open, and downtown with the legend folded, looking
+north over Null Island City Hall's courtyard and tower to Jarvus Square. Each is
 written as an optimised PNG and must stay under 300 KB.
 """
 import argparse
@@ -24,7 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 QUERY = "?at=2027-03-01T08:00:00Z&speed=10"
 SHOTS = [
     ("viewer-island.png", "", False),
-    ("viewer-downtown.png", "#15.9/-0.0004/0.0016/-25/52", True),
+    ("viewer-downtown.png", "#16.85/-0.0004/0.0010/-25/60", True),
 ]
 LIMIT = 300 * 1024
 

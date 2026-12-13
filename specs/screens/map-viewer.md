@@ -52,22 +52,21 @@ It makes no request to any other host: no third-party basemap, tile server, font
 - The target look sits between a flat toy map and a full city-sim: a tilted camera (default pitch 50 degrees) with extruded buildings, plain fills, few colours.
 - Water is the background. Islands are land, districts are tinted by `landuse`, parks are green, lakes and straits are water.
 - Roads are drawn by `highway` class, primary widest. Grid streets appear from about zoom 14.
-- Buildings are extruded to their height ([base-map.md](../world/base-map.md)), in one plain colour under MapLibre's default light, with no shadows. While the base map has no buildings, the viewer draws the provisional set ([Buildings](#buildings)) instead.
+- Buildings are extruded to their height ([base-map.md](../world/base-map.md)), in one plain colour under MapLibre's default light, with no shadows. A building with parts is drawn by its parts alone, each from its `min_height` to its `height`. A building or part with a `building:colour` is drawn in that colour; Null Island City Hall uses a warm pale stone for its block, a deeper stone for the upper tower and a muted blue-green for the cap, so it stands apart from the grey provisional boxes. World buildings are one extrusion layer, drawn after the provisional set. Where the base map has no building, the viewer draws the provisional set ([Buildings](#buildings)).
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
-- Labels come from `name`: islands, districts, water, stations, then parks, streets and bus stops at higher zoom.
+- Labels come from `name`: islands, districts, water, stations, then parks, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it.
 - A fixed note says the city is fictional and the map is not for navigation, says the buildings are provisional while they are, and gives the project's license and a link to the repo.
 - A legend lists every line and route with its colour, ref and name, grouped by mode, and shows the vehicle marker of each mode. On a narrow screen it starts folded.
 
 ### Buildings
 
-The base map has no buildings yet, and how they enter it is an open question in [base-map.md](../world/base-map.md#open-questions). Until it has some, the service generates a provisional set so the tilted view has something to extrude, and serves it at `/viewer/buildings.geojson`. These buildings are not part of the world: they are never written to `world/`, never in a feed, and the note on the page says they are provisional.
+The base map has one building so far, Null Island City Hall, and how the rest enter it is an open question in [base-map.md](../world/base-map.md#open-questions). Until they do, the service generates a provisional set so the tilted view has something to extrude, and serves it at `/viewer/buildings.geojson`. These buildings are not part of the world: they are never written to `world/`, never in a feed, and the note on the page says they are provisional.
 
 - They are a pure function of the base map and the alignments: the same world gives byte-identical GeoJSON.
-- They fill the downtown street grid: up to four boxes per 200 m block, set back from the streets. A box is kept only if it lies on land, in one district, and touches no road, park, lake, rail or bus alignment, or other box. Subway alignments may pass under them.
-- Heights are whole metres from 9 to 130, taller near City Hall, picked per box from a hash of its id.
+- They fill the downtown street grid: up to four boxes per 200 m block, set back from the streets. A block that holds any base-map building gets no boxes. A box is kept only if it lies on land, in one district, and touches no road, park, lake, rail or bus alignment, or other box. Subway alignments may pass under them.
+- Heights are whole metres from 9 to 75, taller near City Hall, picked per box from a hash of its id. The cap keeps Null Island City Hall's tower the tallest thing downtown, at least twice the height of any box.
 - Each is a `Polygon` feature with `id` `building/provisional-<column>-<row>-<n>`, `building=yes`, `height` and `provisional=true`, so they use the same style as real buildings.
-- When the base map has any `building` feature, the provisional set is empty.
 
 ### Vehicles
 

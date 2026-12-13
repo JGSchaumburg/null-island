@@ -1,17 +1,18 @@
 """The viewer's provisional buildings (specs/screens/map-viewer.md#buildings).
 
-The base map has no buildings yet. Until it has some, the viewer draws these so the tilted view has
-something to extrude. They are not part of the world: they are generated from it in memory, served at
-/viewer/buildings.geojson, never written to world/ and never in a feed.
+The base map has one building so far, Null Island City Hall. Until it has the rest, the viewer draws
+these so the tilted view has something to extrude. They are not part of the world: they are generated
+from it in memory, served at /viewer/buildings.geojson, never written to world/ and never in a feed.
 
     from null_island import world
     from null_island.viewer import buildings
     text = buildings.provisional(world.load())   # canonical GeoJSON text, the same for the same world
 
 Up to four boxes per block of the downtown street grid (the roads with ids road/grid-x... and
-road/grid-y...), set back from the streets. A box is kept only if it lies on land, in one district, and
-touches no road, park, lake, rail or bus alignment, or other box. Heights are whole metres from 9 to 130,
-taller near City Hall, picked from a hash of the box id.
+road/grid-y...), set back from the streets. A block that holds a base-map building gets none. A box is
+kept only if it lies on land, in one district, and touches no road, park, lake, rail or bus alignment,
+or other box. Heights are whole metres from 9 to 75, taller near City Hall, picked from a hash of the box
+id, so City Hall's tower stays more than twice as tall as any box.
 """
 import hashlib
 import math
@@ -27,7 +28,7 @@ M_PER_DEG = 111_320          # the distance rule, specs/world/format.md
 SETBACK_DEG = 0.00025        # about 28 m from the street centre line to a box
 GAP_DEG = 0.0001             # about 11 m between the boxes of one block
 CLEARANCE_M = 8              # boxes keep this far from roads and surface alignments
-HEIGHT_MIN, HEIGHT_MAX = 9, 130
+HEIGHT_MIN, HEIGHT_MAX = 9, 75
 GRID = re.compile(r"^road/grid-([xy])([+-][0-9]+)$")
 
 
@@ -47,10 +48,8 @@ def _height(ident, cx, cy):
 
 
 def features(w):
-    """The provisional buildings of a world, as GeoJSON features. Empty if the base map has buildings."""
+    """The provisional buildings of a world, as GeoJSON features, none on a block with a base-map building."""
     kind = lambda f: f["id"].partition("/")[0]  # noqa: E731
-    if any(kind(f) == "building" for f in w.map):
-        return []
     xs, ys = set(), set()
     for f in w.map:
         m = GRID.match(f["id"])
@@ -74,12 +73,15 @@ def features(w):
             lines.append(_metres(shape(f["geometry"])))
     blocked.append(unary_union(lines).buffer(CLEARANCE_M))
     blocked = unary_union([b for b in blocked if not b.is_empty])
+    built = unary_union(polys("building") + polys("building-part") or [shapely.Polygon()])
 
     out = []
     for col, (x0, x1) in enumerate(zip(xs, xs[1:])):
         for row, (y0, y1) in enumerate(zip(ys, ys[1:])):
             bx0, by0, bx1, by1 = x0 + SETBACK_DEG, y0 + SETBACK_DEG, x1 - SETBACK_DEG, y1 - SETBACK_DEG
             if bx1 <= bx0 or by1 <= by0:
+                continue
+            if _metres(box(x0, y0, x1, y1)).intersection(built).area > 0:
                 continue
             mx, my = (bx0 + bx1) / 2, (by0 + by1) / 2
             lots = ((bx0, by0, mx - GAP_DEG / 2, my - GAP_DEG / 2), (mx + GAP_DEG / 2, by0, bx1, my - GAP_DEG / 2),

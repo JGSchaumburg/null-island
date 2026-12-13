@@ -45,9 +45,11 @@ Each rule has a stable code so reports and tests can name it.
 | M1 | `poi/city-hall` and `station/city-hall` are at exactly 0, 0. |
 | M2 | Each island has a coastline equal to its exterior ring. |
 | M3 | Districts on an island do not overlap by more than 1 m², and with lakes they cover the island except for at most 100 m² in all. The allowance absorbs slivers from rounding coordinates to 5 decimals. |
-| M4 | Roads, parks, districts and buildings lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
+| M4 | Roads, parks, districts, buildings and building parts lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
 | M5 | Each bridge crosses water and its `carries` names an existing alignment. |
 | M6 | Buildings do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under buildings. |
+| M7 | Every building part belongs to a building: its slug is that building's slug, a hyphen and more, and it lies inside that building with at most 1 m to spare. Its `height` is a number above its `min_height`, which is 0 or more, and no more than its building's `height` or 300 m. Every `building:colour` is `#rrggbb`. |
+| M8 | Two parts of one building that cover the same ground do not overlap in height: one's `min_height` is at or above the other's `height`. |
 
 ### Network
 

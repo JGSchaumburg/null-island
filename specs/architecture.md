@@ -31,6 +31,7 @@ Nothing flows back. No running component writes to the source or keeps state bet
 | `Dockerfile`, `.dockerignore` | Source | The service image ([Container and hosting](#container-and-hosting)). The build context holds only what the image needs: the package, the world and the sheet configs. |
 | `tools/image/` | Source | `check.py` calls every endpoint of a running service and checks status, content type, the viewer's pinned files and the pinned `baseline` digest. CI runs it against the image ([check 6](#continuous-integration)). Standard library only, so it also runs inside the image. |
 | `tools/viewer/` | Source | `screenshots.py` draws the map viewer images in `docs/images/` from the running service. |
+| `tools/world/` | Source | `city_hall.py` writes Null Island City Hall's outline and parts into `world/map.geojson`. A test checks that it reproduces the committed features. |
 | `tools/sketch/` | Source, temporary | Sketch tooling that draws the images in `docs/images/` from the world. Replaced by the map viewer. |
 | `prototypes/` | Source, temporary | Throwaway pages that answer one question with a measurement. `prototypes/motion/` is the [motion prototype](../plans/motion-prototype.md). Never served by the service or shipped. |
 | `dist/` | Generated | Build outputs. Ignored by git, never committed. `dist/viewer/vendor/` holds the viewer's third-party files, downloaded and checked by `null-island viewer-assets`. |

@@ -13,6 +13,7 @@ NAMED = {
     "road/grid-x+1": ("John Levin Boulevard", {"highway": "residential"}),
     "road/grid-y-1": ("Soo Street", {"highway": "residential"}),
     "water/transit-lake": ("Transit Lake", {"natural": "water", "water": "lake"}),
+    "building/city-hall": ("Null Island City Hall", {"building": "townhall"}),
 }
 M_PER_DEG = 111_320
 

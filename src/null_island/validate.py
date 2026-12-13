@@ -38,6 +38,9 @@ INTERCHANGE_M = 300          # N8
 DISTRICT_OVERLAP_M2 = 1      # M3
 DISTRICT_GAPS_M2 = 100       # M3
 OFF_LAND_M = 2               # M4
+PART_ALLOWANCE_M = 1             # M7
+PART_MAX_HEIGHT_M = 300      # M7
+COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
 
@@ -54,7 +57,9 @@ MAP_KINDS = {
     "poi": ("Point", {"amenity": {"townhall"}, "townhall:type": {"city"}}, set()),
     "road": ("LineString", {"highway": {"primary", "secondary", "residential"}}, set()),
     "bridge": ("LineString", {"bridge": {"yes"}, "layer": {"1"}, "railway": {"rail"}, "carries": ANY}, set()),
-    "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape"}),
+    "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape", "building:colour"}),
+    "building-part": ("Polygon", {"building:part": {"yes"}, "height": ANY},
+                      {"min_height", "roof:shape", "building:colour"}),
 }
 ALIGNMENT_KINDS = {"line", "route"}
 
@@ -555,7 +560,7 @@ def m3_districts(ctx):
 
 @rule("M4")
 def m4_on_land(ctx):
-    for kind in ("road", "park", "district", "building"):
+    for kind in ("road", "park", "district", "building", "building-part"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
             if g is None:
@@ -581,7 +586,8 @@ def m5_bridges(ctx):
 def m6_buildings(ctx):
     buildings = [(f, ctx.geom(f)) for f in ctx.of_kind("building")]
     buildings = [(f, g) for f, g in buildings if g is not None]
-    if not buildings:
+    parts = [(f, g) for f, g in ((f, ctx.geom(f)) for f in ctx.of_kind("building-part")) if g is not None]
+    if not buildings and not parts:
         return
     others = [(f, ctx.geom(f)) for f in ctx.of_kind("road")]
     for f in ctx.alignments:
@@ -593,9 +599,64 @@ def m6_buildings(ctx):
         for b, bg in buildings[i + 1:]:
             if ag.relate_pattern(bg, "T********"):
                 yield a["id"], f"overlaps {b['id']}"
+    for a, ag in buildings + parts:
         for b, bg in others:
             if ag.relate_pattern(bg, "T********"):
                 yield a["id"], f"overlaps {b['id']}"
+
+
+def _part_heights(f):
+    """(min_height, height) of a part, or None if either is not a number."""
+    props = f.get("properties") or {}
+    lo, hi = props.get("min_height", 0), props.get("height")
+    return (lo, hi) if is_number(lo) and is_number(hi) else None
+
+
+def _owner(ctx, part):
+    """The building a part belongs to: the one whose slug, and a hyphen, begins the part's slug."""
+    slug = part["id"].partition("/")[2]
+    owners = [f for f in ctx.of_kind("building") if slug.startswith(f["id"].partition("/")[2] + "-")]
+    return max(owners, key=lambda f: len(f["id"]), default=None)
+
+
+@rule("M7")
+def m7_building_parts(ctx):
+    for f in ctx.of_kind("building") + ctx.of_kind("building-part"):
+        colour = (f.get("properties") or {}).get("building:colour")
+        if colour is not None and not (isinstance(colour, str) and COLOUR.match(colour)):
+            yield f["id"], f"building:colour {colour!r} is not #rrggbb"
+    for f in ctx.of_kind("building-part"):
+        owner = _owner(ctx, f)
+        if owner is None:
+            yield f["id"], "belongs to no building: no building's slug and a hyphen begin its slug"
+        else:
+            g, og = ctx.geom(f), ctx.geom(owner)
+            if g is not None and og is not None and not og.buffer(PART_ALLOWANCE_M).covers(g):
+                yield f["id"], f"is not inside {owner['id']}"
+        heights = _part_heights(f)
+        if heights is None:
+            yield f["id"], "height or min_height is not a number"
+            continue
+        lo, hi = heights
+        if lo < 0:
+            yield f["id"], f"min_height {lo} is below 0"
+        if hi <= lo:
+            yield f["id"], f"height {hi} is not above min_height {lo}"
+        if hi > PART_MAX_HEIGHT_M:
+            yield f["id"], f"height {hi} is over {PART_MAX_HEIGHT_M} m"
+        top = (owner or {}).get("properties", {}).get("height")
+        if owner is not None and is_number(top) and hi > top:
+            yield f["id"], f"height {hi} is above its building's height {top}"
+
+
+@rule("M8")
+def m8_stacked_parts(ctx):
+    parts = [(f, ctx.geom(f), _part_heights(f), _owner(ctx, f)) for f in ctx.of_kind("building-part")]
+    parts = [p for p in parts if p[1] is not None and p[2] is not None and p[3] is not None]
+    for i, (a, ag, (alo, ahi), ao) in enumerate(parts):
+        for b, bg, (blo, bhi), bo in parts[i + 1:]:
+            if ao is bo and alo < bhi and blo < ahi and ag.relate_pattern(bg, "T********"):
+                yield a["id"], f"shares ground and height with {b['id']}: {alo} to {ahi} m and {blo} to {bhi} m"
 
 
 # ---------------------------------------------------------------- Network
