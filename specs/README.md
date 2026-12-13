@@ -12,6 +12,7 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`architecture.md`](architecture.md) | Repo layout, what is source and what is generated, build, CI, container and hosting |
 | [`world/format.md`](world/format.md) | World files: canonical GeoJSON, gitsheets records and how to write them, ids, coordinates, the distance rule |
 | [`world/base-map.md`](world/base-map.md) | Base map schema and the OpenStreetMap tags it uses |
+| [`world/streets.md`](world/streets.md) | Streets as segments and intersections, derived from the base map, and bus paths matched to them |
 | [`world/transit-network.md`](world/transit-network.md) | The transit sheets (stations, stops, lines, routes, stop lists) and the alignments |
 | [`world/service.md`](world/service.md) | The service sheets (services, periods, modes, headways), trips, stop times, vehicle blocks |
 | [`world/validation.md`](world/validation.md) | Rules every world change must pass |
@@ -21,8 +22,9 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`behaviors/determinism.md`](behaviors/determinism.md) | State as a function of time, profile and seed; profiles; dated entries of named profiles; keyed random draws |
 | [`behaviors/dwell-scatter.md`](behaviors/dwell-scatter.md) | The first disruption factor: dwell scatter, how lateness carries, and the predictions |
 | [`behaviors/disruption.md`](behaviors/disruption.md) | The disruption framework: factor kinds, disruption records, effective windows, composition, what each kind does to each feed |
+| [`behaviors/traffic.md`](behaviors/traffic.md) | Traffic for buses: typical speeds and signal waits, slowdown and wait records, the motion model, ground truth, and the decisions of 2026-12-13 |
 | [`screens/map-viewer.md`](screens/map-viewer.md) | The browser map viewer |
-| [`proposals/`](proposals/README.md) | Proposals for the owner to read. Not specs: nothing is built from one until it is accepted |
+| [`proposals/`](proposals/README.md) | Proposals for the owner to read. Not specs: nothing is built from one until it is accepted, and an accepted one becomes a pointer to the specs it moved into |
 
 ## Conventions
 

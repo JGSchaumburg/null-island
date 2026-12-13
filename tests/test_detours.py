@@ -452,7 +452,7 @@ def replacement_world(w, **over):
     of routes 3 and 4 there, and rejoins at Radius Road at Southing (2). A test road covers the last leg."""
     w.add_feature(MAP, {"type": "Feature", "id": "road/test-detour", "properties": {
         "highway": "residential", "id": "road/test-detour", "name": "Test Detour Road"},
-        "geometry": {"type": "LineString", "coordinates": REPLACED_PATH}})
+        "geometry": {"type": "LineString", "coordinates": REPLACED_PATH[2:]}})   # only the leg no road covers (T1)
     w.write_record("world/disruptions/detours/test-detour.toml", detour_record(
         route="bus-1", leave="bus-0020", rejoin="bus-0022", direction=0, delay_s=300, path=REPLACED_PATH,
         replacements=[{"stop": "bus-0047", "travel_s": 115}, {"stop": "bus-0048", "travel_s": 240}],

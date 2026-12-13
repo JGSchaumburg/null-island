@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from . import detours, geojson
+from . import detours, geojson, streets
 from .world import ALIGNMENTS, KIND, MAP, SHEETS
 
 # The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
@@ -42,6 +42,9 @@ DETOUR_END_M = 3             # D10, D12, D14
 TEMPORARY_STOP_M = 3         # D14: an existing bus stop this near is used instead
 DETOUR_STREET_M = 10         # D11
 DETOUR_OFF_STREET_M = 1      # D11
+ROAD_SHARE_M = streets.MEET_M      # T1
+ALONG_ROAD_M = streets.ALONG_M     # T3, D16
+STOP_FROM_ROAD_M = streets.STOP_M  # T4
 PART_ALLOWANCE_M = 1             # M7
 PART_MAX_HEIGHT_M = 300      # M7
 STADIUM_ALLOWANCE_M = 1      # M9
@@ -213,6 +216,19 @@ class Context:
     @cached_property
     def land_with_allowance(self):
         return self.land.buffer(OFF_LAND_M)
+
+    @cached_property
+    def roads(self):
+        """The road features as the street model reads them (specs/world/streets.md)."""
+        return streets.roads(self.w)
+
+    def road_under(self, pts):
+        """For each edge of a path of (lon, lat) points, whether one road holds it within 2 m (T3, D16)."""
+        out = []
+        for a, b in zip(pts, pts[1:]):
+            p, q = streets._xy(a), streets._xy(b)
+            out.append(any(streets.edge_along_road(p, q, r, ALONG_ROAD_M) for r in self.roads.values()))
+        return out
 
     def owners(self):
         """(sheet of stop lists, owner key, stop field, owner records, stop records) for lines and routes."""
@@ -928,6 +944,59 @@ def n11_run_time_on_last(ctx):
                 yield rows[-1][0], f"sets run_time_s on the last stop of {key} {ident}"
 
 
+# ---------------------------------------------------------------- Streets
+
+
+@rule("T1")
+def t1_roads_share_a_point_at_most(ctx):
+    rs = list(ctx.roads.values())
+    for i, a in enumerate(rs):
+        for b in rs[i + 1:]:
+            shared = streets.overlaps(a, b, ROAD_SHARE_M)
+            if shared:
+                yield f"road/{b.slug}", f"shares {shared:.0f} m with road/{a.slug}: two roads meet at a point at most"
+
+
+@rule("T2")
+def t2_road_slugs(ctx):
+    for f in ctx.of_kind("road"):
+        slug = f["id"].partition("/")[2]
+        if "--" in slug:
+            yield f["id"], "a road slug has no '--', which joins the roads of an intersection id"
+        elif slug.isdigit():
+            yield f["id"], "a road slug is not digits alone, which number a second meeting of two roads"
+
+
+@rule("T3")
+def t3_bus_alignments_on_streets(ctx):
+    for f in ctx.alignments:
+        if not f["id"].startswith("route/"):
+            continue
+        g = f.get("geometry") or {}
+        pts = g.get("coordinates")
+        if g.get("type") != "LineString" or not isinstance(pts, list) or len(pts) < 2:
+            continue
+        try:
+            held = ctx.road_under([(float(p[0]), float(p[1])) for p in pts])
+        except (TypeError, ValueError, IndexError):
+            continue
+        for k, ok in enumerate(held):
+            if not ok:
+                yield f["id"], (f"the edge from {pts[k]} to {pts[k + 1]} is not within {ALONG_ROAD_M} m of one road "
+                                f"along its whole length")
+
+
+@rule("T4")
+def t4_bus_stops_by_a_road(ctx):
+    for r in ctx.stops.values():
+        p = ctx.point(r)
+        if p is None or not ctx.roads:
+            continue
+        d = min(streets._distance_to_road(road, (p.x, p.y)) for road in ctx.roads.values())
+        if d > STOP_FROM_ROAD_M:
+            yield f"stop/{r['id']}", f"is {d:.1f} m from the nearest road, more than {STOP_FROM_ROAD_M} m"
+
+
 # ---------------------------------------------------------------- Service
 
 
@@ -1429,6 +1498,18 @@ def d15_temporary_stops_in_the_alert(ctx):
             if isinstance(x, dict) and isinstance(x.get("name"), str) and "temporary" in x and x["name"] not in text:
                 yield path, (f"its alert {a.get('id')!r} does not name the temporary stop {x['name']!r} "
                              f"in its description")
+
+
+@rule("D16")
+def d16_detour_path_on_streets(ctx):
+    for path, r in ctx.w.record_files("detours"):
+        pts = _detour_path(r)
+        if pts is None or any(a == b for a, b in zip(pts, pts[1:])):
+            continue                                          # D10
+        for k, ok in enumerate(ctx.road_under(pts)):
+            if not ok:
+                yield path, (f"path: the edge from {list(pts[k])} to {list(pts[k + 1])} is not within {ALONG_ROAD_M} m "
+                             f"of one road along its whole length")
 
 
 # ---------------------------------------------------------------- Counts

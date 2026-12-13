@@ -13,10 +13,24 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 | `/gtfs-rt/alerts` | `application/x-protobuf` | Alerts |
 | `/world/map.geojson` | `application/geo+json` | The base map file from the build, byte for byte |
 | `/world/alignments.geojson` | `application/geo+json` | The line and route alignments file from the build, byte for byte |
+| `/world/streets.geojson` | `application/geo+json` | The [street model](../world/streets.md#published): every street segment and intersection, derived from the base map, in canonical form |
 | `/version` | `application/json` | What would answer a realtime request with the same profile and seed ([below](#version)) |
 | `/healthz` | `text/plain` | `ok` |
 
 The three `/gtfs-rt/` paths and `/version` are the **profiled endpoints**: what they answer depends on the [profile](../behaviors/determinism.md#profiles) and the seed.
+
+### Ground truth
+
+Planned with [traffic](../behaviors/traffic.md#ground-truth) (plan `traffic-truth`, [decision 4](../behaviors/traffic.md#decisions)). These are profiled endpoints, served only under the profile prefix, so a truth file always names the profile it is the truth of. Each takes `date=YYYY-MM-DD`, a service date in the calendar range, and the `seed` parameter. Each is a function of the build, the profile, the seed and the service date. Each carries the realtime `ETag` scheme, with `feed_version` and the service version, so a truth file and a feed from one build always agree. Past dates follow the same frozen-history rules as the feeds.
+
+| Path | Content type | Holds |
+|---|---|---|
+| `/p/<profile>/truth/streets.geojson` | `application/geo+json` | Every segment with a bus on it, in canonical form: id, road, class, length, and per period its running speed, its travel speed with expected waits, its slowdown range and frequency, and the record that set it |
+| `/p/<profile>/truth/signals.csv` | `text/csv` | One row per intersection and period: id, position, frequency, `low_s`, `high_s`, expected wait, the record that set it |
+| `/p/<profile>/truth/waits.csv` | `text/csv` | One row per realised mid-trip pass: trip id, start date, vehicle id, intersection id, pass, arrival at the stop line in Unix seconds, wait |
+| `/p/<profile>/truth/vehicle?at=&vehicle=` | `application/json` | One vehicle's exact state at a moment: segment, distance, running, held or dwelling, exact speed, and its lateness so far split into running, waits and dwell |
+
+`vehicle` takes the time parameters of the feeds, with `at` required, and a vehicle id from VehiclePositions. A wrong date, time or vehicle is a `400`.
 
 ### The profile prefix
 

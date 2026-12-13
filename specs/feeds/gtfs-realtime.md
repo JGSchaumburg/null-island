@@ -99,6 +99,22 @@ A [detour](../behaviors/disruption.md#detours) follows the GTFS Realtime trip mo
 
 The disruption framework's [detours](../behaviors/disruption.md#detours) section gives every field and the specification sentence behind it.
 
+### Buses on streets
+
+Planned with [traffic](../behaviors/traffic.md) (plans `traffic-motion` and `traffic-feeds`). Until then a bus moves at constant speed between stops, as above. Once the `traffic` factor or a `slowdowns` or `waits` record applies to a bus trip, its motion between stops follows the [leg's pieces and waits](../behaviors/traffic.md#a-leg-of-a-trip):
+
+| Moment | `current_status` | `stop_id` and `current_stop_sequence` | `speed` | Position |
+|---|---|---|---|---|
+| Running on a piece | `IN_TRANSIT_TO` | the next stop | the piece's speed, m/s | along the shape |
+| Held at a signal | `IN_TRANSIT_TO` | the next stop | 0 | the stop line |
+| Dwelling, including a merged wait | `STOPPED_AT` | this stop | 0 | the stop |
+
+- A signal hold is never `STOPPED_AT`. A tool sees a bus at speed 0, mid-block, in transit, which is what a real feed shows at a red. Bearing follows the shape, as today.
+- On a detoured trip the vehicle is `IN_TRANSIT_TO` the stop where it rejoins its route while on the path, as [above](#detours), also while held at a signal there.
+- **Predictions** keep the framework's rule: they project, they never prophesy ([dwell-scatter.md](../behaviors/dwell-scatter.md#predictions)). In transit on a leg, the predicted arrival at the next stop is the rest of the current piece at the speed the bus shows, the rest of the leg at each segment's expected speed without its draw, each signal still ahead on the leg at its expected wait (frequency times mean duration), and while held, the expected rest of the wait given how long it has lasted. Later legs follow the schedule, as now.
+- This replaces, for buses under traffic, the rule that a vehicle in transit has an exact arrival ([what each kind does to each feed](../behaviors/disruption.md#what-each-kind-does-to-each-feed)). That rule held because a delay's speed covered the whole leg. With signals the bus does not know its next red, and a prediction that did would be an oracle. Expected values keep predictions right on average, wrong pass by pass, and corrected as the bus runs, like a real feed.
+- Rail, subway and `baseline` keep constant speed between stops and the exact arrival in transit.
+
 ### Alerts
 
 A valid feed with the header and no entities in the baseline. Under a profile with [service alerts](../behaviors/disruption.md#service-alerts), one entity per alert in force or coming within seven days, with its cause, effect, informed entities, active periods and text, as the disruption framework says.

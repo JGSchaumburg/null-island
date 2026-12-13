@@ -8,11 +8,11 @@ The validator is the `null-island validate` command ([architecture.md](../archit
 
 ## Applies To
 
-`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/`, `world/service/` and `world/disruptions/`.
+`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/`, `world/service/` and `world/disruptions/` (and `world/traffic/`, once built).
 
 ## Details
 
-Each rule has a stable code so reports and tests can name it.
+Each rule has a stable code so reports and tests can name it. A rule marked planned is part of the contract now and is checked from the pull request of the plan that builds it.
 
 ### Form
 
@@ -70,6 +70,20 @@ Each rule has a stable code so reports and tests can name it.
 | N10 | Every line and route has exactly one alignment, every alignment has a line or route, and every line and route has at least two stops. |
 | N11 | `run_time_s` is not set on the last record of a line or route. |
 
+### Streets
+
+The rules of the [street model](streets.md) and of [traffic](../behaviors/traffic.md#validation):
+
+| Code | Rule |
+|---|---|
+| T1 | No two road features share more than a point: no more than 1 m of one lies within 1 m of the other. |
+| T2 | No road slug contains `--` or is digits alone, so every [intersection id](streets.md#intersections) is unambiguous. |
+| T3 | Every edge of a bus alignment lies within 2 m of one road feature along its whole length. A shape that leaves the streets fails here. |
+| T4 | Every bus stop lies within 5 m of a road. T3 and N4 imply it, since a stop lies within 3 m of an alignment that lies within 2 m of a road. It is checked on its own so that a stop off its street is reported as one. |
+| T5 | Planned. `street-speeds` has a `class` record for every class, service and period, so every segment has a speed. No two records at one level of the cascade match the same segment, service and period. The same for `signals`, for intersections. |
+| T6 | Planned. Every name in `streets`, `segments`, `intersections` and `areas` is an existing road, derived segment or intersection id, or district. |
+| T7 | Planned. A `signals` record has `low_s` and `high_s` or `cycle_s`, never both. `offset_s` is below `cycle_s`, and `frequency × cycle_s` is a whole number. |
+
 ### Service
 
 | Code | Rule |
@@ -82,7 +96,7 @@ Each rule has a stable code so reports and tests can name it.
 
 ### Disruptions
 
-The rules D1 to D15 of the [disruption framework](../behaviors/disruption.md#validation), for every record under `world/disruptions/`:
+The rules D1 to D18 of the [disruption framework](../behaviors/disruption.md#validation), for every record under `world/disruptions/`:
 
 | Code | Rule |
 |---|---|
@@ -101,6 +115,9 @@ The rules D1 to D15 of the [disruption framework](../behaviors/disruption.md#val
 | D13 | No two detours on one route can apply to the same direction on the same service date. |
 | D14 | A temporary stop has a slug, a name and a position on land, within 3 m of the path, within 10 m of a road and more than 3 m from every bus stop. |
 | D15 | A detour's alert names each of its temporary stops in its description. |
+| D16 | Every edge of a detour's path lies within 2 m of one road along its whole length. |
+| D17 | Planned. A slowdown or wait has exactly one place field, and its low is not above its high. |
+| D18 | Planned. A slowdown or wait matches a segment or intersection that a bus route or detour path uses. |
 
 ### Not rules
 
@@ -114,5 +131,5 @@ Counts of stations, stops and lines describe the seed. The validator may report 
 
 ## Open questions
 
-1. The tolerances (3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a stadium to its nearest station) are first guesses from the seed and may need tuning.
+1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a stadium to its nearest station) are first guesses from the seed and may need tuning.
 2. Whether a minimum spacing between bus stops on a route should be a rule.

@@ -4,6 +4,7 @@
     null-island gtfs [--root DIR] [--out FILE]
     null-island serve [--root DIR] [--host HOST] [--port PORT]
     null-island viewer-assets [--root DIR]
+    null-island streets [--root DIR] [--route ROUTE]
 
 `validate` checks the world against every rule in specs/world/validation.md. It prints one line per
 failure, `<code> <world id or record path>: <what is wrong>`, then a summary. Exits 1 on any failure.
@@ -18,6 +19,10 @@ The map viewer is at /. It needs the pinned third-party files that `viewer-asset
 `viewer-assets` downloads the map viewer's pinned third-party files into dist/viewer/vendor/ under the
 repo root and checks each against its SHA-384 hash (specs/screens/map-viewer.md#assets). Files already
 there with the right hash are kept. Exits 1 if any file could not be fetched or did not match.
+
+`streets` prints the counts of the street model of specs/world/streets.md: roads, intersections, segments and
+the segments each bus route runs on. With --route (such as bus-7) it prints that route's segments and the
+intersections it crosses, in order, in each direction, with metres along the shape.
 """
 import argparse
 import os
@@ -106,6 +111,42 @@ def cmd_viewer_assets(args):
     return 1 if failed else 0
 
 
+def cmd_streets(args):
+    from . import streets
+
+    try:
+        w = world.load(args.root)
+    except FileNotFoundError as e:
+        print(f"null-island: {e}", file=sys.stderr)
+        return 2
+    st = streets.build(w)
+    grid = sum(1 for i in st.intersections.values() if all(r.startswith("grid-") for r in i.roads))
+    used = {s for p in st.patterns.values() for s in p.segments}
+    detour = {s for p in st.detours.values() for s in p.segments}
+    print(f"streets: {len(st.roads)} roads; {len(st.intersections)} intersections, {grid} on the downtown grid; "
+          f"{len(st.segments)} segments; {len(used)} with a scheduled bus, {len(detour - used)} more on detour paths")
+    for sid, path in st.patterns.items():
+        print(f"  {sid}: {len(path.runs)} segments, {len(path.mid_trip())} intersections mid-trip, {path.length:.0f} m")
+    for rid, path in st.detours.items():
+        print(f"  detour {rid}: {len(path.runs)} segments, {len(path.mid_trip())} intersections mid-trip, "
+              f"{path.length:.0f} m")
+    for sid, why in st.unmatched.items():
+        print(f"  {sid}: not matched: {why}")
+    if args.route:
+        shapes = [s for s in st.patterns if s.startswith(f"route/{args.route}/")]
+        if not shapes:
+            print(f"null-island: no bus route {args.route!r}", file=sys.stderr)
+            return 2
+        for sid in shapes:
+            path = st.patterns[sid]
+            print(f"{sid}")
+            events = [(r.start_m, 1, f"segment {r.segment}{'' if r.forward else ' (against its coordinates)'}")
+                      for r in path.runs] + [(c.at_m, 0, f"intersection {c.intersection}") for c in path.crossings]
+            for at, _, text in sorted(events):
+                print(f"  {at:8.1f} m  {text}")
+    return 1 if st.unmatched else 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="null-island", description="Tools for the Null Island world.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -124,6 +165,10 @@ def main(argv=None):
     a = sub.add_parser("viewer-assets", help="download and check the map viewer's pinned third-party files")
     a.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
     a.set_defaults(func=cmd_viewer_assets)
+    t = sub.add_parser("streets", help="print the street model of specs/world/streets.md")
+    t.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
+    t.add_argument("--route", help="also print this bus route's segments and intersections, such as bus-7")
+    t.set_defaults(func=cmd_streets)
     args = parser.parse_args(argv)
     return args.func(args)
 

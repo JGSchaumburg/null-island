@@ -85,13 +85,23 @@ Each file has exactly these columns, in this order. A field with no value is emp
 
 ### stop_times.txt
 
-`arrival_time` and `departure_time` from [service.md](../world/service.md#stop-times), `HH:MM:SS`, hours may pass 24. `stop_id` is the platform for stations and the stop for buses. `stop_sequence` counts from 1. `shape_dist_traveled` is the stop's position along the trip's shape ([service.md](../world/service.md#stop-times)), in metres with one decimal, by [the distance rule](../world/format.md#the-distance-rule). In direction 1 it is the alignment's length minus the stop's direction 0 position. `timepoint=1` on every row.
+`arrival_time` and `departure_time` from [service.md](../world/service.md#stop-times) (for buses, once built, [from the typical day](#bus-running-times-from-the-typical-day)), `HH:MM:SS`, hours may pass 24. `stop_id` is the platform for stations and the stop for buses. `stop_sequence` counts from 1. `shape_dist_traveled` is the stop's position along the trip's shape ([service.md](../world/service.md#stop-times)), in metres with one decimal, by [the distance rule](../world/format.md#the-distance-rule). In direction 1 it is the alignment's length minus the stop's direction 0 position. `timepoint=1` on every row.
 
 ### shapes.txt
 
 Direction 0 uses the alignment's coordinates in order. Direction 1 uses them reversed. `shape_pt_lat` and `shape_pt_lon` are written like stop coordinates. `shape_pt_sequence` counts from 1. `shape_dist_traveled` is the length of the shape up to the point, in metres with one decimal.
 
 "Metres with one decimal" is always written with exactly one digit after the point, `0.0` included, rounded from the exact value.
+
+### Bus running times from the typical day
+
+Planned with [traffic](../behaviors/traffic.md#which-times-are-the-truth) (plan `traffic-schedule`, [decision 1](../behaviors/traffic.md#decisions)). Until then every running time is distance at the mode's speed ([stop times](../world/service.md#stop-times)).
+
+- A bus trip's running time from stop `i` to stop `i+1` is the typical day's expected time for the period that holds its scheduled departure from stop `i`: the length of each piece of the leg at its segment's typical speed, plus each mid-trip signal's expected wait (frequency times mean duration), summed and rounded half up to whole seconds. A `run_time_s` override still wins.
+- Rail and subway keep distance at the mode's `speed_kmh`.
+- Dwell, blocks, trip ids and shapes keep their rules. A longer running time can need more buses in a block, which the block rule gives.
+- A typical day of 20 km/h everywhere with no signals gives exactly today's times. The first typical day that differs changes every bus time for every date, `baseline` included, once, under the [world-building phase](../behaviors/determinism.md#the-world-building-phase). Its pull request names the pins it moves and why.
+- Slowdown and wait records never change the schedule, as no factor does.
 
 ### calendar.txt
 

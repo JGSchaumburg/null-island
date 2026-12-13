@@ -16,6 +16,8 @@ There are two sources of factors:
 
 Both kinds of factor share the window rule, the frozen-history rule and the composition order below.
 
+**Traffic** is a disruption-family factor input too ([traffic](traffic.md)). Its `slowdowns` and `waits` records are disruption records with the common fields, windows and guard of every record, and its typical day reaches `realistic` as the `traffic` rule factor. The owner's ruling of 2026-12-13 sets their scope: "I don't think we want to get into actually simulating traffic and queuing, those can just be baked into factor inputs that can apply slowdowns to segments and waits to intersections with durations+frequencies". They are planned. [traffic.md](traffic.md#what-is-built) says which plan builds each part.
+
 **History is frozen.** A factor never changes what a feed said about a service date before the day the factor was added. As a testable sentence: for every disruption record `r` and every service date `D` before `r.start` (or `r.added` when there is no `start`), the feeds of every profile at every moment whose service dates are all before `r.start` are byte-identical with and without `r`.
 
 ## Applies To
@@ -33,6 +35,9 @@ The realtime state and the three GTFS Realtime feeds under every profile, the wo
 | Cancellation | `cancellations` records | A whole trip does not run, or chosen stops are skipped | Yes |
 | Detour | `detours` records | A bus trip leaves its shape after one stop, follows another path, does not serve the stops before it rejoins, may serve replacement stops (existing bus stops or temporary stops), and runs later by a set delay | Yes |
 | Service alert | `alerts` records | Nothing in the timeline. A rider-facing notice in the Alerts feed, alone or attached to a record of another kind | Yes |
+| Typical traffic | rule factor `traffic` | A bus leg's running time from its segments' typical speeds and its signals' typical waits ([traffic](traffic.md#the-motion-model)) | No |
+| Slowdown | `slowdowns` records | The speed of buses on chosen street segments, for a share of passes ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)) | No |
+| Wait | `waits` records | A wait at chosen intersections, for a share of passes ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)) | No |
 
 Dwell scatter keeps its spec, its draws, its settings and its bytes. This framework only moves its window and composition onto the shared rules, which give the same results it gave before.
 
@@ -46,8 +51,10 @@ Each record kind is one gitsheets sheet, declared by `.gitsheets/<sheet>.toml` l
 | `alerts` | `world/disruptions/alerts` | `${{ id }}` | Yes |
 | `cancellations` | `world/disruptions/cancellations` | `${{ id }}` | Yes |
 | `detours` | `world/disruptions/detours` | `${{ id }}` | Yes |
+| `slowdowns` | `world/disruptions/slowdowns` | `${{ id }}` | No |
+| `waits` | `world/disruptions/waits` | `${{ id }}` | No |
 
-A record's `id` is its **factor name**. It follows the factor [name grammar](determinism.md#grammar) (at most 32 characters), it is unique across all four sheets, and it is not the name of a named profile or a rule factor. The id is the factor name field of every draw the record makes, so two records never share a draw.
+A record's `id` is its **factor name**. It follows the factor [name grammar](determinism.md#grammar) (at most 32 characters), it is unique across all the disruption sheets, and it is not the name of a named profile or a rule factor. The id is the factor name field of every draw the record makes, so two records never share a draw.
 
 Disruption records are not world ids: they have no `<kind>/<slug>` form and never appear in the GTFS Schedule feed.
 
@@ -364,7 +371,7 @@ An `alerts` record is a rider-facing notice. It changes nothing in the timeline.
 | Field | Type | Required | Rule |
 |---|---|---|---|
 | `id` | string | yes | as for every record |
-| `attach` | string | no | the id of a `delays`, `cancellations` or `detours` record. With it, the alert is **attached** |
+| `attach` | string | no | the id of a `delays`, `cancellations` or `detours` record, or once built a `slowdowns` or `waits` record. With it, the alert is **attached** |
 | `cause` | string | yes | a GTFS Realtime `Alert.Cause` name: `UNKNOWN_CAUSE`, `OTHER_CAUSE`, `TECHNICAL_PROBLEM`, `STRIKE`, `DEMONSTRATION`, `ACCIDENT`, `HOLIDAY`, `WEATHER`, `MAINTENANCE`, `CONSTRUCTION`, `POLICE_ACTIVITY` or `MEDICAL_EMERGENCY` |
 | `effect` | string | yes | a GTFS Realtime `Alert.Effect` name: `NO_SERVICE`, `REDUCED_SERVICE`, `SIGNIFICANT_DELAYS`, `DETOUR`, `ADDITIONAL_SERVICE`, `MODIFIED_SERVICE`, `OTHER_EFFECT`, `UNKNOWN_EFFECT`, `STOP_MOVED`, `NO_EFFECT` or `ACCESSIBILITY_ISSUE` |
 | `header` | string | yes | 1 to 120 characters, the one-line notice |
@@ -376,7 +383,7 @@ An `alerts` record is a rider-facing notice. It changes nothing in the timeline.
 
 **Attached.** An attached alert has none of the common fields: it takes its window, profiles, services and periods from its record, and is on exactly when its record is on. A record has at most one attached alert. Without `routes` and `stops`, its informed entities come from its record (below).
 
-**Informed entities.** One `EntitySelector` per informed route, with `route_id` only, in `route_id` order. Then, for an attached alert whose record has a stretch (`between`, `stops`, or a detour's stops not served), one selector per route and stop in it, with `route_id` and `stop_id` (the platform's stop id for a line, such as `station/peak-hour/rail-r1`), in route then trip order of direction 0. An attached alert whose record is a cancellation with `stops` has no route-only selector unless it gives its own `routes` or `stops`: the route still runs, and a route-only selector would tell riders it does not. Its `NO_SERVICE` then means no service at those stops on those routes. A standalone alert's `stops` give one selector per stop with `stop_id` only, a platform per line serving the station, in `stop_id` order. Every id is one the schedule feed has.
+**Informed entities.** One `EntitySelector` per informed route, with `route_id` only, in `route_id` order. Then, for an attached alert whose record has a stretch (`between`, `stops`, or a detour's stops not served), one selector per route and stop in it, with `route_id` and `stop_id` (the platform's stop id for a line, such as `station/peak-hour/rail-r1`), in route then trip order of direction 0. An attached alert whose record is a cancellation with `stops` has no route-only selector unless it gives its own `routes` or `stops`: the route still runs, and a route-only selector would tell riders it does not. Its `NO_SERVICE` then means no service at those stops on those routes. A standalone alert's `stops` give one selector per stop with `stop_id` only, a platform per line serving the station, in `stop_id` order. An attached alert of a slowdown or wait, once built, informs every bus route that runs where its record applies, route-only ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)). Every id is one the schedule feed has.
 
 **Active periods.** An alert's **windows** are, for each service date `D` in its window whose service matches:
 
@@ -432,6 +439,8 @@ start = "2026-12-31"
 | Running-time delay | trip id, service date, stop sequence of the segment's first stop |
 | Cancellation | trip id, service date |
 | Detour | no draws |
+| Typical traffic, wait | trip id, service date, intersection id, pass ([traffic](traffic.md#the-draws)) |
+| Slowdown | trip id, service date, segment id, pass |
 | Service alert | no draws |
 
 ### Composition
@@ -442,7 +451,7 @@ When several factors apply to one trip on one service date, the framework applie
 2. **Trip status.** If any cancellation cancels the trip whole, the trip is cancelled and steps 3 to 6 do nothing for it. The other factors' draws for it are still what their keys say, but they change nothing.
 3. **Stops.** A stop skipped by any cancellation is skipped.
 4. **Path.** At most one detour applies (rule D13). If one does, the trip runs as its [modified trip](#detours) from here on: its stops not served are gone, its replacement stops are in, and its scheduled times are the modified ones. A stop skipped in step 3 stays skipped if it is still in the trip.
-5. **Running time.** Each segment's extra running time is the sum of every running-time delay's `e_i` on it. On a modified trip, a segment that is a segment of the original trip keeps that segment's `e_i`, and a segment that the detour made gets none: a delay on a segment that a detour replaces does nothing. The detour's own delay is in the modified schedule, not in `e_i`.
+5. **Running time.** For a bus trip under traffic, planned, a step **streets** comes first: each leg's traffic time `T_i`, from the typical day, slowdowns and waits, replaces its scheduled running time, so `e_i` starts at `T_i - r_i` ([traffic](traffic.md#composition)). Each segment's extra running time is the sum of every running-time delay's `e_i` on it. On a modified trip, a segment that is a segment of the original trip keeps that segment's `e_i`, and a segment that the detour made gets none: a delay on a segment that a detour replaces does nothing. The detour's own delay is in the modified schedule, not in `e_i`.
 6. **Dwell.** Each served intermediate stop's dwell deviation is the sum of every dwell factor's `δ_i`, drawn with the stop's original stop sequence. A skipped stop and a replacement stop have no dwell.
 7. **Lateness.** One rule turns the sums into the actual timeline (below).
 
@@ -472,11 +481,12 @@ With every `e_i = 0` this is the propagation of [dwell scatter](dwell-scatter.md
 | Cancellation | Whole trip: `schedule_relationship CANCELED`, no `stop_time_update`, listed until its scheduled last arrival. Skipped stops: those updates `SKIPPED` with no times, and the times after them without the skipped dwell | The vehicle is not in the feed from the end of the trip before a cancelled one until the pull-out of the next trip that runs. It passes a skipped stop and is never `STOPPED_AT` it | Nothing, unless attached | Unchanged |
 | Detour | A `TripModifications` and a `Shape` entity per direction, a `Stop` entity per temporary stop, and two updates per detoured trip: the modified trip by `modified_trip`, renumbered, with replacement stops and predictions at them, and the original trip with the stops not served `SKIPPED` and no replacement stop. Times from the `rejoin` stop on are later by `delay_s` | The vehicle keeps its trip's own descriptor and moves along the path between `leave` and `rejoin`, `IN_TRANSIT_TO` the `rejoin` stop, also at a temporary stop | Nothing, unless attached, and every detour has a `DETOUR` alert attached, whose text names its temporary stops | Unchanged |
 | Service alert | Nothing | Nothing | One entity, with cause, effect, informed entities, active periods and text | Unchanged |
+| Typical traffic, slowdown, wait (planned) | Delays from projected predictions, with expected speeds and waits ahead on the leg ([buses on streets](../feeds/gtfs-realtime.md#buses-on-streets)) | A bus runs at each piece's speed and stands at a stop line at speed 0, `IN_TRANSIT_TO` its next stop | Nothing, unless an alert is attached | Unchanged by records. The typical day writes the bus timetable as world data ([traffic](traffic.md#which-times-are-the-truth)) |
 
 The rules shared by all kinds:
 
 - **TripUpdates** keeps its window: every trip whose vehicle has not finished it and whose scheduled first departure is no more than 3,600 s after `t` ([under a factor](../feeds/gtfs-realtime.md#under-a-factor)). A cancelled trip is listed while `t` is before its scheduled last arrival.
-- **Predictions project, never prophesy** ([dwell-scatter.md](dwell-scatter.md#predictions)). The predicted delay `P` is the lateness the vehicle has now, carried forward with scheduled dwells and running times, and through layovers to the block's next trips (`P_j = max(0, P_(j-1) - g_j)`). One addition for running time: **in transit** from stop `k` to `k+1`, `P = α_(k+1) = L_k + e_k`. The vehicle is already crawling on that segment and its speed says so, so its arrival at the next stop is exact. Extra running time on segments it has not reached is not predicted.
+- **Predictions project, never prophesy** ([dwell-scatter.md](dwell-scatter.md#predictions)). The predicted delay `P` is the lateness the vehicle has now, carried forward with scheduled dwells and running times, and through layovers to the block's next trips (`P_j = max(0, P_(j-1) - g_j)`). One addition for running time: **in transit** from stop `k` to `k+1`, `P = α_(k+1) = L_k + e_k`. The vehicle is already crawling on that segment and its speed says so, so its arrival at the next stop is exact. Extra running time on segments it has not reached is not predicted. Under traffic, planned, a bus in transit is predicted with expected speeds and waits for the rest of its leg instead, because it cannot know its next red ([buses on streets](../feeds/gtfs-realtime.md#buses-on-streets)).
 - **VehiclePositions** reads the actual timeline ([under a factor](../feeds/gtfs-realtime.md#under-a-factor)): between `D_k` and `A_(k+1)` the vehicle moves along the shape at constant speed `(s_(k+1) - s_k) / (A_(k+1) - D_k)`. So a vehicle is where its trip update says it is: in transit to the stop of its first update, which is predicted to the second.
 - **Vehicles not in service are excluded** from VehiclePositions, as today: the model keeps them, the output drops them.
 - **The Schedule feed** is the same under every profile. A disruption record changes no trip, stop time or shape. Its file is under `world/`, so the schedule's `feed_version`, a digest of every world file ([feed_info.txt](../feeds/gtfs-schedule.md#feed_infotxt)), changes when a record is added, and nothing else in the zip does. Anything that changes the timetable itself is a world change, not a factor.
@@ -494,7 +504,7 @@ The rules shared by all kinds:
 | D5 | Every name in `routes`, `services`, `periods` and `stops` names an existing record, with no repeats. |
 | D6 | `between` names two different stations or stops, each served once by every listed route (so not a loop's first and last stop). A cancellation's `stops` are each served once by every listed route and are none of its first or last stops. A loop takes no `direction` 1. |
 | D7 | `low_s` is not more than `high_s`. |
-| D8 | An alert's `attach` names an existing `delays`, `cancellations` or `detours` record, and no record has two alerts. An attached alert has none of `name`, `added`, `start`, `end`, `profiles`, `services` and `periods`. A standalone alert has `name`, `added` and `profiles`, and at least one route or stop. Every detour has an attached alert, with effect `DETOUR`. |
+| D8 | An alert's `attach` names an existing `delays`, `cancellations` or `detours` record (or, once built, `slowdowns` or `waits`), and no record has two alerts. An attached alert has none of `name`, `added`, `start`, `end`, `profiles`, `services` and `periods`. A standalone alert has `name`, `added` and `profiles`, and at least one route or stop. Every detour has an attached alert, with effect `DETOUR`. |
 | D9 | A detour's `route` is a bus route. Its `leave` and `rejoin` are stops of it: `leave` is served, and is not its last stop, and `rejoin` is served after it with at least one stop between. A loop takes no `direction` 1. A detour with `replacements` has a `direction`. |
 | D10 | A detour's `path` has at least two points, no two consecutive points the same, every coordinate within -0.1 to 0.1 with at most 5 decimals, and no point more than 2 m off land. It starts within 3 m of the `leave` stop and ends within 3 m of the `rejoin` stop. |
 | D11 | A detour's `path` runs along streets: no more than 1 m of it in all is farther than 10 m from every `road` of the base map. |
@@ -502,12 +512,15 @@ The rules shared by all kinds:
 | D13 | No two detours on one route can apply on the same service date to the same direction: their date windows do not overlap, or their directions differ. |
 | D14 | A temporary stop has a `temporary` slug in the factor name grammar, unique within its record, a `name` of 1 to 100 characters, and `lat` and `lon` within -0.1 to 0.1 with at most 5 decimals. It is no more than 2 m off land, within 3 m of the path, within 10 m of a `road` of the base map, and more than 3 m from every bus stop of the world. An existing replacement stop has no `name`, `lat` or `lon`. |
 | D15 | The attached alert of a detour with temporary stops has each temporary stop's `name`, word for word, in its `description`. |
+| D16 | Every edge of a detour's `path` lies within 2 m of one `road` of the base map along its whole length, so the path can be matched to [street segments](../world/streets.md#matching-a-path-to-the-streets). It is stricter than D11, which stays. |
+| D17 | A slowdown or wait has exactly one of its place fields, and its `low_` is not above its `high_`. Planned with [traffic](traffic.md#validation). |
+| D18 | A slowdown or wait matches at least one segment or intersection that a bus route pattern or a detour path uses. Planned with [traffic](traffic.md#validation). |
 
 The sheet schemas check types, required fields, ranges and the cause and effect names (R3).
 
 ### What the map viewer needs
 
-Nothing for running-time delays: vehicles already move on the feeds' timeline. The viewer reads the trip updates and alerts feeds like any other client ([map viewer, disruptions](../screens/map-viewer.md#disruptions)):
+Nothing for running-time delays, slowdowns or waits: vehicles already move on the feeds' timeline. The viewer reads the trip updates and alerts feeds like any other client ([map viewer, disruptions](../screens/map-viewer.md#disruptions)):
 
 - an alerts list from `/gtfs-rt/alerts`, filtered by the viewer's clock, with what each alert informs highlighted on request,
 - cancelled trips counted per route in that list, never drawn, and skipped stops named on the vehicle's card,

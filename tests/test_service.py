@@ -19,7 +19,7 @@ from google.transit import gtfs_realtime_pb2 as rt
 from starlette.testclient import TestClient
 
 from conftest import REPO
-from null_island import gtfs, profiles, realtime, service, world
+from null_island import geojson, gtfs, profiles, realtime, service, streets, world
 
 AT = "2027-03-01T07:30:00Z"
 AT_S = calendar.timegm((2027, 3, 1, 7, 30, 0))
@@ -78,6 +78,7 @@ def test_every_endpoint(client):
         "/gtfs-rt/alerts": "application/x-protobuf",
         "/world/map.geojson": "application/geo+json",
         "/world/alignments.geojson": "application/geo+json",
+        "/world/streets.geojson": "application/geo+json",
         "/version": "application/json",
         "/healthz": "text/plain",
     }
@@ -103,6 +104,10 @@ def test_files_are_the_build_byte_for_byte(client):
         assert f.content == (REPO / "world" / name).read_bytes()
         assert f.headers["etag"] == f'"{version}"'
         assert f.headers["cache-control"] == "public, max-age=300"
+    f = client.get("/world/streets.geojson")
+    assert f.content == streets.build(w).geojson().encode()
+    assert f.headers["etag"] == f'"{version}"' and f.headers["cache-control"] == "public, max-age=300"
+    assert f.content.decode() == geojson.dumps(json.loads(f.content)["features"])   # canonical form
     assert r.headers["etag"] == f'"{version}"' and r.headers["cache-control"] == "public, max-age=300"
 
 
@@ -195,7 +200,7 @@ def test_every_profiled_path_under_the_prefix(client):
 
 
 def test_files_under_the_prefix_are_the_same(client):
-    for path in ("/gtfs/schedule.zip", "/world/map.geojson", "/world/alignments.geojson"):
+    for path in ("/gtfs/schedule.zip", "/world/map.geojson", "/world/alignments.geojson", "/world/streets.geojson"):
         plain, prefixed = client.get(path), client.get("/p/baseline" + path)
         assert prefixed.status_code == 200 and prefixed.content == plain.content, path
         for h in ("etag", "cache-control", "content-type"):

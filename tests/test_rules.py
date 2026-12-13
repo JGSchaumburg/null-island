@@ -7,11 +7,16 @@ from conftest import ALIGNMENTS, MAP
 from null_island import validate
 
 BREAKS = {}
+# Rules a break also fires because one rule implies another (specs/world/validation.md): a stop off every road is
+# off its alignment (T4 and N4), a bus alignment off land is off the streets (N2 and T3), and a detour path far from
+# every road is not along one (D11 and D16).
+ALSO = {}
 
 
-def breaks(code):
+def breaks(code, also=()):
     def register(fn):
         BREAKS.setdefault(code, []).append(fn)
+        ALSO[fn] = set(also)
         return fn
     return register
 
@@ -247,7 +252,7 @@ def station_over_water(w):
                    {"line": "rail-r2", "sequence": after["sequence"] - 5, "station": "sound-view"})
 
 
-@breaks("N2")
+@breaks("N2", also=("T3",))      # a bus alignment in the sea is off the streets too
 def alignment_spike_into_the_sea(w):
     def spike(f):
         c = f["geometry"]["coordinates"]
@@ -314,6 +319,55 @@ def route_without_alignment(w):
 def run_time_on_last_stop(w):
     rel, _ = w.records("world/transit/route-stops/bus-2")[-1]
     w.edit_record(rel, lambda r: r.update(run_time_s=60))
+
+
+# ---------------------------------------------------------------- Streets
+
+
+@breaks("T1")
+def two_roads_share_a_stretch(w):
+    # A second feature on the middle of North 3rd Street, the overlap the 4th Street ring had.
+    w.add_feature(MAP, {"type": "Feature", "id": "road/north-3rd-street-east", "properties": {
+        "highway": "secondary", "id": "road/north-3rd-street-east", "name": "North 3rd Street"},
+        "geometry": {"type": "LineString", "coordinates": [[0, 0.00539], [0.00359, 0.00539]]}})
+
+
+@breaks("T1")
+def a_ring_feature_back(w):
+    w.add_feature(MAP, {"type": "Feature", "id": "road/west-4th-avenue", "properties": {
+        "highway": "secondary", "id": "road/west-4th-avenue", "name": "West 4th Avenue"},
+        "geometry": {"type": "LineString", "coordinates": [[-0.00719, -0.00719], [-0.00719, 0.00054], [-0.00719, 0.00719]]}})
+
+
+@breaks("T2")
+def road_slug_with_a_double_hyphen(w):
+    def rename(f):
+        f["id"] = f["properties"]["id"] = "road/epsilon--loop-road"
+    w.edit_feature(MAP, "road/epsilon-loop-road", rename)
+
+
+@breaks("T2")
+def road_slug_of_digits(w):
+    def rename(f):
+        f["id"] = f["properties"]["id"] = "road/2"
+    w.edit_feature(MAP, "road/epsilon-loop-road", rename)
+
+
+@breaks("T3")
+def bus_alignment_jogs_off_the_street(w):
+    # Route 7 steps 6 m north of North 4th Street for 11 m, between two stops.
+    def jog(f):
+        c = f["geometry"]["coordinates"]
+        i = c.index([0.00054, 0.00719])
+        f["geometry"]["coordinates"] = c[:i + 1] + [[-0.003, 0.00719], [-0.003, 0.00724], [-0.0031, 0.00724],
+                                                      [-0.0031, 0.00719]] + c[i + 1:]
+    w.edit_feature(ALIGNMENTS, "route/bus-7", jog)
+
+
+@breaks("T4", also=("N4",))
+def bus_stop_off_its_street(w):
+    # West Equator Station 7 m west of West 4th Avenue: off the street, and so off its alignment.
+    w.edit_record("world/transit/stops/bus-0086.toml", lambda r: r.update(lon=r5(r["lon"] - 0.00006)))
 
 
 # ---------------------------------------------------------------- Service
@@ -406,7 +460,7 @@ def detour_path_with_six_decimals(w):
     w.edit_record(DETOUR, lambda r: r["path"].__setitem__(3, [0.01078, 0.003591]))
 
 
-@breaks("D11")
+@breaks("D11", also=("D16",))    # a path 10 m from every road is not on one
 def detour_path_across_the_blocks(w):
     w.edit_record(DETOUR, lambda r: r.update(path=[[0.00719, -0.00719], [0.01078, 0], [0.00719, 0.00719]]))
 
@@ -434,6 +488,15 @@ def temporary_stop_off_the_path(w):
     w.edit_record(TEMP_DETOUR, lambda r: r["replacements"][0].update(lon=-0.00928))     # 33 m west of West 5th
 
 
+@breaks("D16")
+def detour_path_beside_the_street(w):
+    # East 6th Avenue, 6 m east of it: within D11's 10 m, but not on the street.
+    def move(r):
+        r["path"][2] = [0.01083, -0.00359]
+        r["path"][3] = [0.01083, 0.00359]
+    w.edit_record("world/disruptions/detours/bus-7-east-4th-closure.toml", move)
+
+
 @breaks("D15")
 def temporary_stop_not_in_the_alert(w):
     w.edit_record("world/disruptions/alerts/bus-7-west-4th-closure-alert.toml",
@@ -447,9 +510,9 @@ CASES = [(code, fn) for code, fns in BREAKS.items() for fn in fns]
 def test_rule_fires_alone(w, code, brk):
     brk(w)
     problems = w.problems()
-    assert {p.code for p in problems} == {code}, "\n".join(map(str, problems))
+    assert {p.code for p in problems} == {code} | ALSO[brk], "\n".join(map(str, problems))
 
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 54
+    assert len(validate.RULES) == 59
