@@ -6,8 +6,8 @@ Null Island is a made-up island city at latitude 0, longitude 0. Its transit age
 
 ## Where things live
 
-- `world/`: the island. `map.geojson` and `alignments.geojson`, plus gitsheets records under `transit/` and `service/`, declared in `.gitsheets/`.
-- `src/null_island/`: the package and the `null-island` command (`cli.py`). `world.py` and `validate.py` read and check the world, `geojson.py` writes canonical GeoJSON, `schedule.py` and `gtfs.py` build the schedule, `realtime.py` computes vehicle state and the feeds, `service.py` is the HTTP service, `profiles.py` holds named profiles and the factor registry, `keyed_random.py` makes every random draw, `dwell_scatter.py` is the first factor.
+- `world/`: the island. `map.geojson` and `alignments.geojson`, plus gitsheets records under `transit/`, `service/` and `disruptions/` (running-time delays and alerts, picked by profiles), declared in `.gitsheets/`.
+- `src/null_island/`: the package and the `null-island` command (`cli.py`). `world.py` and `validate.py` read and check the world, `geojson.py` writes canonical GeoJSON, `schedule.py` and `gtfs.py` build the schedule, `realtime.py` computes vehicle state and the feeds, `service.py` is the HTTP service, `profiles.py` holds named profiles and the factor registry, `keyed_random.py` makes every random draw, `disruptions.py` reads disruption records and computes alerts, `running_time.py` is the running-time delay, `dwell_scatter.py` is the first rule factor.
 - `src/null_island/viewer/`: the map viewer page and script (`static/`), its pinned third-party manifest (`vendor.json`) and the provisional buildings.
 - `tools/`: `check_links.py` (Markdown links), `factor_stats.py` (a day's lateness by mode), `gtfs-validator/` (the pinned validator and its gate), `image/check.py` (every endpoint of a running service), `viewer/screenshots.py`, `world/city_hall.py`, `sketch/` (old sketch images).
 - `tests/`: pytest, offline. `test_frozen_history.py` pins past feed bytes.
@@ -62,9 +62,10 @@ CI also checks every record with the gitsheets command line, builds the zip twic
 - **Every random draw goes through `keyed_random`**, keyed by what it is about. Never `random`, `numpy.random` or the wall clock, so any moment replays on any machine. ([keyed randomness](../specs/behaviors/determinism.md#randomness-is-keyed-never-sequential))
 - **Any moment is computable without replay, and the service keeps no state.** Replicas must agree and any request must be fast. ([purity](../specs/behaviors/determinism.md#what-purity-means-here))
 - **A factor never changes the schedule feed.** Disruption shows only in realtime; the timetable is the promise. ([gtfs-realtime](../specs/feeds/gtfs-realtime.md#rule))
+- **A disruption record starts no earlier than its `added` date, the day it merges, and a started record is only ever given an `end`.** No corrections to the past. ([the frozen-history guard](../specs/behaviors/disruption.md#the-frozen-history-guard))
 - **Every realtime id exists in the schedule**, so any consumer can join the two.
 - **Out-of-service vehicles are filtered at the output; the model keeps them**, because later operational feeds report them. ([vehicles in service](../specs/feeds/gtfs-realtime.md#vehicles-in-service))
-- **World files change only through their tools** ([World files](#world-files)), so a change is a reviewable one-line diff.
+- **World files change only through their tools** ([World files](#world-files)), so a change is a reviewable one-line diff. Disruption records are world files too.
 - **Third-party code is pinned by hash, actions by full commit SHA**, so builds are reproducible and nothing changes under us.
 - **Nothing private.** The repo is public: no private host, cluster name or credential, and no other private detail. The project's public address, `https://www.ridesimta.org`, is fine. ([container and hosting](../specs/architecture.md#container-and-hosting))
 
@@ -81,7 +82,7 @@ Invoke the matching skill before you start that kind of work. Each lives in `.ag
 
 - **specops** (`.agents/skills/specops/`): spec-driven development and the plans protocol. Triggers: any spec, plan or build, starting a feature, closing out a plan. Use it instead of built-in plan mode.
 - **gitsheets** (`.agents/skills/gitsheets/`): the git-backed record store and its command lines. Triggers: reading or writing any record under `world/transit/` or `world/service/`, or a `.gitsheets/` config.
-- **null-island-factors** (`.agents/skills/null-island-factors/`): building and reviewing disruption factors and named profiles with a transit analyst. Triggers: any factor or profile work, including requests that never say "factor": delays, bunching, breakdowns, "make it more realistic", tuning `realistic`.
+- **null-island-factors** (`.agents/skills/null-island-factors/`): building and reviewing disruption factors, disruption records (slow zones, congestion, alerts) and named profiles with a transit analyst. Triggers: any factor or profile work, including requests that never say "factor": delays, slow zones, alerts, bunching, breakdowns, "make it more realistic", tuning `realistic`.
 
 A new skill added to `.agents/skills/` is added to this list in the same pull request.
 
@@ -102,7 +103,7 @@ Transit analysts open this repo to design factors. Lead with the point. Use tran
 
 These change; check the specs before you promise anything.
 
-- A factor can only add or remove dwell at stops. Running time, early running, skipped stops, cancellations, detours and vehicles affecting each other need framework work first.
-- The Alerts feed is always empty.
+- Factors can add or remove dwell at stops (dwell scatter), add running time on chosen segments and hours (`delays` records) and post rider alerts (`alerts` records). Early running, skipped stops, cancellations, detours and vehicles affecting each other are specified in the [disruption framework](../specs/behaviors/disruption.md) or not yet, and are not built.
+- The Alerts feed is empty under `baseline`. Under `realistic` it holds the R1 slow zone alert from service date 2026-12-14 to 2027-02-01.
 - Buildings are generated placeholders, except Null Island City Hall.
 - Viewer performance is measured on two devices only, with the motion prototype ([performance target](../specs/screens/map-viewer.md#performance-target)).

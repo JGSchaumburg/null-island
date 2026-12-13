@@ -8,7 +8,7 @@ The validator is the `null-island validate` command ([architecture.md](../archit
 
 ## Applies To
 
-`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/` and `world/service/`.
+`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/`, `world/service/` and `world/disruptions/`.
 
 ## Details
 
@@ -30,7 +30,7 @@ Each rule has a stable code so reports and tests can name it.
 
 | Code | Rule |
 |---|---|
-| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets) and [service.md](service.md#sheets) exists and gitsheets opens it: it parses, gives `root`, `path` and `schema`, the path template and the schema compile, and every field the template uses is required by the schema. |
+| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets), [service.md](service.md#sheets) and [disruption.md](../behaviors/disruption.md#the-record-sheets) (the built sheets) exists and gitsheets opens it: it parses, gives `root`, `path` and `schema`, the path template and the schema compile, and every field the template uses is required by the schema. |
 | R2 | Every record file is canonical: gitsheets serializes the parsed record to the same bytes. |
 | R3 | Every record passes its sheet's schema. |
 | R4 | Every record sits at the path its sheet's template renders from it. |
@@ -76,6 +76,21 @@ Each rule has a stable code so reports and tests can name it.
 | S3 | Periods do not overlap, and each starts before it ends. |
 | S4 | Services cover each weekday exactly once, and each `start_date` is on or before its `end_date`. |
 | S5 | There is one `modes` record for each of `subway`, `rail` and `bus`, with the `route_type` given in [service.md](service.md#fields). |
+
+### Disruptions
+
+The rules D1 to D8 of the [disruption framework](../behaviors/disruption.md#validation), for every record under `world/disruptions/`:
+
+| Code | Rule |
+|---|---|
+| D1 | Every record id is a factor name, unique across the disruption sheets, and not a named profile or rule factor. |
+| D2 | `added`, `start` and `end` are real dates. |
+| D3 | `start` is not before `added`, and `end` is after the start. |
+| D4 | `profiles` names named profiles other than `baseline`, once each. |
+| D5 | `routes`, `services`, `periods` and `stops` name existing records, once each. |
+| D6 | `between` names two different stops served once by every listed route, and a loop takes no direction 1. |
+| D7 | `low_s` is not more than `high_s`. |
+| D8 | Alerts are attached to an existing record, at most one per record, with no fields of their own window, or stand alone with a window, profiles and an informed entity. |
 
 ### Not rules
 

@@ -23,9 +23,18 @@ def test_realistic_against_baseline(capsys):
         base = got[(mode, "baseline")]
         assert base[4:7] == ["0 s", "0 s", "0 s"] and base[7] == "100%", "baseline runs exactly on schedule"
         assert got[(mode, "realistic")][2:4] == base[2:4], "the same trips and stop events"
-    # The envelope in specs/behaviors/dwell-scatter.md#expected-envelope, seed 0.
-    assert got[("bus", "realistic")][4:8] == ["44 s", "119 s", "215 s", "72%"]
+    # On 2027-03-01 realistic is dwell scatter and the route 7 afternoon congestion
+    # (specs/behaviors/disruption.md): a second more on the bus mean, rail and subway unchanged.
+    assert got[("bus", "realistic")][4:8] == ["45 s", "121 s", "215 s", "71%"]
     assert got[("subway", "realistic")][4:8] == ["11 s", "30 s", "48 s", "100%"]
+
+
+def test_dwell_scatter_alone(capsys):
+    assert factor_stats.main(["--root", str(REPO), "--profile", "dwell-scatter"]) == 0
+    got = rows(capsys.readouterr().out)
+    # The envelope in specs/behaviors/dwell-scatter.md#expected-envelope, seed 0.
+    assert got[("bus", "dwell-scatter")][4:8] == ["44 s", "119 s", "215 s", "72%"]
+    assert got[("subway", "dwell-scatter")][4:8] == ["11 s", "30 s", "48 s", "100%"]
 
 
 def test_a_factor_may_add_columns(monkeypatch):

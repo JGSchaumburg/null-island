@@ -13,6 +13,8 @@ in two groups:
   to FROZEN, under the day it moves, once its moment has passed.
 
 Moments before 2026-12-13, when realistic's dwell scatter starts, give the baseline's bytes under realistic.
+Its disruption records (the R1 slow zone with its alert, and route 7's afternoon congestion) start on
+2026-12-14 (specs/behaviors/disruption.md#the-frozen-history-guard).
 """
 import calendar
 import datetime
@@ -35,9 +37,18 @@ FROZEN = {
         ("realistic", "2026-12-12T23:30:00Z", "vehicle-positions"): "7fd78d382e9de5687bb0a52d826828c3ab20e9e9ecfd1ce01dba307312d9904c",
         ("realistic", "2026-12-12T23:30:00Z", "trip-updates"): "2b56c61ca74cb2fac791c462b364057712fd34e83e481fa4d7d654769d16cbae",
     },
+    # Pinned with the disruption framework: a weekday afternoon peak before any record starts, with Alerts.
+    "2026-12-13": {
+        ("baseline", "2026-12-11T17:00:00Z", "vehicle-positions"): "53d930a737f4b962357a8679367006078a4b431b67248baa5bf750444a34e0db",
+        ("baseline", "2026-12-11T17:00:00Z", "trip-updates"): "2bc0d95a6567df6df07afae0b2b5a7f0c8526954b42606b81d44c58e81089610",
+        ("baseline", "2026-12-11T17:00:00Z", "alerts"): "fa5a3aa011dee403fe6c09dfc29f788894f6b02432a66d09fa80c3da597e3c87",
+        ("realistic", "2026-12-11T17:00:00Z", "vehicle-positions"): "53d930a737f4b962357a8679367006078a4b431b67248baa5bf750444a34e0db",
+        ("realistic", "2026-12-11T17:00:00Z", "trip-updates"): "2bc0d95a6567df6df07afae0b2b5a7f0c8526954b42606b81d44c58e81089610",
+        ("realistic", "2026-12-11T17:00:00Z", "alerts"): "fa5a3aa011dee403fe6c09dfc29f788894f6b02432a66d09fa80c3da597e3c87",
+    },
 }
 
-# (profile, moment, feed): digest, for moments after the day they were pinned (2026-12-12).
+# (profile, moment, feed): digest, for moments after the day they were pinned (2026-12-12 unless noted).
 FORECAST = {
     ("baseline", "2026-12-13T08:00:00Z", "vehicle-positions"): "33eb1530e34412e42f4a79f22428c2ce1a90d3454f18ecba4e9df290fd1399d8",
     ("baseline", "2026-12-13T08:00:00Z", "trip-updates"): "7284bf49b4aea6c5b08aa346c0a49af2b6cd0fed1ba9a17788b77534b4baea25",
@@ -47,6 +58,20 @@ FORECAST = {
     ("realistic", "2026-12-13T08:00:00Z", "trip-updates"): "6eb03b660e99438b2b1be2a3bbeccd58ec6d84465e986c4b356e9fe996317f8e",
     ("realistic", "2027-03-01T08:00:00Z", "vehicle-positions"): "0b484146ff483f7cabeacd589da4b0d830716643b1ab4328f779b2a6a850ed1c",
     ("realistic", "2027-03-01T08:00:00Z", "trip-updates"): "94ce9449d08486c5ce0b2c8de0e7f5a215657a7a4a9530759690b34a632447ba",
+    # Pinned on 2026-12-13: the first weekday peaks of realistic's disruption records (the R1 slow zone and
+    # its alert, and route 7's afternoon congestion), and the baseline at the same moments.
+    ("baseline", "2026-12-14T08:00:00Z", "vehicle-positions"): "081a6f2128f39b79037eb4ded94e650496b6e24ed8df6dfb78510e00b56b2381",
+    ("baseline", "2026-12-14T08:00:00Z", "trip-updates"): "8800592ecd14dcd33d4c2494dfa0cb0a4ffb671f96b0e90a95683d3ce02cfba7",
+    ("baseline", "2026-12-14T08:00:00Z", "alerts"): "c4003a62fa14ea2f94ce2f0e0c6ee67a488e941719a6dfb833f07a2cac3e1ef0",
+    ("baseline", "2026-12-14T17:00:00Z", "vehicle-positions"): "9358b4cefc9d837ea9d27cc6954ec3c614399a80ce59aaf45d73957ad7c3f4ca",
+    ("baseline", "2026-12-14T17:00:00Z", "trip-updates"): "b4cb9c394c23ee897c929cae7d48a0d82b636dcb4043719cf4704e8d3a3a26f8",
+    ("baseline", "2026-12-14T17:00:00Z", "alerts"): "bf39a41817e4a5a39ef0c7b947dd947aba696855aa95041929fadcb23797c07b",
+    ("realistic", "2026-12-14T08:00:00Z", "vehicle-positions"): "1f0707936b90d1764e213d76d29a389300c4bea8b37041a029363bb3457c0b13",
+    ("realistic", "2026-12-14T08:00:00Z", "trip-updates"): "3ae0ba04ab20ae4c23feb398e5921a38e6cca8c89b20bec07c6b116e0d7c80b5",
+    ("realistic", "2026-12-14T08:00:00Z", "alerts"): "3844c5956ec6ab7ceaea7abefd9c68045580960037b9dccb980b4402429bbf7a",
+    ("realistic", "2026-12-14T17:00:00Z", "vehicle-positions"): "52c9fe651a6643e306747260feed15d53721ff41d0fe34f414a549f8cd71905f",
+    ("realistic", "2026-12-14T17:00:00Z", "trip-updates"): "2448abc2b3be601ce93adb90cd9a0941722874085098a01a0c2a89c518edb074",
+    ("realistic", "2026-12-14T17:00:00Z", "alerts"): "5700a455649f6f048c25d147cb8dcb969e0112bcf67b759b7a6272fd3e36c6c2",
 }
 
 PINS = {key: digest for pins in FROZEN.values() for key, digest in pins.items()} | FORECAST
@@ -91,3 +116,35 @@ def test_before_the_start_realistic_is_the_baseline():
             assert pinned == PINS[("baseline", iso, name)]
         if profile == "realistic" and iso >= "2026-12-13":
             assert pinned != PINS[("baseline", iso, name)]
+
+
+def guard(d):
+    """The frozen pins a world's disruption records reach without having been part of them
+    (specs/behaviors/disruption.md#the-frozen-history-guard): every record in a pinned profile that starts on
+    or before a frozen moment's day must have been added on or before the day that moment was pinned."""
+    records = [*d.delays.values(), *(a for a in d.alerts.values() if a.attach is None)]
+    out = []
+    for pinned_on, pins in FROZEN.items():
+        for profile, iso, _ in pins:
+            for r in records:
+                if profile in r.window.profiles and r.window.start <= iso[:10] and not r.added <= pinned_on:
+                    out.append(f"{r.id} starts on {r.window.start} and reaches the frozen moment {iso} of {profile}, "
+                               f"pinned on {pinned_on}, before it was added on {r.added}")
+    return out
+
+
+def test_no_record_reaches_a_frozen_pin_it_was_not_part_of(model):
+    assert guard(model.disruptions) == []
+    d = model.disruptions
+    for r in [*d.delays.values(), *(a for a in d.alerts.values() if a.attach is None)]:
+        assert r.window.start >= r.added, f"{r.id} starts before it was added"
+
+
+def test_the_guard_refuses_a_back_dated_record(w):
+    # Added today, starting a week ago: rule D3 refuses it, and so does the guard, whatever added says.
+    w.edit_record("world/disruptions/delays/r1-slow-zone.toml", lambda r: r.update(start="2026-12-07"))
+    assert "D3" in w.codes()
+    w.edit_record("world/disruptions/delays/r1-slow-zone.toml", lambda r: r.update(added="2026-12-14", start="2026-12-14"))
+    assert guard(schedule.build(world.load(w.root)).disruptions) == []
+    w.edit_record("world/disruptions/delays/r1-slow-zone.toml", lambda r: r.update(added="2026-12-13", start="2026-12-07"))
+    assert guard(schedule.build(world.load(w.root)).disruptions)

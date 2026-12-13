@@ -1,0 +1,6 @@
+attach = "r1-slow-zone"
+cause = "MAINTENANCE"
+description = "Track work through January. On weekdays from 7:00 to 9:30 and from 15:30 to 18:30, trains run slowly between Transfer Hill and Peak Hour. Allow up to 2 extra minutes."
+effect = "SIGNIFICANT_DELAYS"
+header = "Headway Line: slow zone between Transfer Hill and Peak Hour in the weekday peaks"
+id = "r1-slow-zone-alert"

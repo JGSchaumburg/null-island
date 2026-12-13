@@ -6,8 +6,9 @@ own spec (specs/behaviors/dwell-scatter.md). The state is a pure function of the
 here reads the clock, does I/O or keeps state between calls: the same inputs give the same bytes, in any
 order, on any machine.
 
-A factor changes how long vehicles dwell. Model.runs walks a block's trips on a service date and gives
-each one as it actually runs (Run); the vehicle and the predictions at `t` are read from those runs.
+Factors change how long vehicles dwell and how long they take between stops (specs/behaviors/disruption.md).
+Model.runs walks a block's trips on a service date and gives each one as it actually runs (Run); the vehicle
+and the predictions at `t` are read from those runs. Alerts are read from the records alone.
 
     from null_island import realtime, schedule, world
     model = realtime.Model(schedule.build(world.load()))
@@ -122,17 +123,32 @@ class Prediction:
 
 
 class Perturbation:
-    """The factors of a profile, ready to apply to trips: their dated entries, summed dwell deviations
-    and bounds. An entry applies to a trip when the trip's service date is in its [start, end)."""
+    """The factors of a profile, ready to apply to trips (specs/behaviors/disruption.md#composition).
 
-    def __init__(self, profile, seed, registry=None):
+    parts holds one (entry, impl, settings, seed) per factor: each rule factor's dated entry, and each
+    disruption record the profile picks, as an entry with the record's effective window. An impl may change
+    dwell (extra and cap, per stop) or running time (running and bound, per segment). A part applies to a
+    trip when the trip's service date is in its entry's [start, end); the impl checks the rest."""
+
+    def __init__(self, profile, seed, registry=None, records=None):
         registry = profiles.FACTORS if registry is None else registry
         self.parts = []
+        picked = records.picked(profile, profiles.NAMED) if records is not None else {}
         for e in profile.entries:
+            if e.factor in picked:
+                continue                         # a record, added below with its own window
             factor = registry.get(e.factor)
             if factor is None or factor.impl is None:
                 raise NotImplementedError(f"the factor {e.factor} is not built")
             self.parts.append((e, factor.impl, dict(e.settings), profile.factor_seed(e.factor, seed)))
+        for rid in sorted(picked, key=str.encode):
+            rec = records.delays.get(rid)
+            if rec is None:
+                continue                         # an alert: no part of the timeline
+            own = picked[rid]
+            self.parts.append((profiles.Entry(rid, (), rec.start, rec.end), records.impls[rid], {},
+                               seed if own is None else own))
+        self.picked = frozenset(picked)
         self._active = {}
         self._bounds = {}
 
@@ -149,13 +165,30 @@ class Perturbation:
         out = [0] * len(x.arr)
         for k in active:
             _, impl, settings, seed = self.parts[k]
-            for i, e in enumerate(impl.extra(x, date, seed, settings)):
-                out[i] += e
+            if hasattr(impl, "extra"):
+                for i, e in enumerate(impl.extra(x, date, seed, settings)):
+                    out[i] += e
+        return out
+
+    def running(self, x, date, active):
+        """Seconds added to each segment's running time by the active factors together, n - 1 of them."""
+        out = [0] * (len(x.arr) - 1)
+        for k in active:
+            _, impl, _, seed = self.parts[k]
+            if hasattr(impl, "running"):
+                for i, e in enumerate(impl.running(x, date, seed)):
+                    out[i] += e
         return out
 
     def cap(self, x, active):
         """The most the active factors together add to any one dwell of the trip."""
-        return sum(self.parts[k][1].cap(x, self.parts[k][2]) for k in active)
+        return sum(self.parts[k][1].cap(x, self.parts[k][2]) for k in active if hasattr(self.parts[k][1], "cap"))
+
+    def bound(self, x, active):
+        """The most the active factors together add to the trip's lateness: dwell caps at every intermediate
+        stop, and every running-time bound."""
+        return self.cap(x, active) * (len(x.arr) - 2) + sum(
+            self.parts[k][1].bound(x) for k in active if hasattr(self.parts[k][1], "bound"))
 
     def bounds(self, model, block, active):
         """(bound, resets) for a block under the active parts, every draw taken at its cap.
@@ -172,7 +205,7 @@ class Perturbation:
                 carry = 0 if prev is None else max(0, b - (x.dep[0] - prev.arr[-1]))
                 if carry == 0:
                     resets.append(k)
-                b = carry + self.cap(x, active) * (len(x.arr) - 2)
+                b = carry + self.bound(x, active)
                 prev = x
             got = self._bounds[(block.block_id, active)] = (b, tuple(resets))
         return got
@@ -183,6 +216,7 @@ class State:
     t: int
     vehicles: tuple       # Vehicle of every block between its pull-out and its last arrival, any activity, by id
     trips: tuple          # Prediction, sorted by entity id
+    alerts: tuple = ()    # (disruptions.AlertRecord, [(start, end or None), ...]) in force or coming, by id
 
 
 def _published(d):
@@ -197,6 +231,11 @@ class Model:
         self.schedule = s
         routes = {r.route_id: r for r in s.routes}
         self.services = s.services
+        self.disruptions = s.disruptions  # disruptions.Disruptions, or None
+        # The factors a profile string may name: the rule factors and the disruption records.
+        self.factors = dict(profiles.FACTORS)
+        for name in (s.disruptions.factor_names() if s.disruptions is not None else ()):
+            self.factors[name] = profiles.Factor(name)
         self.first_day = min(datetime.date.fromisoformat(r["start_date"]).toordinal() for r in s.services)
         self.last_day = max(datetime.date.fromisoformat(r["end_date"]).toordinal() for r in s.services)
 
@@ -265,11 +304,11 @@ class Model:
         profile is a profiles.Profile or a profile string; seed defaults to the profile's pinned seed.
         A profile with no factors makes no draws and ignores the seed."""
         if isinstance(profile, str):
-            profile = profiles.parse(profile)
+            profile = profiles.parse(profile, self.factors)
         if t % STEP:
             raise ValueError(f"t={t} is not a multiple of the update step")
         seed = profile.pinned_seed if seed is None else seed
-        perturb = Perturbation(profile, seed) if profile.entries else None
+        perturb = self.perturbation(profile, seed)
         back = None
         if perturb is not None:
             # Late vehicles can still be on the road after the schedule's last arrival.
@@ -291,15 +330,25 @@ class Model:
                 preds.extend(ps)
         vehicles.sort(key=lambda v: v.block.block_id.encode())
         preds.sort(key=lambda p: trip_entity_id(p).encode())
-        return State(t, tuple(vehicles), tuple(preds))
+        alerts = ()
+        if perturb is not None and self.disruptions is not None:
+            alerts = tuple(self.disruptions.alerts_at(t, perturb.picked, self.active))
+        return State(t, tuple(vehicles), tuple(preds), alerts)
+
+    def perturbation(self, profile, seed):
+        """The profile's factors ready to apply, or None for a profile with none (baseline): no draws at all."""
+        records = self.disruptions
+        if not profile.entries and (records is None or not records.picked(profile, profiles.NAMED)):
+            return None
+        return Perturbation(profile, seed, records=records)
 
     def runs(self, block, date, on=None, start=0):
         """A block's trips as they actually run on a service date, in order (specs/behaviors/dwell-scatter.md).
 
-        Lateness grows by the extra dwell at each intermediate stop and shrinks by a short one, never below
-        zero: no vehicle leaves a stop before its scheduled departure. Running time between stops is the
-        schedule's. The turnaround before the next trip absorbs lateness up to the scheduled gap; the rest
-        carries into it. on is (Perturbation, its parts active on the date), or None for the schedule.
+        Lateness grows by the extra running time on each segment and the extra dwell at each intermediate
+        stop, and shrinks by a short dwell, never below zero: no vehicle leaves a stop before its scheduled
+        departure (specs/behaviors/disruption.md#the-actual-timeline). The turnaround before the next trip
+        absorbs lateness up to the scheduled gap; the rest carries into it. on is (Perturbation, its parts active on the date), or None for the schedule.
         start is the index of the first trip to give, which must be a reset (Perturbation.bounds): it
         starts with no lateness carried in."""
         ymd = start_date(date)
@@ -311,11 +360,15 @@ class Model:
                 continue
             n = len(x.arr)
             extra = on[0].extra(x, ymd, on[1])
+            run = on[0].running(x, ymd, on[1])
             late = [0 if prev is None else max(0, prev.late[-1] - (x.dep[0] - prev.x.arr[-1]))]
+            alpha = [late[0]]                    # lateness arriving at each stop
             for i in range(1, n - 1):
-                late.append(max(0, late[-1] + max(extra[i], x.arr[i] - x.dep[i])))
-            late.append(late[-1])
-            arr = (x.arr[0] + late[0],) + tuple(x.arr[i] + late[i - 1] for i in range(1, n))
+                alpha.append(late[-1] + run[i - 1])
+                late.append(max(0, alpha[-1] + max(extra[i], x.arr[i] - x.dep[i])))
+            alpha.append(late[-1] + run[n - 2])
+            late.append(alpha[-1])
+            arr = tuple(x.arr[i] + alpha[i] for i in range(n))
             dep = tuple(x.dep[i] + late[i] for i in range(n))
             prev = Run(x, arr, dep, tuple(late))
             yield prev
@@ -346,7 +399,9 @@ class Model:
             # scheduled departure, and never before now.
             delay = max(x.dep[first], run.arr[first] + x.dep[first] - x.arr[first], s) - x.dep[first]
         else:
-            delay = run.late[first - 1]          # in transit: its lateness leaving the last stop
+            # In transit: its lateness leaving the last stop plus the extra running time of the segment it
+            # is on, which its speed shows: the actual arrival at the next stop.
+            delay = run.arr[first] - x.arr[first]
         preds = []
         if x.dep[0] <= s + WINDOW:
             arr = [a + delay for a in x.arr]
@@ -516,9 +571,37 @@ def trip_updates(model, st):
     return msg
 
 
+def _text(ts, text):
+    tr = ts.translation.add()
+    tr.text = text
+    tr.language = "en"
+
+
 def alerts(model, st):
+    """One entity per alert in force or coming at t (specs/behaviors/disruption.md#service-alerts)."""
     msg = rt.FeedMessage()
     _header(msg, st.t)
+    for a, periods in st.alerts:
+        e = msg.entity.add()
+        e.id = a.id
+        al = e.alert
+        for start, end in periods:
+            p = al.active_period.add()
+            p.start = start
+            if end is not None:
+                p.end = end
+        for route_id, stop_id in a.entities:
+            sel = al.informed_entity.add()
+            if route_id:
+                sel.route_id = route_id
+            if stop_id:
+                sel.stop_id = stop_id
+        al.cause = rt.Alert.Cause.Value(a.cause)
+        al.effect = rt.Alert.Effect.Value(a.effect)
+        if a.url:
+            _text(al.url, a.url)
+        _text(al.header_text, a.header)
+        _text(al.description_text, a.description)
     return msg
 
 

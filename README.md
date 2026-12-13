@@ -94,7 +94,7 @@ CI runs these and the other checks in [specs/architecture.md](specs/architecture
     .venv/bin/null-island serve
     curl 'http://127.0.0.1:8080/gtfs-rt/vehicle-positions?at=2027-03-01T07:30:00Z&format=json'
 
-The feed has two named profiles. `baseline` runs exactly on schedule. `realistic`, the default, adds [dwell scatter](specs/behaviors/dwell-scatter.md): vehicles dwell a little longer or shorter at each stop and drift a little behind the timetable, and TripUpdates carry predictions. `realistic` starts on service date 2026-12-13, so every moment before that is the same as `baseline`. If you need on-schedule output, name `baseline`: add `profile=baseline`, or put `/p/baseline` in front of the path. Response headers say which profile and seed answered, and `/version` lists each named profile's dated entries.
+The feed has two named profiles. `baseline` runs exactly on schedule. `realistic`, the default, adds [dwell scatter](specs/behaviors/dwell-scatter.md): vehicles dwell a little longer or shorter at each stop and drift a little behind the timetable, and TripUpdates carry predictions. `realistic` starts on service date 2026-12-13, so every moment before that is the same as `baseline`. From service date 2026-12-14 it also has two [disruption records](specs/behaviors/disruption.md) under `world/disruptions/`: a slow zone for track work on the R1 Headway Line between Transfer Hill and Peak Hour in the weekday peaks, until 2027-02-01, with a service alert, and afternoon traffic on route 7 along West 4th Avenue on weekdays. If you need on-schedule output, name `baseline`: add `profile=baseline`, or put `/p/baseline` in front of the path. Response headers say which profile and seed answered, and `/version` lists each named profile's dated entries.
 
 **Open the map viewer.** Fetch the viewer's pinned third-party files once (MapLibre, deck.gl, protobuf.js, fflate, the official `gtfs-realtime.proto` and label glyphs, about 2.5 MB, each checked against its SHA-384 hash into `dist/viewer/vendor/`), then serve and open <http://127.0.0.1:8080/>:
 
@@ -111,7 +111,7 @@ If you moved something on the map, redraw the images and commit them. That needs
 
 ## Adding a factor
 
-A factor is one kind of disruption layered on the perfect schedule, such as dwell scatter. You can design a new one without writing code. You bring the transit knowledge. Claude Code does the engineering, guided by the [null-island-factors skill](.agents/skills/null-island-factors/SKILL.md) in this repo.
+A factor is one kind of disruption layered on the perfect schedule, such as dwell scatter. A slow zone, a congested corridor or a rider alert is a small record under `world/disruptions/` rather than new code ([disruption framework](specs/behaviors/disruption.md)). You can design either without writing code. You bring the transit knowledge. Claude Code does the engineering, guided by the [null-island-factors skill](.agents/skills/null-island-factors/SKILL.md) in this repo.
 
 You need:
 

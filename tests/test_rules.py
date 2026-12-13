@@ -322,6 +322,53 @@ def bus_route_type_wrong(w):
     w.edit_record("world/service/modes/bus.toml", lambda r: r.update(route_type=2))
 
 
+# ---------------------------------------------------------------- Disruptions
+
+SLOW = "world/disruptions/delays/r1-slow-zone.toml"
+
+
+@breaks("D1")
+def record_named_like_a_profile(w):
+    w.write_record("world/disruptions/alerts/baseline.toml", {
+        "attach": "bus-7-west-congestion", "cause": "OTHER_CAUSE", "description": "d", "effect": "OTHER_EFFECT",
+        "header": "h", "id": "baseline"})
+
+
+@breaks("D2")
+def start_not_a_date(w):
+    w.edit_record(SLOW, lambda r: r.update(start="2026-12-32"))
+
+
+@breaks("D3")
+def start_before_added(w):
+    w.edit_record(SLOW, lambda r: r.update(start="2026-12-12"))
+
+
+@breaks("D4")
+def record_joins_baseline(w):
+    w.edit_record(SLOW, lambda r: r.update(profiles=["baseline", "realistic"]))
+
+
+@breaks("D5")
+def unknown_service(w):
+    w.edit_record(SLOW, lambda r: r.update(services=["holiday"]))
+
+
+@breaks("D6")
+def between_one_stop(w):
+    w.edit_record(SLOW, lambda r: r.update(between=["transfer-hill", "transfer-hill"]))
+
+
+@breaks("D7")
+def low_above_high(w):
+    w.edit_record(SLOW, lambda r: r.update(low_s=130))
+
+
+@breaks("D8")
+def alert_without_record_or_window(w):
+    w.edit_record("world/disruptions/alerts/r1-slow-zone-alert.toml", lambda r: r.pop("attach"))
+
+
 CASES = [(code, fn) for code, fns in BREAKS.items() for fn in fns]
 
 
@@ -334,4 +381,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 36
+    assert len(validate.RULES) == 44

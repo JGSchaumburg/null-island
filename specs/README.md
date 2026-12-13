@@ -20,6 +20,7 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`api/endpoints.md`](api/endpoints.md) | HTTP endpoints, time and profile parameters, the profile prefix and cookie, errors and caching |
 | [`behaviors/determinism.md`](behaviors/determinism.md) | State as a function of time, profile and seed; profiles; dated entries of named profiles; keyed random draws |
 | [`behaviors/dwell-scatter.md`](behaviors/dwell-scatter.md) | The first disruption factor: dwell scatter, how lateness carries, and the predictions |
+| [`behaviors/disruption.md`](behaviors/disruption.md) | The disruption framework: factor kinds, disruption records, effective windows, composition, what each kind does to each feed |
 | [`screens/map-viewer.md`](screens/map-viewer.md) | The browser map viewer |
 
 ## Conventions

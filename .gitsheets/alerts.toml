@@ -1,0 +1,81 @@
+# Service alerts: rider-facing notices in the Alerts feed, attached to a disruption record or standing
+# alone. One record per alert. Never changes the schedule feed.
+# Spec: specs/behaviors/disruption.md
+[gitsheet]
+root = 'world/disruptions/alerts'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'cause', 'effect', 'header', 'description']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+maxLength = 32
+
+[gitsheet.schema.properties.attach]
+type = 'string'
+pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+
+[gitsheet.schema.properties.cause]
+enum = ['UNKNOWN_CAUSE', 'OTHER_CAUSE', 'TECHNICAL_PROBLEM', 'STRIKE', 'DEMONSTRATION', 'ACCIDENT', 'HOLIDAY', 'WEATHER', 'MAINTENANCE', 'CONSTRUCTION', 'POLICE_ACTIVITY', 'MEDICAL_EMERGENCY']
+
+[gitsheet.schema.properties.effect]
+enum = ['NO_SERVICE', 'REDUCED_SERVICE', 'SIGNIFICANT_DELAYS', 'DETOUR', 'ADDITIONAL_SERVICE', 'MODIFIED_SERVICE', 'OTHER_EFFECT', 'UNKNOWN_EFFECT', 'STOP_MOVED', 'NO_EFFECT', 'ACCESSIBILITY_ISSUE']
+
+[gitsheet.schema.properties.header]
+type = 'string'
+minLength = 1
+maxLength = 120
+
+[gitsheet.schema.properties.description]
+type = 'string'
+minLength = 1
+maxLength = 1000
+
+[gitsheet.schema.properties.url]
+type = 'string'
+pattern = '^https://'
+maxLength = 200
+
+[gitsheet.schema.properties.routes]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^(subway|rail|bus)-[a-z0-9]+$' }
+
+[gitsheet.schema.properties.stops]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9-]*$' }
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.added]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.start]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.end]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.profiles]
+type = 'array'
+items = { type = 'string', pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' }
+
+[gitsheet.schema.properties.services]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z]+$' }
+
+[gitsheet.schema.properties.periods]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z][a-z-]*$' }

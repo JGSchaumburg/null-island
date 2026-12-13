@@ -560,11 +560,11 @@ def test_feeds_decode_with_another_library(model, tmp_path):
     subprocess.run(["npm", "install", "--prefix", str(tmp_path), "--no-save", "--silent",
                     f"gtfs-realtime-bindings@{JS_VERSION}"], check=True)
     (tmp_path / "decode.js").write_text(JS)
-    t = ts("2027-03-01T08:00:00")
+    t = ts("2026-12-14T08:00:00")            # a weekday peak with realistic's slow zone alert
     paths = {}
     for name in realtime.FEEDS:
         paths[name] = tmp_path / f"{name}.pb"
-        paths[name].write_bytes(realtime.feed(model, name, t))
+        paths[name].write_bytes(realtime.feed(model, name, t, profiles.REALISTIC))
     out = subprocess.run(["node", str(tmp_path / "decode.js"), *map(str, paths.values())], cwd=tmp_path,
                          capture_output=True, text=True, check=True).stdout
     decoded = json.loads(out)
@@ -577,6 +577,11 @@ def test_feeds_decode_with_another_library(model, tmp_path):
     py = decode(paths["vehicle-positions"].read_bytes()).entity[0].vehicle
     assert vp["trip"]["tripId"] == py.trip.trip_id and vp["currentStatus"] in ("STOPPED_AT", "IN_TRANSIT_TO")
     assert vp["position"]["latitude"] == pytest.approx(py.position.latitude)
+    al = decoded[str(paths["alerts"])]["entity"][0]["alert"]
+    py_al = decode(paths["alerts"].read_bytes()).entity[0].alert
+    assert al["cause"] == "MAINTENANCE" and al["effect"] == "SIGNIFICANT_DELAYS"
+    assert al["headerText"]["translation"][0]["text"] == py_al.header_text.translation[0].text
+    assert len(al["activePeriod"]) == len(py_al.active_period) and len(al["informedEntity"]) == 3
     tu = decoded[str(paths["trip-updates"])]["entity"][0]["tripUpdate"]
     first = decode(paths["trip-updates"].read_bytes()).entity[0].trip_update
     assert len(tu["stopTimeUpdate"]) == len(first.stop_time_update)

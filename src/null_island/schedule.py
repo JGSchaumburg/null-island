@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 
 from shapely.geometry import LineString, Point
 
+from . import disruptions
+
 M_PER_DEG = 111_320   # the distance rule (specs/world/format.md#the-distance-rule)
 
 
@@ -112,6 +114,7 @@ class Schedule:
     stations: list                # stations records, sorted by id
     platforms: list               # (station record, line record), sorted by stop_id
     bus_stops: list               # stops records, sorted by id
+    disruptions: object = None    # disruptions.Disruptions: the records under world/disruptions/
 
 
 def _metres(coords):
@@ -246,4 +249,5 @@ def build(w):
         platforms=sorted(((stations[s], lines[l]) for s, l in platforms),
                          key=lambda p: f"station/{p[0]['id']}/{p[1]['id']}".encode()),
         bus_stops=sorted(bus_stops.values(), key=lambda r: r["id"].encode()),
+        disruptions=disruptions.Disruptions.from_world(w, {r.route_id: r.patterns[0] for r in routes}),
     )
