@@ -1,0 +1,6 @@
+attach = "bus-7-west-4th-closure"
+cause = "CONSTRUCTION"
+description = 'Sewer repair closes West 4th Avenue at Equator Street from Monday 4 January to Friday 8 January. Route 7 buses run along North 4th Street, West 5th Avenue and South 4th Street, and do not stop at West Equator Station. Board instead at the stop called "Temporary stop: West 5th Avenue at Equator Street", on the corner of West 5th Avenue and Equator Street, one block west of the station. Allow 1 extra minute.'
+effect = "DETOUR"
+header = "Route 7: detour via West 5th Avenue from 4 to 8 January, temporary stop at Equator Street"
+id = "bus-7-west-4th-closure-alert"

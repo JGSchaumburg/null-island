@@ -1,0 +1,18 @@
+added = "2026-12-13"
+delay_s = 60
+direction = 0
+end = "2027-01-09"
+id = "bus-7-west-4th-closure"
+leave = "bus-0085"
+name = "Sewer repair on West 4th Avenue at Equator Street"
+path = [[-0.00719, 0.00719], [-0.00898, 0.00719], [-0.00898, -0.00719], [-0.00719, -0.00719]]
+profiles = ["realistic"]
+rejoin = "bus-0087"
+route = "bus-7"
+start = "2027-01-04"
+
+[[replacements]]
+lat = 0
+lon = -0.00898
+name = "Temporary stop: West 5th Avenue at Equator Street"
+temporary = "west-5th-at-equator"
