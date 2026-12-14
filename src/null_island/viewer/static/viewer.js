@@ -94,6 +94,7 @@ const COLOURS = {
   industrial: '#e3e2e6', park: '#cfe2bf', road: '#ffffff', casing: '#cdc7ba', building: '#d9d3c7',
   label: '#2a2a2a', halo: '#ffffff',
   pitch: '#7cb861', bowlFloor: '#5e9649', plaza: '#d8d1c3', plazaEdge: '#c4bba9',
+  parking: '#bdbbb5', parkingEdge: '#a7a59f', parkingSign: '#1f5fae',
 };
 const MODE_OF_TYPE = { 1: 'subway', 2: 'rail', 3: 'bus' };
 const MODE_NAMES = { subway: 'Subway', rail: 'Rail', bus: 'Bus' };
@@ -997,11 +998,13 @@ function labelPoints(world) {
   for (const f of world.features) {
     const p = f.properties;
     // A stadium is labelled by its site, found by its tag (specs/screens/map-viewer.md#map).
-    const kind = p.leisure === 'stadium' && f.geometry.type === 'Polygon' ? 'stadium' : f.id.split('/')[0];
-    if (!['island', 'district', 'water', 'park', 'place', 'stadium'].includes(kind) || !p.name) continue;
+    const polygon = f.geometry.type === 'Polygon';
+    const kind = p.leisure === 'stadium' && polygon ? 'stadium' : p.amenity === 'parking' && polygon ? 'parking' : f.id.split('/')[0];
+    if (!['island', 'district', 'water', 'park', 'place', 'stadium', 'parking'].includes(kind) || !p.name) continue;
     const at = p.label_point || (f.geometry.type === 'Point' ? f.geometry.coordinates : centre(f.geometry.coordinates[0]));
     const props = { kind, name: p.name };
     if (kind === 'stadium') Object.assign(props, { id: f.id, capacity: p.capacity });
+    if (kind === 'parking') Object.assign(props, { id: f.id, label: p.ref || p.name });
     features.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: at } });
   }
   return { type: 'FeatureCollection', features };
@@ -1084,10 +1087,59 @@ function pitchMarkings(ring) {
   return out.map((line) => line.map(back));
 }
 
+// The ids of entrances that belong to a parking area: an entrance's slug is the area's slug, or that slug, a hyphen
+// and more (specs/world/base-map.md#parking). They are drawn as parking entrances, not as a building's doors.
+function parkingEntrances(world) {
+  const lots = world.features.filter((f) => f.properties && f.properties.amenity === 'parking').map((f) => f.id.split('/').slice(1).join('/'));
+  return world.features.filter((f) => f.id.startsWith('entrance/'))
+    .filter((f) => { const s = f.id.slice('entrance/'.length); return lots.some((l) => s === l || s.startsWith(`${l}-`)); })
+    .map((f) => f.id);
+}
+
+// The stall rows of every parking area, worked out from its outline in metres by the distance rule
+// (specs/screens/map-viewer.md#map): rows east to west, two 5.5 m stalls back to back between 7 m aisles, kept 7 m
+// in from the edge, each row divided into 2.7 m stalls. One feature per row for its edges, one for its stalls.
+const STALL_M = 5.5, AISLE_M = 7, STALL_WIDTH_M = 2.7;
+function parkingSource(world) {
+  const features = [];
+  const back = ([x, y]) => [Math.round((x / M_PER_DEG) * 1e7) / 1e7, Math.round((y / M_PER_DEG) * 1e7) / 1e7];
+  const multi = (part, id, lines) => ({ type: 'Feature', properties: { part, id },
+    geometry: { type: 'MultiLineString', coordinates: lines.map((l) => l.map(back)) } });
+  for (const f of world.features) {
+    const p = f.properties || {}, g = f.geometry;
+    if (!g || g.type !== 'Polygon' || p.amenity !== 'parking') continue;
+    const ring = g.coordinates[0].map(([lon, lat]) => [lon * M_PER_DEG, lat * M_PER_DEG]);
+    // Where a line of latitude y crosses the outline: its westmost and eastmost points.
+    const across = (y) => {
+      const xs = [];
+      for (let i = 0; i < ring.length - 1; i++) {
+        const [x0, y0] = ring[i], [x1, y1] = ring[i + 1];
+        if ((y0 <= y && y <= y1) || (y1 <= y && y <= y0)) xs.push(y0 === y1 ? Math.min(x0, x1) : x0 + ((x1 - x0) * (y - y0)) / (y1 - y0));
+        if (y0 === y1 && y0 === y) xs.push(Math.max(x0, x1));
+      }
+      return xs.length ? [Math.min(...xs), Math.max(...xs)] : null;
+    };
+    const ys = ring.map((c) => c[1]);
+    const bottom = Math.min(...ys) + AISLE_M;
+    for (let top = Math.max(...ys) - AISLE_M; top - 2 * STALL_M >= bottom; top -= 2 * STALL_M + AISLE_M) {
+      const low = top - 2 * STALL_M, a = across(top), b = across(low);
+      if (!a || !b) continue;
+      const west = Math.max(a[0], b[0]) + AISLE_M, east = Math.min(a[1], b[1]) - AISLE_M;
+      if (east - west < 2 * STALL_WIDTH_M) continue;
+      features.push(multi('row', f.id, [top, top - STALL_M, low].map((y) => [[west, y], [east, y]])));
+      const stalls = [];
+      for (let x = west; x <= east + 1e-6; x += STALL_WIDTH_M) stalls.push([[x, top], [x, low]]);
+      features.push(multi('stall', f.id, stalls));
+    }
+  }
+  return { type: 'FeatureCollection', features };
+}
+
 function style(world, alignments, buildings, schedule) {
   const kind = (k) => ['==', ['slice', ['get', 'id'], 0, k.length + 1], `${k}/`];
   const net = networkSources(alignments, schedule);
   const byClass = (primary, secondary, residential) => ['match', ['get', 'highway'], 'primary', primary, 'secondary', secondary, residential];
+  const lotEntrance = ['in', ['get', 'id'], ['literal', parkingEntrances(world)]];
   return {
     version: 8,
     glyphs: `${location.origin}${ASSETS.glyphs}`,
@@ -1099,6 +1151,7 @@ function style(world, alignments, buildings, schedule) {
       busStops: { type: 'geojson', data: net.busStops },
       buildings: { type: 'geojson', data: buildings },
       grounds: { type: 'geojson', data: groundsSource(world) },
+      parking: { type: 'geojson', data: parkingSource(world) },
       // Disruptions at the drawn time (specs/screens/map-viewer.md#disruptions), empty until read.
       detourPaths: { type: 'geojson', data: EMPTY },
       detourClosed: { type: 'geojson', data: EMPTY },
@@ -1125,6 +1178,13 @@ function style(world, alignments, buildings, schedule) {
       { id: 'grounds-plaza', type: 'fill', source: 'world',
         filter: ['all', POLYGON, ['==', ['get', 'highway'], 'pedestrian'], ['==', ['get', 'area'], 'yes']],
         paint: { 'fill-color': COLOURS.plaza, 'fill-outline-color': COLOURS.plazaEdge } },
+      // Any parking area, by its tags: asphalt at street level, faint stall rows close in (specs/screens/map-viewer.md#map).
+      { id: 'parking', type: 'fill', source: 'world', filter: ['all', POLYGON, ['==', ['get', 'amenity'], 'parking']],
+        paint: { 'fill-color': COLOURS.parking, 'fill-outline-color': COLOURS.parkingEdge } },
+      { id: 'parking-rows', type: 'line', source: 'parking', minzoom: 16, filter: ['==', ['get', 'part'], 'row'],
+        paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 16, 0.5, 19, 1.4] } },
+      { id: 'parking-stalls', type: 'line', source: 'parking', minzoom: 17, filter: ['==', ['get', 'part'], 'stall'],
+        paint: { 'line-color': '#ffffff', 'line-opacity': 0.45, 'line-width': ['interpolate', ['linear'], ['zoom'], 17, 0.5, 19, 1.1] } },
       { id: 'road-casing', type: 'line', source: 'world', filter: ['all', kind('road'), ['!=', ['get', 'highway'], 'residential']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': COLOURS.casing, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, byClass(2.5, 1.6, 0), 16, byClass(15, 11, 0)] } },
@@ -1170,6 +1230,14 @@ function style(world, alignments, buildings, schedule) {
       { id: 'bus-stops', type: 'circle', source: 'busStops', minzoom: 14.5,
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14.5, 2.5, 17, 5], 'circle-color': '#ffffff',
           'circle-stroke-color': '#555555', 'circle-stroke-width': 1.5, 'circle-pitch-alignment': 'map' } },
+      // A parking area's entrance sits on its road: a blue disc with a white P at street level, under the vehicles.
+      { id: 'parking-entrances', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['has', 'entrance'], lotEntrance],
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 4.5, 18, 9], 'circle-color': COLOURS.parkingSign,
+          'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1.2, 18, 2], 'circle-pitch-alignment': 'map' } },
+      { id: 'parking-entrances-p', type: 'symbol', source: 'world', minzoom: 15, filter: ['all', POINT, ['has', 'entrance'], lotEntrance],
+        layout: { 'text-field': 'P', 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 7, 18, 13],
+          'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': '#ffffff' } },
       { id: 'stations', type: 'circle', source: 'stations',
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 3.5, 16, 8], 'circle-color': '#ffffff',
           'circle-stroke-color': '#2b2b2b', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 16, 2.5] } },
@@ -1203,7 +1271,7 @@ function style(world, alignments, buildings, schedule) {
           'fill-extrusion-base': ['to-number', ['coalesce', ['get', 'min_height'], 0]],
           'fill-extrusion-height': ['to-number', ['coalesce', ['get', 'height'], ['*', 3, ['to-number', ['get', 'building:levels']]]]] } },
       // Entrances sit on their building's outline, where a wall would hide them: drawn over the buildings.
-      { id: 'entrances', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['has', 'entrance']],
+      { id: 'entrances', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['has', 'entrance'], ['!', lotEntrance]],
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.5, 18, 5], 'circle-color': '#2b2b2b',
           'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1, 18, 1.8] } },
       { id: 'label-road', type: 'symbol', source: 'world', minzoom: 15, filter: kind('road'),
@@ -1220,7 +1288,11 @@ function style(world, alignments, buildings, schedule) {
         layout: { 'text-field': ['get', 'name'], 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 12, 17, 15],
           'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 1.2 },
         paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 2 } },
-      { id: 'label-entrance', type: 'symbol', source: 'world', minzoom: 16.5, filter: ['all', POINT, ['has', 'entrance'], ['has', 'ref']],
+      { id: 'label-parking', type: 'symbol', source: 'labels', minzoom: 15, filter: ['==', ['get', 'kind'], 'parking'],
+        layout: { 'text-field': ['format', 'P', { 'font-scale': 1.6 }, '\n', {}, ['get', 'label'], { 'font-scale': 0.9 }],
+          'text-font': FONT_BOLD, 'text-size': 13, 'text-line-height': 1.1 },
+        paint: { 'text-color': COLOURS.parkingSign, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
+      { id: 'label-entrance', type: 'symbol', source: 'world', minzoom: 16.5, filter: ['all', POINT, ['has', 'entrance'], ['has', 'ref'], ['!', lotEntrance]],
         layout: { 'text-field': ['case', ['==', ['get', 'entrance'], 'main'], ['concat', 'Gate ', ['get', 'ref']], ['get', 'ref']],
           'text-font': FONT_BOLD, 'text-size': 12, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.8 },
         paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
