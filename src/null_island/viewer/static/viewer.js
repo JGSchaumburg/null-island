@@ -95,6 +95,7 @@ const COLOURS = {
   label: '#2a2a2a', halo: '#ffffff',
   pitch: '#7cb861', bowlFloor: '#5e9649', plaza: '#d8d1c3', plazaEdge: '#c4bba9',
   parking: '#bdbbb5', parkingEdge: '#a7a59f', parkingSign: '#1f5fae',
+  garage: '#dedbd3', yard: '#d9d0c2', depotEdge: '#b3ab9c', track: '#5c5650', ballast: '#b8aa95',
 };
 const MODE_OF_TYPE = { 1: 'subway', 2: 'rail', 3: 'bus' };
 const MODE_NAMES = { subway: 'Subway', rail: 'Rail', bus: 'Bus' };
@@ -986,6 +987,7 @@ async function readFeed(query, signal, kind = 'vehicle-positions') {
 
 function labelPoints(world) {
   const features = [];
+  const depots = depotSlugs(world);
   const centre = (ring) => {
     let a = 0, x = 0, y = 0;
     for (let i = 0; i < ring.length - 1; i++) {
@@ -997,10 +999,13 @@ function labelPoints(world) {
   };
   for (const f of world.features) {
     const p = f.properties;
-    // A stadium is labelled by its site, found by its tag (specs/screens/map-viewer.md#map).
+    // A stadium and a depot are labelled by their site, found by its tags; a parking lot by its area, except a
+    // depot's apron, which its depot's label names (specs/screens/map-viewer.md#map).
     const polygon = f.geometry.type === 'Polygon';
-    const kind = p.leisure === 'stadium' && polygon ? 'stadium' : p.amenity === 'parking' && polygon ? 'parking' : f.id.split('/')[0];
-    if (!['island', 'district', 'water', 'park', 'place', 'stadium', 'parking'].includes(kind) || !p.name) continue;
+    const site = polygon && (p.leisure === 'stadium' ? 'stadium' : p.depot ? 'depot' : null);
+    if (p.amenity === 'parking' && isApron(f, depots)) continue;
+    const kind = site || (p.amenity === 'parking' && polygon ? 'parking' : f.id.split('/')[0]);
+    if (!['island', 'district', 'water', 'park', 'place', 'stadium', 'depot', 'parking'].includes(kind) || !p.name) continue;
     const at = p.label_point || (f.geometry.type === 'Point' ? f.geometry.coordinates : centre(f.geometry.coordinates[0]));
     const props = { kind, name: p.name };
     if (kind === 'stadium') Object.assign(props, { id: f.id, capacity: p.capacity });
@@ -1087,6 +1092,17 @@ function pitchMarkings(ring) {
   return out.map((line) => line.map(back));
 }
 
+// The slugs of the depot sites, and whether a parking area is a depot's apron: its slug begins with its depot's slug
+// and a hyphen (specs/world/base-map.md#depots). An apron's bays are mapped, so no stall rows are worked out for it.
+function depotSlugs(world) {
+  return world.features.filter((f) => f.properties && f.properties.depot && f.geometry && f.geometry.type === 'Polygon')
+    .map((f) => f.id.split('/').slice(1).join('/'));
+}
+function isApron(f, depots) {
+  const s = f.id.split('/').slice(1).join('/');
+  return depots.some((d) => s.startsWith(`${d}-`));
+}
+
 // The ids of entrances that belong to a parking area: an entrance's slug is the area's slug, or that slug, a hyphen
 // and more (specs/world/base-map.md#parking). They are drawn as parking entrances, not as a building's doors.
 function parkingEntrances(world) {
@@ -1105,9 +1121,10 @@ function parkingSource(world) {
   const back = ([x, y]) => [Math.round((x / M_PER_DEG) * 1e7) / 1e7, Math.round((y / M_PER_DEG) * 1e7) / 1e7];
   const multi = (part, id, lines) => ({ type: 'Feature', properties: { part, id },
     geometry: { type: 'MultiLineString', coordinates: lines.map((l) => l.map(back)) } });
+  const depots = depotSlugs(world);
   for (const f of world.features) {
     const p = f.properties || {}, g = f.geometry;
-    if (!g || g.type !== 'Polygon' || p.amenity !== 'parking') continue;
+    if (!g || g.type !== 'Polygon' || p.amenity !== 'parking' || isApron(f, depots)) continue;
     const ring = g.coordinates[0].map(([lon, lat]) => [lon * M_PER_DEG, lat * M_PER_DEG]);
     // Where a line of latitude y crosses the outline: its westmost and eastmost points.
     const across = (y) => {
@@ -1178,6 +1195,10 @@ function style(world, alignments, buildings, schedule) {
       { id: 'grounds-plaza', type: 'fill', source: 'world',
         filter: ['all', POLYGON, ['==', ['get', 'highway'], 'pedestrian'], ['==', ['get', 'area'], 'yes']],
         paint: { 'fill-color': COLOURS.plaza, 'fill-outline-color': COLOURS.plazaEdge } },
+      // A depot's ground, by its tags, at street level under the roads: the site, its parking apron and its bays,
+      // and its yard tracks (specs/screens/map-viewer.md#map).
+      { id: 'depot-site', type: 'fill', source: 'world', filter: ['all', POLYGON, ['has', 'depot']],
+        paint: { 'fill-color': ['match', ['get', 'landuse'], 'railway', COLOURS.yard, COLOURS.garage], 'fill-outline-color': COLOURS.depotEdge } },
       // Any parking area, by its tags: asphalt at street level, faint stall rows close in (specs/screens/map-viewer.md#map).
       { id: 'parking', type: 'fill', source: 'world', filter: ['all', POLYGON, ['==', ['get', 'amenity'], 'parking']],
         paint: { 'fill-color': COLOURS.parking, 'fill-outline-color': COLOURS.parkingEdge } },
@@ -1185,6 +1206,16 @@ function style(world, alignments, buildings, schedule) {
         paint: { 'line-color': '#ffffff', 'line-opacity': 0.55, 'line-width': ['interpolate', ['linear'], ['zoom'], 16, 0.5, 19, 1.4] } },
       { id: 'parking-stalls', type: 'line', source: 'parking', minzoom: 17, filter: ['==', ['get', 'part'], 'stall'],
         paint: { 'line-color': '#ffffff', 'line-opacity': 0.45, 'line-width': ['interpolate', ['linear'], ['zoom'], 17, 0.5, 19, 1.1] } },
+      { id: 'depot-bays', type: 'line', source: 'world', minzoom: 16, filter: ['all', POLYGON, ['==', ['get', 'amenity'], 'parking_space']],
+        paint: { 'line-color': '#ffffff', 'line-opacity': 0.9, 'line-width': ['interpolate', ['linear'], ['zoom'], 16, 0.6, 19, 1.6] } },
+      { id: 'depot-track-bed', type: 'line', source: 'world', minzoom: 14,
+        filter: ['all', ['==', ['get', 'service'], 'yard'], ['!=', ['get', 'tunnel'], 'yes']],
+        layout: { 'line-join': 'round' },
+        paint: { 'line-color': COLOURS.ballast, 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 1.5, 18, 7] } },
+      { id: 'depot-tracks', type: 'line', source: 'world', minzoom: 14,
+        filter: ['all', ['==', ['get', 'service'], 'yard'], ['!=', ['get', 'tunnel'], 'yes']],
+        layout: { 'line-join': 'round' },
+        paint: { 'line-color': COLOURS.track, 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 0.7, 18, 2.2] } },
       { id: 'road-casing', type: 'line', source: 'world', filter: ['all', kind('road'), ['!=', ['get', 'highway'], 'residential']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': COLOURS.casing, 'line-width': ['interpolate', ['linear'], ['zoom'], 11, byClass(2.5, 1.6, 0), 16, byClass(15, 11, 0)] } },
@@ -1274,6 +1305,9 @@ function style(world, alignments, buildings, schedule) {
       { id: 'entrances', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['has', 'entrance'], ['!', lotEntrance]],
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.5, 18, 5], 'circle-color': '#2b2b2b',
           'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1, 18, 1.8] } },
+      { id: 'depot-gates', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['==', ['get', 'barrier'], 'gate']],
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.5, 18, 5], 'circle-color': '#2b2b2b',
+          'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1, 18, 1.8] } },
       { id: 'label-road', type: 'symbol', source: 'world', minzoom: 15, filter: kind('road'),
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11 },
         paint: { 'text-color': '#4a4a4a', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
@@ -1292,6 +1326,10 @@ function style(world, alignments, buildings, schedule) {
         layout: { 'text-field': ['format', 'P', { 'font-scale': 1.6 }, '\n', {}, ['get', 'label'], { 'font-scale': 0.9 }],
           'text-font': FONT_BOLD, 'text-size': 13, 'text-line-height': 1.1 },
         paint: { 'text-color': COLOURS.parkingSign, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
+      { id: 'label-depot', type: 'symbol', source: 'labels', minzoom: 13, filter: ['==', ['get', 'kind'], 'depot'],
+        layout: { 'text-field': ['get', 'name'], 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 17, 14],
+          'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 1.2 },
+        paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 2 } },
       { id: 'label-entrance', type: 'symbol', source: 'world', minzoom: 16.5, filter: ['all', POINT, ['has', 'entrance'], ['has', 'ref'], ['!', lotEntrance]],
         layout: { 'text-field': ['case', ['==', ['get', 'entrance'], 'main'], ['concat', 'Gate ', ['get', 'ref']], ['get', 'ref']],
           'text-font': FONT_BOLD, 'text-size': 12, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.8 },
