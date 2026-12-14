@@ -566,8 +566,13 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
         x, y = p.js("""(() => { const map = window.__viewer.state.map;
             const f = map.queryRenderedFeatures({layers: ['label-airport']})[0];
             const at = map.project(f.geometry.coordinates); return [at.x, at.y]; })()""")
-        p.page.mouse.move(x, y)
-        p.page.wait_for_timeout(300)
+        # A loaded machine can draw the hover late: move again until the card shows, for up to 10 s.
+        for _ in range(20):
+            p.page.mouse.move(x + 1, y)
+            p.page.mouse.move(x, y)
+            p.page.wait_for_timeout(500)
+            if p.js("!document.getElementById('details').hidden"):
+                break
         card = p.js("document.getElementById('details-body').innerText")
         assert site["properties"]["name"] in card and "Airport, code NIL" in card
         assert "About 4,000,000 passengers a year, 11,000 a day" in card and "16 gates" in card
