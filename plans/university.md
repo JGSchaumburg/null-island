@@ -52,7 +52,7 @@ Out: any change to stops, routes, trips, times, roads or alignments, any demand 
 - The main gate is 54 m from Northing station. Routes 2 and 5 stop 113 m away at Northing Station. The side gate is 511 m from Almanac.
 - 46 features: the site, 20 buildings (11 `university`, 5 `dormitory`, 1 `library`, 1 `sports_centre`, 2 `gatehouse`), the library's 9 parts, 3 greens, 1 pitch, 9 footways and 3 entrances. No provisional building stood on the site, since it lies outside the downtown grid.
 - M11 now measures from a venue's main entrances, not from a stadium's building. Gate A is 110 m from Easting, so the stadium still passes.
-- After rebasing on `main` at `c1d20d5`, the schedule zip differs only in `feed_info.txt`'s `feed_version`, `3286383910bd` to `04604a1deee8`. No realtime pin moved.
+- After rebasing on `main` at `84ce6f5`, the schedule zip differs only in `feed_info.txt`'s `feed_version`, `bad61b93a4e2` to `faa7691c6912`. No realtime pin moved.
 - `viewer-stadium-grounds` merged first. It draws any pitch and any entrance by tag, so the campus's pitch and gate discs draw with no viewer change. `viewer-campus-grounds` was narrowed to the rest.
 - `docs/images/viewer-island.png` is redrawn: the campus shows at Northing. `viewer-downtown.png` does not reach it and is unchanged.
 - The stadium grounds' browser test took every pitch and entrance in the world to be the stadium's. It now takes the stadium's own by its slug, since the camera at the stadium does not reach the campus.
