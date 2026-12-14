@@ -229,6 +229,62 @@ def nearest_station_too_far(w):
     w.edit_feature(MAP, STADIUM, lambda f: f["properties"].update(nearest_station="station/compass-row"))
 
 
+UNIVERSITY = "university/northing-university"
+
+
+@breaks("M9")
+def university_without_enrolment(w):
+    w.edit_feature(MAP, UNIVERSITY, lambda f: f["properties"].update({"demand:students": 0}))
+
+
+@breaks("M9")
+def university_with_beds_as_text(w):
+    w.edit_feature(MAP, UNIVERSITY, lambda f: f["properties"].update({"demand:beds": "2500"}))
+
+
+@breaks("M9")
+def university_site_over_a_road(w):
+    """The site's front edge pushed east across Meridian Avenue North."""
+    def widen(f):
+        f["geometry"]["coordinates"][0] = [[0.0003 if x == -0.0002 else x, y]
+                                           for x, y in f["geometry"]["coordinates"][0]]
+    w.edit_feature(MAP, UNIVERSITY, widen)
+
+
+@breaks("M10")
+def university_without_a_main_gate(w):
+    for side in ("north", "south"):
+        w.edit_feature(MAP, f"entrance/northing-university-gate-main-{side}",
+                       lambda f: f["properties"].update(entrance="yes"))
+
+
+@breaks("M11")
+def university_faces_the_wrong_station(w):
+    w.edit_feature(MAP, UNIVERSITY, lambda f: f["properties"].update(nearest_station="station/almanac"))
+
+
+@breaks("M12")
+def footway_along_a_street(w):
+    """A footway laid along Meridian Avenue North's first stretch, on the street itself."""
+    along = w.feature(MAP, "road/meridian-avenue-north")["geometry"]["coordinates"][:2]
+    w.add_feature(MAP, {"type": "Feature", "id": "footway/northing-sidewalk",
+                        "properties": {"id": "footway/northing-sidewalk", "name": "Northing Sidewalk",
+                                       "highway": "footway"},
+                        "geometry": {"type": "LineString", "coordinates": along}})
+
+
+@breaks("M12")
+def footway_through_a_building(w):
+    w.edit_feature(MAP, "footway/northing-university-cross-walk",
+                   lambda f: f["geometry"].update(coordinates=[[-0.00175, 0.02795], [-0.00175, 0.02905]]))
+
+
+@breaks("M13")
+def campus_walk_outside_the_campus(w):
+    w.edit_feature(MAP, "footway/northing-university-front-walk",
+                   lambda f: f["geometry"]["coordinates"].append([-0.0002, 0.0325]))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -657,4 +713,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 64
+    assert len(validate.RULES) == 66
