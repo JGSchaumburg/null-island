@@ -10,7 +10,7 @@ The project owner agreed to the item on 2026-12-13: "A bus garage and a rail yar
 
 ## Applies To
 
-The base map (depot features, [base-map.md](../world/base-map.md#depots)), the validator (rules [M14 to M16](../world/validation.md#map)), a planned `depots` sheet, the realtime state, VehiclePositions under a profile that includes empty runs, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
+The base map (depot features, [base-map.md](../world/base-map.md#depots)), the validator (rules [M15 to M17](../world/validation.md#map)), a planned `depots` sheet, the realtime state, VehiclePositions under a profile that includes empty runs, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
 
 ## Details
 
@@ -20,7 +20,7 @@ The design was written on 2026-12-13 and waits for the owner's [decisions](#open
 
 | Part | Plan | Built |
 |---|---|---|
-| This design, the depot kinds and rules M14 to M16, and three depots on the map: Waypoint Garage, Epsilon Outstation and Bearing Yard | `garage-and-yard` | Yes |
+| This design, the depot kinds and rules M15 to M17, and three depots on the map: Waypoint Garage, Epsilon Outstation and Bearing Yard | `garage-and-yard` | Yes |
 | The downtown answer ([decision 2](#open-decisions-for-the-owner)) and a subway yard ([decision 3](#open-decisions-for-the-owner)), so every route and line has a depot | `more-depots` | No |
 | The `depots` sheet, fleet sizes, numbered units and their daily assignment | `depot-records` | No |
 | Bus deadhead paths over the street model, at typical speeds | `bus-deadhead-paths` | No |
@@ -47,7 +47,7 @@ A depot is where vehicles are kept, cleaned, fuelled and repaired, and where ope
 | Network | Roads | Bus routes |
 |---|---|---|
 | The ring | Radius Road, Shore Road, Equator Street East and West, Meridian Avenue North and South, Northeast Boulevard | 1 to 6 |
-| The downtown grid | the 34 grid streets | 7, and the downtown routes 9 to 11 now being built |
+| The downtown grid | the 34 grid streets | 7, 9, 10 and 11 |
 | Epsilon Isle | Epsilon Loop Road | 8 |
 
 So no one garage can reach every bus route by road today. Epsilon Isle has no road link at all: Epsilon Bridge carries rail only.
@@ -64,7 +64,7 @@ So no one garage can reach every bus route by road today. Epsilon Isle has no ro
 
 Why each site:
 
-- **Waypoint Garage.** Easting is the busiest bus terminal: 16 of the 44 weekday blocks of routes 1 to 6 start there. Eastport is the industrial district, and the open land across Equator Street East from Nil-Nil Stadium is on the ring's network, 180 m from Radius Road. It is not on the stadium site, a park or a station, and it leaves Equator Street East between the downtown grid and Radius Road clear for [decision 2](#open-decisions-for-the-owner).
+- **Waypoint Garage.** Easting is the busiest bus terminal: 16 of the 44 weekday blocks of routes 1 to 6 start there, and 16 of 59 if the downtown routes join them ([decision 2](#open-decisions-for-the-owner)). Eastport is the industrial district, and the open land across Equator Street East from Nil-Nil Stadium is on the ring's network, 180 m from Radius Road. It is not on the stadium site, a park or a station, and it keeps clear of the stadium's three lots: Equator Street East lies between the garage and Lot A, 36 m away at the nearest, and Lot A's entrance is 145 m east of the garage's east gate. It leaves Equator Street East between the downtown grid and Radius Road clear for [decision 2](#open-decisions-for-the-owner).
 - **Epsilon Outstation.** Route 8's buses cannot reach the main island by road, so they are kept on the isle, beside the road their route runs on, next to Epsilon Landing where every route 8 block starts and ends.
 - **Bearing Yard.** Both rail lines start at Origin Terminal, so a yard near it serves both with short pull-outs. Downtown has no room for a yard 500 m long, so it lies beside the Headway Line just past the grid's east edge, on open land between the line and Equator Street, 140 m from the grid's last avenue and 110 m from Radius Road, with room for its lead to leave the line before the yard.
 
@@ -93,7 +93,7 @@ A vehicle's day is its block's trips in order, framed by deadheads. Times are se
 
 Under today's block rule ([service.md](../world/service.md#vehicle-blocks)) every trip of a block starts where the one before it ended, so case 4 arises only when trips are taken out by a [cancellation](#disruptions-detours-and-traffic). A later block rule that strings trips of different routes or termini together gets repositions from case 4 with no other change.
 
-The seed has many long gaps. On a weekday 724 gaps between trips are longer than 20 minutes, and route 7's longest is 128 minutes. Rule 2 sends the long ones home.
+The seed has many long gaps. On a weekday 724 gaps between trips are longer than 20 minutes, and route 7's longest is 128 minutes. Routes 9, 10 and 11 add none: their buses run all day with gaps of 5 minutes at most. Rule 2 sends the long ones home.
 
 **Paths.**
 
@@ -106,7 +106,7 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
 - A bus deadhead runs each piece at its segment's typical speed for the period that holds the deadhead's departure, plus the expected wait at each signal it crosses mid-path, as a timetabled trip does ([traffic](traffic.md#which-times-are-the-truth)). The typical day built by `traffic-records` is neutral: every segment at 20 km/h, the bus mode's `speed_kmh`, with no signals. When `downtown-traffic` lands the first typical day that differs, deadhead times change with it. A deadhead does not stop.
 - A rail or subway deadhead runs on the line at its mode's `speed_kmh` and on depot track (the lead) at **15 km/h**, a yard speed.
 
-**Deadheads today**, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line and 15 km/h on the lead:
+**Deadheads today**, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line and 15 km/h on the lead. No depot reaches the downtown routes 7, 9, 10 and 11 by road today; the rows marked *decision 2* are Waypoint Garage's pull-outs to them if Equator Street East is carried 850 m west to the grid, as recommended:
 
 | Depot | To | Path | Time |
 |---|---|---|---|
@@ -115,6 +115,11 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
 | Waypoint Garage | Almanac Station and Southing Station (routes 2 to 5) | 4,047 m each | 12.1 min |
 | Waypoint Garage | Headway Heights Station (route 6) | 6,416 m | 19.2 min |
 | Waypoint Garage | Westing Station (routes 2 and 3), the longest | 7,869 m | 23.6 min |
+| Waypoint Garage, *decision 2* | Compass Row Station (route 9) | 1,174 m | 3.5 min |
+| Waypoint Garage, *decision 2* | East 4th Avenue & North 4th Street (route 7) | 2,674 m | 8.0 min |
+| Waypoint Garage, *decision 2* | Zero Market Station (routes 10 and 11) | 3,224 m | 9.7 min |
+| Waypoint Garage, *decision 2* | Eichler Station (route 10) | 4,173 m | 12.5 min |
+| Waypoint Garage, *decision 2* | Longitude Station (routes 9 and 11), the longest downtown | 4,374 m | 13.1 min |
 | Epsilon Outstation | Epsilon Landing Station (route 8) | 405 m | 1.2 min |
 | Bearing Yard | Origin Terminal (R1 and R2) | 1,207 m, 94 m of it on the lead | 1.7 min |
 | Bearing Yard | Headway Heights (R1) | 5,171 m | 6.5 min |
@@ -132,7 +137,8 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
 | Waypoint Garage | 44: route 1 6, route 2 8, route 3 6, route 4 8, route 5 12, route 6 4 | 53 | 92 |
 | Epsilon Outstation | 2 | 3 | 4 |
 | Bearing Yard | 8: R1 4, R2 4 | 10 | 12 |
-| Downtown (decision 2) | route 7 5, plus routes 9 to 11 | to come | |
+| Downtown (decision 2) | 15: route 7 5, route 9 6, route 10 2, route 11 2 | 18 | |
+| Waypoint Garage with downtown, if decision 2 goes as recommended | 59: the 44 above and the 15 downtown | 71 | 92 |
 | Subway yard (decision 3) | 20: V 10, C 10 | 24 | |
 
 **Vehicle ids in the realtime feed.** Today a vehicle's `vehicle.id` is its block id, `route/bus-7/weekday/3`, and its `label` is `7 #3` ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). A block is a day's work, not a vehicle. The reference says a vehicle `id` is the "Internal system identification of the vehicle. Should be unique per vehicle, and is used for tracking the vehicle as it proceeds through the system", and the best practices ask that it "uniquely and stably identify a vehicle over the entire trip duration". After [decision 5](#open-decisions-for-the-owner), as recommended, `vehicle.id` is the unit id and `label` its number, `1042`. The block stays in the schedule feed, joined through `trip_id`.
@@ -207,9 +213,9 @@ Planned with `viewer-empty-runs`: a toggle, **Empty runs**, in the legend, off b
 
 Built with `garage-and-yard`, in [validation.md](../world/validation.md#map):
 
-- **M14.** A depot site has a whole-number `capacity` above 0 and the tags of its `depot` type. It overlaps no road, surface alignment, park, lake, venue site or other depot, and no station or bus stop lies within 20 m of it.
-- **M15.** A bus depot holds a parking apron and at least one gate, and its capacity is the number of its bays. Every apron, bay, gate and depot building lies in a depot. A gate lies on its depot's outline and within 15 m of a road.
-- **M16.** A rail or subway depot has at least one lead, and its tracks are of its mode. A track lies inside its depot, except a lead, which runs from inside its depot to a point within 1 m of the alignment it `joins`, a line of the same mode. No track crosses a road.
+- **M15.** A depot site has a whole-number `capacity` above 0 and the tags of its `depot` type. It overlaps no road, surface alignment, park, lake, venue site, parking lot outside it or other depot, and no station or bus stop lies within 20 m of it.
+- **M16.** A bus depot holds a parking apron and at least one gate, and its capacity and its apron's are the number of its bays. Every bay, gate and depot building lies in a depot. A gate lies on its depot's outline and within 15 m of a road. The apron is a parking area under [M14](../world/validation.md#map), the stadium's parking rule, whose entrance its depot's gates serve.
+- **M17.** A rail or subway depot has at least one lead, and its tracks are of its mode. A track lies inside its depot, except a lead, which runs from inside its depot to a point within 1 m of the alignment it `joins`, a line of the same mode. No track crosses a road.
 
 Planned with `depot-records`: every route and line is served by exactly one depot, whose gates or lead reach both its terminals over its network, and a unit is never on two blocks at once.
 
@@ -227,7 +233,7 @@ Planned with `depot-records`: every route and line is served by exactly one depo
 ## Open decisions for the owner
 
 1. **Realtime inclusion or exclusion.** Recommended: keep excluding vehicles not in service from the realtime feed by default, as the owner ruled, and offer `non-revenue` in custom profiles, with `realistic,non-revenue` allowed. If the owner prefers empty runs in the default feed, `non-revenue` joins `realistic` by a dated entry, one line.
-2. **One bus garage or two.** Routes 7 and 9 to 11 run on the downtown grid, which no road joins to the ring. Recommended: one garage for the main island, Waypoint Garage, and a road that joins the grid to the ring: Equator Street East carried west 850 m from Radius Road to the grid's east edge, where Equator Street ends today. It is the [streets open question 1](../world/streets.md#open-questions), gives downtown a road out, and puts route 7's pull-out at about 2.6 km. It changes the street model (one new segment and intersection, Equator Street East split at Radius Road), so it is its own pull request after the traffic records. The alternative is a second garage on a downtown block, about 2 ha, which keeps the networks apart. Epsilon Outstation stays either way.
+2. **One bus garage or two.** Routes 7, 9, 10 and 11 run on the downtown grid, which no road joins to the ring. Their weekday peak is 15 blocks (route 7 5, route 9 6, routes 10 and 11 2 each), a fleet of 18. Recommended: one garage for the main island, Waypoint Garage, and a road that joins the grid to the ring: Equator Street East carried west 850 m from Radius Road to the grid's east edge, where Equator Street ends today. It is the [streets open question 1](../world/streets.md#open-questions) and gives downtown a road out. The downtown pull-outs are then 1.2 to 4.4 km (3.5 to 13.1 minutes at 20 km/h): route 9's at Compass Row 1,174 m, route 7's 2,674 m, the longest 4,374 m to Longitude Station, all shorter than the ring's longest, 7,869 m to Westing. Waypoint Garage's peak becomes 59 blocks and its fleet 71, inside its 92 bays, and Easting, with 16 of the 59 blocks starting there, stays the busiest terminal. It changes the street model (one new segment and intersection, Equator Street East split at Radius Road), so it is its own pull request after the traffic records. The alternative is a second garage on a downtown block, about 1 ha for a fleet of 18, which keeps the networks apart. Epsilon Outstation stays either way.
 3. **Whether subway and rail share a yard.** Recommended: no. The subway is underground and shares no point with the rail lines, so sharing would need a new connecting track. A subway yard, Antipode Yard, at grade beyond Easting on the north side of Equator Street East east of Waypoint Garage, with a lead carrying the Cerulean Line's tunnel on under the street to a portal, serves both subway lines through City Hall. Its peak is 20 trains, its fleet 24.
 4. **Whether deadheads use the traffic speeds.** Recommended: yes, the typical day's speeds and expected waits, as the timetable does, so a deadhead and a trip on the same street agree. Until the typical day lands that is 20 km/h, and it never uses a profile's draws.
 5. **Whether fleet numbers replace today's vehicle ids in the realtime feed.** Recommended: replace. `vehicle.id` becomes the unit id and `label` the fleet number, which is what the specification means by a vehicle, and what TODS `vehicles.txt` joins to. It is a feed change that moves every realtime pin once, which the world-building phase allows. The alternative is to keep the block id as `vehicle.id`, put the fleet number in `label`, and carry units only in the operations feeds.
