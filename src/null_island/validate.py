@@ -53,7 +53,7 @@ ENTRANCE_ON_OUTLINE_M = 1    # M10
 STADIUM_ENTRANCES = 4        # M10
 NEAREST_STATION_M = 800      # M11
 FOOTWAY_ALONG_ROAD_M = 1     # M12: a footway may lie this near a road for this long, so it may cross one
-VENUE_KINDS = ("stadium", "university")   # venue sites (specs/world/base-map.md#venue-sites)
+VENUE_KINDS = ("stadium", "university", "aerodrome")   # venue sites (specs/world/base-map.md#venue-sites)
 PARKING_ENTRANCE_ON_ROAD_M = 2    # M10
 PARKING_ENTRANCE_FROM_LOT_M = 40  # M10
 PARKING_FROM_STOP_M = 10     # M14
@@ -61,6 +61,9 @@ DEPOT_ALLOWANCE_M = 1        # M14, M16, M17
 DEPOT_CLEAR_OF_STOPS_M = 20  # M15
 GATE_TO_ROAD_M = 15          # M16
 LEAD_TO_LINE_M = 1           # M17
+AEROWAY_ALLOWANCE_M = 1      # M18, M19: how far an aeroway may stand outside its site, or from what it touches
+RUNWAY_HEADING_DEG = 5       # M18: a runway number is its heading in tens of degrees, rounded
+IATA = re.compile(r"[A-Z]{3}\Z")
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
@@ -79,7 +82,7 @@ MAP_KINDS = {
     "road": ("LineString", {"highway": {"primary", "secondary", "residential"}}, set()),
     "bridge": ("LineString", {"bridge": {"yes"}, "layer": {"1"}, "railway": {"rail"}, "carries": ANY}, set()),
     "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape", "building:colour",
-                                                "amenity", "access", "bus", "railway"}),
+                                                "amenity", "access", "bus", "railway", "aeroway"}),
     "building-part": ("Polygon", {"building:part": {"yes"}, "height": ANY},
                       {"min_height", "roof:shape", "building:colour"}),
     "stadium": ("Polygon", {"leisure": {"stadium"}, "capacity": ANY, "nearest_station": ANY}, set()),
@@ -96,6 +99,12 @@ MAP_KINDS = {
     "parking-space": ("Polygon", {"amenity": {"parking_space"}, "access": {"private"}}, set()),
     "gate": ("Point", {"barrier": {"gate"}, "access": {"private"}}, set()),
     "track": ("LineString", {"railway": {"rail", "subway"}, "service": {"yard"}}, {"joins", "tunnel", "layer"}),
+    "aerodrome": ("Polygon", {"aeroway": {"aerodrome"}, "iata": ANY, "demand:passengers_year": ANY,
+                              "demand:passengers_day": ANY}, {"aerodrome:type", "nearest_station"}),
+    "runway": ("LineString", {"aeroway": {"runway"}, "ref": ANY, "surface": ANY, "width": ANY}, set()),
+    "taxiway": ("LineString", {"aeroway": {"taxiway"}, "width": ANY}, {"ref", "surface"}),
+    "apron": ("Polygon", {"aeroway": {"apron"}}, {"surface"}),
+    "boarding-gate": ("Point", {"aeroway": {"gate"}, "ref": ANY}, set()),
 }
 ALIGNMENT_KINDS = {"line", "route"}
 
@@ -237,6 +246,10 @@ class Context:
     @cached_property
     def land_with_allowance(self):
         return self.land.buffer(OFF_LAND_M)
+
+    @cached_property
+    def land_within_allowance(self):
+        return self.land.buffer(-OFF_LAND_M)
 
     @cached_property
     def roads(self):
@@ -619,7 +632,8 @@ def m3_districts(ctx):
 @rule("M4")
 def m4_on_land(ctx):
     for kind in ("road", "park", "district", "building", "building-part", *VENUE_KINDS, "pitch", "plaza", "footway",
-                 "entrance", "parking", "depot", "parking-space", "gate", "track"):
+                 "entrance", "parking", "depot", "parking-space", "gate", "track", "runway", "taxiway", "apron",
+                 "boarding-gate"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
             if g is None:
@@ -760,6 +774,18 @@ def m9_venues(ctx):
                 yield f["id"], f"holds {len(_stadium_buildings(ctx, f))} buildings tagged building=stadium, not 1"
             if not any(pg is not None and inside.covers(pg) for pg in map(ctx.geom, ctx.of_kind("pitch"))):
                 yield f["id"], "holds no pitch"
+        elif ctx.kind(f) == "aerodrome":
+            iata = props.get("iata")
+            if not (isinstance(iata, str) and IATA.match(iata)):
+                yield f["id"], f"iata {iata!r} is not three capital letters"
+            for key in ("demand:passengers_year", "demand:passengers_day"):
+                if not _whole(props.get(key), 1):
+                    yield f["id"], f"{key} {props.get(key)!r} is not a whole number above 0"
+            terminals = [b for b in _terminals(ctx) if (bg := ctx.geom(b)) is not None and inside.covers(bg)]
+            if len(terminals) != 1:
+                yield f["id"], f"holds {len(terminals)} buildings tagged aeroway=terminal, not 1"
+            if not any((rg := _runway_surface(ctx, r)) is not None and inside.covers(rg) for r in ctx.of_kind("runway")):
+                yield f["id"], "holds no runway"
         else:
             short = props.get("short_name")
             if not (isinstance(short, str) and short.strip()):
@@ -775,6 +801,10 @@ def m9_venues(ctx):
         for b, bg in ways:
             if g.relate_pattern(bg, "T********"):
                 yield f["id"], f"overlaps {b['id']}"
+    for f in ctx.of_kind("building"):
+        aeroway = (f.get("properties") or {}).get("aeroway")
+        if aeroway is not None and aeroway != "terminal":
+            yield f["id"], f"aeroway={aeroway} is not allowed on a building: only terminal"
     for kind in ("pitch", "plaza"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
@@ -842,6 +872,14 @@ def m11_nearest_station(ctx):
     stations = {f"station/{i}": p for i, r in ctx.stations.items() if (p := ctx.point(r)) is not None}
     for f, g in _venue_sites(ctx):
         named = (f.get("properties") or {}).get("nearest_station")
+        if named is None and ctx.kind(f) == "aerodrome":
+            # An airport names its station once one serves it: once a station is within reach of its main entrances.
+            gates = _main_entrances(ctx, g)
+            near = sorted((min(e.distance(p) for e in gates), i) for i, p in stations.items()) if gates else []
+            if near and near[0][0] <= NEAREST_STATION_M:
+                yield f["id"], (f"names no nearest_station, but {near[0][1]} is {near[0][0]:.0f} m from its main "
+                                f"entrances, within {NEAREST_STATION_M} m")
+            continue
         if named not in stations:
             yield f["id"], f"nearest_station {named!r} is not a station"
             continue
@@ -1063,6 +1101,134 @@ def m17_yards(ctx):
     for f, _ in sites:
         if (f.get("properties") or {}).get("depot") in mode and not leads.get(f["id"]):
             yield f["id"], "a yard has no lead: a track with joins"
+
+
+def _terminals(ctx):
+    return [f for f in ctx.of_kind("building") if (f.get("properties") or {}).get("aeroway") == "terminal"]
+
+
+def _paved(ctx, f):
+    """A runway's or taxiway's paved surface in metres: its line widened by half its width on each side, square at
+    the ends. None when its geometry or width is unusable (F5, F7 and the rule itself report why)."""
+    g, width = ctx.geom(f), (f.get("properties") or {}).get("width")
+    if g is None or g.geom_type != "LineString" or not is_number(width) or width <= 0:
+        return None
+    return g.buffer(width / 2, cap_style="flat", join_style="mitre")
+
+
+_runway_surface = _paved
+
+
+def _aerodrome_sites(ctx):
+    return [(f, g) for f in ctx.of_kind("aerodrome") if (g := ctx.geom(f)) is not None]
+
+
+def _heading(a, b):
+    return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360
+
+
+RUNWAY_REF = re.compile(r"(0[1-9]|[12][0-9]|3[0-6])/(0[1-9]|[12][0-9]|3[0-6])\Z")
+
+
+@rule("M18")
+def m18_runways(ctx):
+    sites = _aerodrome_sites(ctx)
+    runways = [(f, _runway_surface(ctx, f)) for f in ctx.of_kind("runway")]
+    others = [(f, g) for kind in ("road", "building", "building-part", "parking")
+              for f in ctx.of_kind(kind) if (g := ctx.geom(f)) is not None]
+    for i, (f, surface) in enumerate(runways):
+        props = f.get("properties") or {}
+        g = ctx.geom(f)
+        if g is None:
+            continue  # F5, F7
+        width = props.get("width")
+        if not (is_number(width) and width > 0):
+            yield f["id"], f"width {width!r} is not a number of metres above 0"
+        coords = list(g.coords)
+        if len(coords) != 2:
+            yield f["id"], f"has {len(coords)} points: a runway is one straight line, end to end"
+        ref = props.get("ref")
+        m = RUNWAY_REF.match(ref) if isinstance(ref, str) else None
+        if not m:
+            yield f["id"], f"ref {ref!r} is not two runway numbers, 01 to 36, as NN/NN"
+        elif len(coords) == 2:
+            for number, (a, b) in zip(m.groups(), ((coords[0], coords[-1]), (coords[-1], coords[0]))):
+                heading = _heading(a, b)
+                off = abs((int(number) * 10 - heading + 180) % 360 - 180)
+                if off > RUNWAY_HEADING_DEG:
+                    yield f["id"], (f"runway {number} is at the end where the heading along the runway is "
+                                    f"{heading:.0f} degrees, {off:.0f} from {int(number) * 10}")
+        if surface is None:
+            continue
+        if not any(sg.buffer(AEROWAY_ALLOWANCE_M).covers(surface) for _, sg in sites):
+            yield f["id"], "its paved surface lies inside no aerodrome site"
+        for b, bg in others + [(r, rs) for r, rs in runways[i + 1:] if rs is not None]:
+            if surface.relate_pattern(bg, "T********"):
+                yield f["id"], f"its paved surface overlaps {b['id']}"
+
+
+@rule("M19")
+def m19_taxiways_aprons_gates(ctx):
+    sites = _aerodrome_sites(ctx)
+    inside = lambda g: any(sg.buffer(AEROWAY_ALLOWANCE_M).covers(g) for _, sg in sites)  # noqa: E731
+    near = lambda g, others: any(g.distance(o) <= AEROWAY_ALLOWANCE_M for o in others)  # noqa: E731
+    runways = [s for f in ctx.of_kind("runway") if (s := _runway_surface(ctx, f)) is not None]
+    taxiways = [(f, _paved(ctx, f)) for f in ctx.of_kind("taxiway")]
+    aprons = [(f, g) for f in ctx.of_kind("apron") if (g := ctx.geom(f)) is not None]
+    for i, (f, surface) in enumerate(taxiways):
+        width = (f.get("properties") or {}).get("width")
+        if not (is_number(width) and width > 0):
+            yield f["id"], f"width {width!r} is not a number of metres above 0"
+        if surface is None:
+            continue
+        if not inside(surface):
+            yield f["id"], "its paved surface lies inside no aerodrome site"
+        if not near(surface, runways + [t for j, (_, t) in enumerate(taxiways) if j != i and t is not None]):
+            yield f["id"], "touches no runway and no other taxiway"
+    for f, g in aprons:
+        if not inside(g):
+            yield f["id"], "lies inside no aerodrome site"
+        if not near(g, [t for _, t in taxiways if t is not None]):
+            yield f["id"], "touches no taxiway"
+    outlines = [(f, g.exterior) for f in _terminals(ctx) if (g := ctx.geom(f)) is not None and g.geom_type == "Polygon"]
+    seen = {}
+    for f in ctx.of_kind("boarding-gate"):
+        g = ctx.geom(f)
+        if g is None:
+            continue  # F5
+        ref = (f.get("properties") or {}).get("ref")
+        site = next((s["id"] for s, sg in sites if sg.buffer(AEROWAY_ALLOWANCE_M).covers(g)), None)
+        if site is None:
+            yield f["id"], "lies inside no aerodrome site"
+        elif (site, ref) in seen:
+            yield f["id"], f"has ref {ref!r}, as {seen[(site, ref)]} in the same aerodrome has"
+        else:
+            seen[(site, ref)] = f["id"]
+        if not any(ring.distance(g) <= AEROWAY_ALLOWANCE_M for _, ring in outlines):
+            yield f["id"], f"lies more than {AEROWAY_ALLOWANCE_M} m from the outline of every terminal"
+        if not near(g, [a for _, a in aprons]):
+            yield f["id"], "lies on no apron"
+
+
+@rule("M20")
+def m20_water_and_labels(ctx):
+    for f in ctx.of_kind("water") + ctx.of_kind("place"):
+        props = f.get("properties") or {}
+        g = ctx.geom(f)
+        if g is None or not (props.get("water") == "strait" or props.get("place") == "sea"):
+            continue
+        # The allowance of M4, the other way: slivers along the shore from rounding to 5 decimals.
+        if g.intersects(ctx.land_within_allowance):
+            on = g.intersection(ctx.land)
+            size = f"{on.area:.0f} m² of it lies" if g.geom_type == "Polygon" else "it lies"
+            yield f["id"], f"{size} on land, more than {OFF_LAND_M} m from the shore: a strait or a sea is water"
+    for f in ctx.map:
+        lp = (f.get("properties") or {}).get("label_point")
+        g = ctx.geom(f)
+        if g is None or not (isinstance(lp, list) and len(lp) == 2 and all(map(is_number, lp))):
+            continue  # F5
+        if not g.covers(Point(lp[0] * M_PER_DEG, lp[1] * M_PER_DEG)):
+            yield f["id"], "label_point lies outside the feature it labels"
 
 
 # ---------------------------------------------------------------- Network
