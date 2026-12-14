@@ -45,14 +45,16 @@ Each rule has a stable code so reports and tests can name it. A rule marked plan
 | M1 | `poi/city-hall` and `station/city-hall` are at exactly 0, 0. |
 | M2 | Each island has a coastline equal to its exterior ring. |
 | M3 | Districts on an island do not overlap by more than 1 m², and with lakes they cover the island except for at most 100 m² in all. The allowance absorbs slivers from rounding coordinates to 5 decimals. |
-| M4 | Roads, parks, districts, buildings, building parts, stadium sites, pitches, plazas and entrances lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
+| M4 | Roads, parks, districts, buildings, building parts, venue sites, pitches, plazas, footways and entrances lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
 | M5 | Each bridge crosses water and its `carries` names an existing alignment. |
 | M6 | Buildings do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under buildings. |
 | M7 | Every building part belongs to a building: its slug is that building's slug, a hyphen and more, and it lies inside that building with at most 1 m to spare. Its `height` is a number above its `min_height`, which is 0 or more, and no more than its building's `height` or 300 m. Every `building:colour` is `#rrggbb`. |
 | M8 | Two parts of one building that cover the same ground do not overlap in height: one's `min_height` is at or above the other's `height`. |
-| M9 | Each stadium site has a `capacity` that is a whole number above 0 and holds exactly one building tagged `building=stadium` and at least one pitch, each within 1 m. A site and a plaza overlap no road and no rail or bus alignment. Every pitch and plaza lies inside a stadium site, within 1 m, and under no building or building part. |
-| M10 | Every entrance lies within 1 m of a building's outline, and every building tagged `building=stadium` has at least four entrances on its outline. |
-| M11 | A stadium's `nearest_station` is the world id of a station, no more than 800 m from the stadium's building, and no other station is nearer to it. |
+| M9 | Each stadium site has a `capacity` that is a whole number above 0 and holds exactly one building tagged `building=stadium` and at least one pitch, each within 1 m. Each university site has a non-empty `short_name`, `demand:students` and `demand:staff` that are whole numbers above 0 and a `demand:beds`, when present, that is a whole number of 0 or more, and holds at least one building tagged `building=university`, within 1 m. A venue site (a stadium or a university) and a plaza overlap no road and no rail or bus alignment. Every pitch and plaza lies inside a venue site, within 1 m, and under no building or building part. |
+| M10 | Every entrance lies within 1 m of a building's outline. Every building tagged `building=stadium` has at least four entrances on its outline, and every venue site holds at least one entrance tagged `entrance=main`. |
+| M11 | A venue site's `nearest_station` is the world id of a station no more than 800 m from the nearest of the site's main entrances (`entrance=main`, inside the site within 1 m), and no other station is nearer to them: the station the venue faces. |
+| M12 | A footway is not a street. No more than 1 m of it lies within 1 m of a road, so it may cross a street but never runs along one, and it crosses no building's interior. The street model reads only `road` features, so no footway is a segment or meets a road at an intersection. |
+| M13 | Every feature whose slug is a venue site's slug, or begins with that slug and a hyphen, lies inside that site, within 1 m. |
 
 ### Network
 
@@ -131,5 +133,5 @@ Counts of stations, stops and lines describe the seed. The validator may report 
 
 ## Open questions
 
-1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a stadium to its nearest station) are first guesses from the seed and may need tuning.
+1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a venue's main entrances to its nearest station) are first guesses from the seed and may need tuning.
 2. Whether a minimum spacing between bus stops on a route should be a rule.
