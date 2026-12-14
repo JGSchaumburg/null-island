@@ -50,7 +50,7 @@ A tester picks a profile, reads its ground truth, runs a tool on the feeds and c
 
 A consumer that polls every 30 s instead of every 5 s sees one or two positions per block per pass. It can still recover segment speeds over many passes, but not single signal waits.
 
-Route 7 is the only bus route on the downtown grid ([the streets today](../world/streets.md#the-streets-today)). Outside downtown a segment is kilometres long, so a tool tested here has one downtown route to study until the world gains more.
+Four bus routes run on the downtown grid: route 7 on the ring and routes 9, 10 and 11 across it ([the streets today](../world/streets.md#the-streets-today), [downtown bus routes](../world/transit-network.md#downtown-bus-routes)). Routes 7 and 11 share six blocks of South 4th Street in one direction, so a tool can compare one segment's speed across two routes. Outside downtown a segment is kilometres long.
 
 ### The typical day
 
