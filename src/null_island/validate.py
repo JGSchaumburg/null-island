@@ -54,6 +54,9 @@ STADIUM_ENTRANCES = 4        # M10
 NEAREST_STATION_M = 800      # M11
 FOOTWAY_ALONG_ROAD_M = 1     # M12: a footway may lie this near a road for this long, so it may cross one
 VENUE_KINDS = ("stadium", "university")   # venue sites (specs/world/base-map.md#venue-sites)
+PARKING_ENTRANCE_ON_ROAD_M = 2    # M10
+PARKING_ENTRANCE_FROM_LOT_M = 40  # M10
+PARKING_FROM_STOP_M = 10     # M14
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
@@ -81,6 +84,8 @@ MAP_KINDS = {
                                "demand:students": ANY, "demand:staff": ANY}, {"demand:beds"}),
     "footway": ("LineString", {"highway": {"footway"}}, set()),
     "entrance": ("Point", {"entrance": {"main", "yes"}}, {"ref"}),
+    "parking": ("Polygon", {"amenity": {"parking"}, "parking": {"surface"},
+                            "access": {"yes", "customers", "permissive", "private"}, "capacity": ANY}, {"ref"}),
 }
 ALIGNMENT_KINDS = {"line", "route"}
 
@@ -604,7 +609,7 @@ def m3_districts(ctx):
 @rule("M4")
 def m4_on_land(ctx):
     for kind in ("road", "park", "district", "building", "building-part", *VENUE_KINDS, "pitch", "plaza", "footway",
-                 "entrance"):
+                 "entrance", "parking"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
             if g is None:
@@ -775,15 +780,32 @@ def m9_venues(ctx):
                         yield f["id"], f"overlaps {b['id']}"
 
 
+def _lot_of(ctx, entrance):
+    """The parking area an entrance belongs to: the one whose slug is the entrance's slug, or begins it with a hyphen."""
+    slug = entrance["id"].partition("/")[2]
+    lots = [f for f in ctx.of_kind("parking")
+            if slug == f["id"].partition("/")[2] or slug.startswith(f["id"].partition("/")[2] + "-")]
+    return max(lots, key=lambda f: len(f["id"]), default=None)
+
+
 @rule("M10")
 def m10_entrances(ctx):
     outlines = [(f, g.exterior) for f in ctx.of_kind("building")
                 if (g := ctx.geom(f)) is not None and g.geom_type == "Polygon"]
+    roads = [g for f in ctx.of_kind("road") if (g := ctx.geom(f)) is not None]
     count = {}
     for f in ctx.of_kind("entrance"):
         g = ctx.geom(f)
         if g is None:
             continue  # F5
+        lot = _lot_of(ctx, f)
+        if lot is not None:
+            if not any(r.distance(g) <= PARKING_ENTRANCE_ON_ROAD_M for r in roads):
+                yield f["id"], f"a parking entrance lies more than {PARKING_ENTRANCE_ON_ROAD_M} m from every road"
+            lg = ctx.geom(lot)
+            if lg is not None and lg.distance(g) > PARKING_ENTRANCE_FROM_LOT_M:
+                yield f["id"], f"lies {lg.distance(g):.0f} m from {lot['id']}, more than {PARKING_ENTRANCE_FROM_LOT_M} m"
+            continue
         on = [b for b, ring in outlines if ring.distance(g) <= ENTRANCE_ON_OUTLINE_M]
         if not on:
             yield f["id"], f"lies more than {ENTRANCE_ON_OUTLINE_M} m from every building's outline"
@@ -857,6 +879,32 @@ def m13_venue_features(ctx):
             fg = ctx.geom(f)
             if fg is not None and not inside.covers(fg):
                 yield f["id"], f"belongs to {site['id']} by its slug but lies outside it"
+
+
+@rule("M14")
+def m14_parking(ctx):
+    lots = [(f, g) for f in ctx.of_kind("parking") if (g := ctx.geom(f)) is not None]
+    if not lots:
+        return
+    others = _surface_ways(ctx)
+    for kind in (*VENUE_KINDS, "footway", "building", "building-part", "park", "water", "pitch", "plaza"):
+        others += [(f, g) for f in ctx.of_kind(kind) if (g := ctx.geom(f)) is not None]
+    points = [(f"station/{i}", p) for i, r in ctx.stations.items() if (p := ctx.point(r)) is not None]
+    points += [(f"stop/{i}", p) for i, r in ctx.stops.items() if (p := ctx.point(r)) is not None]
+    with_entrance = {_lot_of(ctx, f)["id"] for f in ctx.of_kind("entrance") if _lot_of(ctx, f) is not None}
+    for i, (f, g) in enumerate(lots):
+        props = f.get("properties") or {}
+        cap = props.get("capacity")
+        if not (isinstance(cap, int) and not isinstance(cap, bool) and cap > 0):
+            yield f["id"], f"capacity {cap!r} is not a whole number above 0"
+        if f["id"] not in with_entrance:
+            yield f["id"], "has no entrance"
+        for b, bg in others + lots[i + 1:]:
+            if g.relate_pattern(bg, "T********"):
+                yield f["id"], f"overlaps {b['id']}"
+        for pid, p in points:
+            if g.distance(p) < PARKING_FROM_STOP_M:
+                yield f["id"], f"lies {g.distance(p):.0f} m from {pid}, less than {PARKING_FROM_STOP_M} m"
 
 
 # ---------------------------------------------------------------- Network

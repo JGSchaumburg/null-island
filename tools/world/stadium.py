@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the stadium into the base map: its site, its bowl drawn in parts, its pitch, plaza and gates.
+"""Write the stadium into the base map: its site, its bowl drawn in parts, its pitch, plaza, gates and parking.
 
     python tools/world/stadium.py          # rewrites world/map.geojson in canonical form
     python tools/world/stadium.py --check  # exits 1 if the committed features differ
@@ -11,6 +11,11 @@ a middle tier and an upper tier. A roof canopy floats over each of the four stan
 are open, and each holds a low gate building that stands a little proud of the bowl. Each gate has an
 entrance on its outer face. A paved plaza rings the bowl and reaches out to the street corner at
 Easting station. The pitch lies open to the sky in the middle.
+
+Three surface parking lots (specs/world/base-map.md#parking) lie on the open land east and south of the
+stadium, away from Easting station and gate A, so the walk from transit stays the short one. Lot A and
+Lot C face Equator Street East, Lot B faces Radius Road. Each has one vehicle entrance on its road, where
+the driveway meets the street. The aisles are not in the map: a lot is not part of the street model.
 
 Every size is a whole number of 0.00001 degree units (about 1.1 m), so the coordinates are exact at
 5 decimals. Curves are sampled at whole degrees of one shared parameter, so parts that meet share
@@ -29,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAME = "Nil-Nil Stadium"
 
 SLUG = "eastport-stadium"
+LOT_SLUG = "eastport-lot"  # a lot lies outside the stadium's site, so its slug does not begin with SLUG (rule M13)
 CAPACITY = 32000
 NEAREST_STATION = "station/easting"
 SPORT = "soccer"
@@ -44,6 +50,30 @@ FORECOURT = (2213, -12)   # the plaza's corner at Equator Street East and Radius
 LOWER, MIDDLE, UPPER, GATE = (0, 24), (24, 42), (42, 60), (24, 66)
 ROOF = (20, 60)
 BREAKS = sorted({*LOWER, *MIDDLE, *UPPER, *GATE})
+
+# Parking: one space per four seats, at about 30 m² a space with its share of the aisles.
+SEATS_PER_SPACE = 4
+M2_PER_SPACE = 30
+M_PER_DEG = 111_320       # the distance rule, specs/world/format.md
+# Radius Road runs straight between these two points beside the stadium, and Equator Street East along
+# latitude 0. Lots stand back ROAD_GAP units from them.
+RADIUS_ROAD = ((2201, 0), (2033, -842))
+ROAD_GAP = 20
+
+
+def _radius_road_x(y):
+    """Where Radius Road is at latitude y, in units, beside the stadium."""
+    (x0, y0), (x1, y1) = RADIUS_ROAD
+    return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+
+
+# Each lot: its corners in units, and where its entrance meets its road.
+LOTS = {
+    "a": ([(2525, -ROAD_GAP), (2525, -290), (2760, -290), (2760, -ROAD_GAP)], (2640, 0)),
+    "b": ([(round(_radius_road_x(-305)) + ROAD_GAP, -305), (round(_radius_road_x(-520)) + ROAD_GAP, -520),
+           (2450, -520), (2450, -305)], (_radius_road_x(-412), -412)),
+    "c": ([(2800, -ROAD_GAP), (2800, -290), (3040, -290), (3040, -ROAD_GAP)], (2920, 0)),
+}
 
 # The stands run from gate to gate, as ranges of the curve parameter in degrees: 0 is east, 90 north.
 STANDS = {"north": (45, 135), "west": (135, 225), "south": (225, 315), "east": (315, 405)}
@@ -152,13 +182,28 @@ def _pitch():
     return _close([(x - a, y - b), (x + a, y - b), (x + a, y + b), (x - a, y + b)])
 
 
+def _area_m2(ring):
+    """A ring's area in square metres by the distance rule, from its coordinates in degrees."""
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:]))) / 2 * M_PER_DEG ** 2
+
+
+def lots():
+    """(letter, ring in degrees, capacity, entrance in degrees) for every lot. A lot holds one space per
+    M2_PER_SPACE square metres, rounded down to ten."""
+    out = []
+    for letter, (corners, (ex, ey)) in LOTS.items():
+        ring = _close(corners)
+        out.append((letter, ring, int(_area_m2(ring) // M2_PER_SPACE) // 10 * 10, [_deg(ex), _deg(ey)]))
+    return out
+
+
 def _feature(ident, props, gtype, coordinates):
     return {"type": "Feature", "id": ident, "properties": {"id": ident, **props},
             "geometry": {"type": gtype, "coordinates": coordinates}}
 
 
 def features():
-    """The site, the outline, the parts, the pitch, the plaza and the entrances, as base map features."""
+    """The site, the outline, the parts, the pitch, the plaza, the entrances and the lots, as base map features."""
     ps = parts()
     out = []
     for slug, ring, lo, hi, colour in ps:
@@ -181,12 +226,20 @@ def features():
         out.append(_feature(f"entrance/{SLUG}-gate-{gate}", {"name": f"{NAME} gate {gate.upper()}",
                                                             "entrance": "main", "ref": gate.upper()},
                             "Point", _entrance(gate)))
+    for letter, ring, capacity, entrance in lots():
+        lot = f"{LOT_SLUG}-{letter}"
+        name = f"{NAME} Lot {letter.upper()}"
+        out.append(_feature(f"parking/{lot}", {"name": name, "amenity": "parking", "parking": "surface",
+                                               "access": "customers", "capacity": capacity,
+                                               "ref": f"Lot {letter.upper()}"}, "Polygon", [ring]))
+        out.append(_feature(f"entrance/{lot}", {"name": f"{name} entrance", "entrance": "yes",
+                                                "ref": f"Lot {letter.upper()}"}, "Point", entrance))
     return out
 
 
 def ours(f):
     kind, _, slug = f["id"].partition("/")
-    return slug == SLUG or slug.startswith(f"{SLUG}-")
+    return slug == SLUG or slug.startswith((f"{SLUG}-", f"{LOT_SLUG}-"))
 
 
 def main():
