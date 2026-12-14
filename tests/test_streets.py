@@ -37,10 +37,10 @@ def put_the_ring_back(w):
     w.write_features(MAP, feats)
 
 
-# The roads outside the grid that this file counts: main's on 2026-12-14. A road another change adds is set aside
+# The roads outside the grid that this file counts: main's on 2026-12-14, and the airport's two. A road another change adds is set aside
 # when counting, so these counts hold until that change updates them (specs/world/streets.md#the-streets-today).
-OUTSIDE = ("epsilon-loop-road", "equator-street-east", "equator-street-west", "meridian-avenue-north",
-           "meridian-avenue-south", "northeast-boulevard", "radius-road", "shore-road")
+OUTSIDE = ("airport-way", "epsilon-loop-road", "equator-street-east", "equator-street-west", "meridian-avenue-north",
+           "meridian-avenue-south", "nanosecond-way", "northeast-boulevard", "radius-road", "shore-road")
 
 
 def counted(w, *extra):
@@ -85,9 +85,9 @@ def route_7_intersections():
 
 
 def test_the_counts(st):
-    assert len(st.roads) == 42
-    assert len(st.intersections) == 299
-    assert len(st.segments) == 565
+    assert len(st.roads) == 44                 # 42, and the airport's Airport Way and Nanosecond Way
+    assert len(st.intersections) == 300
+    assert len(st.segments) == 568
     grid = [i for i in st.intersections.values() if set(i.roads) <= set(GRID)]
     assert len(grid) == 284
     ends = {}
@@ -102,10 +102,11 @@ def test_the_counts(st):
     joins = [i for i in outside if set(i.roads) & set(GRID)]
     assert sorted(ends[i.id] for i in joins) == [3, 4, 4, 4, 4]      # the roads out of downtown meet the grid's edge
     rest = [i for i in outside if i not in joins]
-    assert len(rest) == 10 and all({"radius-road", "shore-road"} & set(i.roads) for i in rest)
+    assert len(rest) == 11
+    assert [i.id for i in rest if not {"radius-road", "shore-road"} & set(i.roads)] == ["airport-way--nanosecond-way"]
     assert sum(1 for s in st.segments.values() if s.road in GRID) == 544
     out = sorted(round(s.length) for s in st.segments.values() if s.road not in GRID)
-    assert len(out) == 21 and out[0] == 173 and out[-1] == 6161
+    assert len(out) == 24 and out[0] == 173 and out[-1] == 6161
 
 
 def test_classes(st):
@@ -113,10 +114,10 @@ def test_classes(st):
     for i in st.intersections.values():
         by[i.highway] = by.get(i.highway, 0) + 1
     assert by == {("residential", "residential"): 220, ("residential", "secondary"): 60,
-                  ("secondary", "secondary"): 4, ("primary", "primary"): 10,
+                  ("secondary", "secondary"): 4, ("primary", "primary"): 9, ("primary", "primary", "primary"): 1, ("primary", "secondary"): 1,
                   ("primary", "residential", "residential"): 5}
-    assert sum(1 for s in st.segments.values() if s.highway == "secondary") == 65
-    assert sum(1 for s in st.segments.values() if s.highway == "primary") == 20
+    assert sum(1 for s in st.segments.values() if s.highway == "secondary") == 67   # and Nanosecond Way's two
+    assert sum(1 for s in st.segments.values() if s.highway == "primary") == 21   # and Airport Way
 
 
 def test_bus_segments(st):
@@ -249,7 +250,7 @@ def test_the_published_file(st):
     text = st.geojson()
     feats = json.loads(text)["features"]
     assert geojson.dumps(feats) == text
-    assert len(feats) == 299 + 565
+    assert len(feats) == 300 + 568
     seg = next(f for f in feats if f["id"] == "segment/grid-y+4/grid-x+3/grid-x+4")
     assert seg["properties"] == {"id": "segment/grid-y+4/grid-x+3/grid-x+4", "road": "road/grid-y+4",
                                  "name": "North 4th Street", "highway": "secondary", "length_m": 200.4,

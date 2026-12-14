@@ -18,6 +18,22 @@ MAP = "world/map.geojson"
 ALIGNMENTS = "world/alignments.geojson"
 
 
+AIRPORT_ROADS = ("road/airport-way", "road/nanosecond-way")
+
+
+class WithoutAirportRoads:
+    """A world read as it is, except that its map leaves out the airport's two roads, the only roads added since the
+    stadium, the university and the depots were placed (specs/world/streets.md#the-streets-today). Their tests check
+    with it that they added no street."""
+
+    def __init__(self, w):
+        self._w = w
+        self.map = [f for f in w.map if f["id"] not in AIRPORT_ROADS]
+
+    def __getattr__(self, name):
+        return getattr(self._w, name)
+
+
 class WorldCopy:
     def __init__(self, root):
         self.root = Path(root)
