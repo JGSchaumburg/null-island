@@ -31,6 +31,8 @@ Only vehicles in service are in the feed. A vehicle not in service (parked befor
 
 This is an output rule. The state keeps what every block's vehicle is doing at every moment (on a trip, in a turnaround, pulling out, parked, or out of service), and only the GTFS Realtime feeds filter it, because the planned operational feeds ([future extensions](../principles.md#future-extensions)) report non-revenue time too.
 
+Planned with [depots and non-revenue movement](../behaviors/non-revenue.md#what-each-public-feed-shows): the state gains each vehicle's day at its depot and its deadheads. The rule above does not change, and no byte of these feeds changes by default: a pull-out is planned to reach the first stop exactly `pull_out_s` before the first departure, when the rule already puts the vehicle there, and a pull-in starts at the last arrival, when the rule already takes it out. The rule factor `non-revenue` adds vehicles on deadheads and laid over at terminals to VehiclePositions, with no `trip`. Fleet numbers may replace block ids as `vehicle.id` ([decision 5](../behaviors/non-revenue.md#open-decisions-for-the-owner)).
+
 At `t`, a vehicle's trip is the first trip of its block whose last arrival is after `t`. If there is none, the block is done and the vehicle is not in service. Otherwise it is in service exactly when one of these holds:
 
 - the trip is in progress: `d_1 <= t < a_n`,

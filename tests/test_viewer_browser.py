@@ -349,9 +349,43 @@ PARKING_LAYERS = ["parking", "parking-rows", "parking-stalls", "parking-entrance
 LOTS_AT = (0.0258, -0.0026)
 
 
+def depot_slugs(world):
+    return [f["id"].partition("/")[2] for f in world["features"] if f["properties"].get("depot")]
+
+
+def is_apron(f, depots):
+    """A depot's apron: a parking area whose slug begins with its depot's slug and a hyphen (base-map.md#depots)."""
+    return any(f["id"].partition("/")[2].startswith(f"{d}-") for d in depots)
+
+
 def lots(base):
-    return sorted((f for f in served_world(base)["features"] if f["properties"].get("amenity") == "parking"),
+    """The parking lots: every parking area but a depot's apron, which draws its mapped bays instead."""
+    world = served_world(base)
+    depots = depot_slugs(world)
+    return sorted((f for f in world["features"] if f["properties"].get("amenity") == "parking" and not is_apron(f, depots)),
                   key=lambda f: f["id"])
+
+
+def test_a_depot_is_drawn_by_its_tags_with_its_apron_bays_and_no_worked_out_stall_rows(base, browser):
+    world = served_world(base)
+    by_id = {f["id"]: f for f in world["features"]}
+    apron = by_id["parking/waypoint-garage-apron"]
+    ring = apron["geometry"]["coordinates"][0]
+    centre = (sum(c[0] for c in ring[:-1]) / (len(ring) - 1), sum(c[1] for c in ring[:-1]) / (len(ring) - 1))
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        jump(p, 15.2, at=centre)
+        assert "depot/waypoint-garage" in rendered(p, "depot-site")
+        assert apron["id"] in rendered(p, "parking"), "an apron takes the parking fill"
+        assert "Waypoint Garage" in rendered(p, "label-depot", "name")
+        assert all("Waypoint Garage" not in (x or "") for x in rendered(p, "label-parking", "label")), "no P label"
+        jump(p, 17.5, at=centre)
+        assert any(i.startswith("parking-space/waypoint-garage-") for i in rendered(p, "depot-bays"))
+        assert apron["id"] not in rendered(p, "parking-rows") + rendered(p, "parking-stalls"), "its bays are mapped"
+        p.clean(base)
+    finally:
+        p.close()
 
 
 def test_parking_is_drawn_by_its_tags_with_stall_rows_close_in(base, browser):
@@ -361,7 +395,8 @@ def test_parking_is_drawn_by_its_tags_with_stall_rows_close_in(base, browser):
     try:
         p.updates(1)
         jump(p, 15.6, at=LOTS_AT)
-        assert rendered(p, "parking") == [f["id"] for f in parking]
+        # Waypoint Garage's apron, across Equator Street East from the lots, takes the same fill.
+        assert rendered(p, "parking") == sorted([f["id"] for f in parking] + ["parking/waypoint-garage-apron"])
         assert rendered(p, "label-parking", "label") == sorted(f["properties"].get("ref") or f["properties"]["name"] for f in parking)
         assert rendered(p, "parking-entrances") == lot_entrances(world)
         assert set(lot_entrances(world)).isdisjoint(rendered(p, "entrances"))
@@ -395,8 +430,10 @@ def test_parking_lies_over_the_ground_and_under_the_roads_vehicles_and_buildings
 
 
 def test_parking_changes_no_pixel_outside_the_lots_and_their_entrances(base, browser):
-    """Drawing parking moves nothing else: hiding its layers changes only pixels on the lots and at their entrances."""
-    world, parking = served_world(base), lots(base)
+    """Drawing parking moves nothing else: hiding its layers changes only pixels on the parking areas (the lots and a
+    depot's apron, which takes the same fill) and at the lots' entrances."""
+    world = served_world(base)
+    parking = [f for f in world["features"] if f["properties"].get("amenity") == "parking"]
     entrances = [f for f in world["features"] if f["id"] in lot_entrances(world)]
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}", width=900, height=700)
     try:

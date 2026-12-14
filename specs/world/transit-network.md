@@ -25,6 +25,8 @@ The world records, the validator, the GTFS Schedule build, the realtime service 
 
 So City Hall station is `world/transit/stations/city-hall.toml`, bus stop 42 is `world/transit/stops/bus-0042.toml`, and the third stop of bus route 7 is `world/transit/route-stops/bus-7/030.toml`.
 
+Planned: a seventh sheet, `depots`, root `world/transit/depots`, one record per depot, keyed by the slug of its `depot` feature in the base map, says which routes or lines the depot serves, when operators report and sign off, and the first number of its fleet ([non-revenue movement](../behaviors/non-revenue.md#depots)). It has no world id of its own: the depot's world id is its map feature's.
+
 Lines and routes are separate sheets because they serve different things: a line lists stations, which get platforms in GTFS; a route lists bus stops. Both become rows of `routes.txt`.
 
 ### Fields

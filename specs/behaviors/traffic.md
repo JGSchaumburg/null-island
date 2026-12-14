@@ -15,7 +15,7 @@ The owner set the scope on 2026-12-13: "I don't think we want to get into actual
 
 ## Applies To
 
-Bus trips only. The street model, the `world/traffic/` sheets, the `slowdowns` and `waits` disruption sheets, the bus timetable in the schedule feed, the realtime timeline of buses, VehiclePositions and TripUpdates for buses, the truth endpoints ([endpoints](../api/endpoints.md#ground-truth)), `tools/traffic_score.py`, the validator, and the `null-island traffic` command. Rail and subway do not run on streets. Traffic changes nothing for them, and their slow zones stay `delays` records.
+Bus trips only, and bus deadheads, which take the typical day's speeds and expected waits once [built](non-revenue.md#the-vehicle-day) but no draws. The street model, the `world/traffic/` sheets, the `slowdowns` and `waits` disruption sheets, the bus timetable in the schedule feed, the realtime timeline of buses, VehiclePositions and TripUpdates for buses, the truth endpoints ([endpoints](../api/endpoints.md#ground-truth)), `tools/traffic_score.py`, the validator, and the `null-island traffic` command. Rail and subway do not run on streets. Traffic changes nothing for them, and their slow zones stay `delays` records.
 
 ## Details
 
