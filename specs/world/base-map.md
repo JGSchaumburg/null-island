@@ -2,7 +2,7 @@
 
 ## Rule
 
-`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and the university. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
+`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and its parking, and the university. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
 
 The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/sketch-map.png).
 
@@ -32,7 +32,8 @@ The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/ske
 | `pitch` | Polygon | `leisure=pitch`, `sport` | | 2 |
 | `plaza` | Polygon | `highway=pedestrian`, `area=yes` | | 1 |
 | `footway` | LineString | `highway=footway` | | 9 |
-| `entrance` | Point | `entrance=main` or `yes` | `ref` | 7 |
+| `entrance` | Point | `entrance=main` or `yes` | `ref` | 10 |
+| `parking` | Polygon | `amenity=parking`, `parking=surface`, `access=yes`, `customers`, `permissive` or `private`, `capacity` | `ref` | 3 |
 
 Every feature also has `id` and `name`. Tags not in this table are not allowed until this spec lists them.
 
@@ -90,9 +91,28 @@ A university is a campus that draws students and staff every day of term. It is 
 
 A university is drawn by a small committed script, like the stadium. The provisional building generator leaves alone any block with a base-map building.
 
+### Parking
+
+A venue that draws a crowd by car has surface parking beside its site, drawn as OpenStreetMap draws it:
+
+- **A lot** is a `parking` feature, `amenity=parking` and `parking=surface`, with `access` (`customers` for a venue's own lot), its `capacity` in spaces as a whole number, and its `name`. `ref` is the lot's short name as its signs give it, such as `Lot A`. A lot that serves a venue is named for it: its name begins with the venue's name. A lot lies outside the venue's site, so its slug does not begin with the venue's slug ([M13](validation.md#map)): Nil-Nil Stadium's lots are `parking/eastport-lot-a` to `-c`.
+- **A lot keeps clear** of every road, footway, rail or bus alignment, venue site, building, building part, pitch, plaza, park and lake, and of every other lot, and lies at least 10 m from every station and stop ([M14](validation.md#map)).
+- **A lot is not a street.** Only `road` features are streets ([streets](streets.md)). A lot's aisles are not in the map, so no segment or intersection comes from a lot and the street model's counts do not change when one is added. A map may draw stall rows inside a lot from its outline.
+- **Vehicle entrances** are `entrance` points, `entrance=yes`, as a building's other doors are, with the lot's `ref`. A lot's entrance has the lot's slug, or that slug, a hyphen and more. It stands where the driveway meets the street: within 2 m of a road and no more than 40 m from its lot. Every lot has at least one.
+
+Nil-Nil Stadium has three lots, written by the stadium's own script. They are sized the way a North American venue whose crowd mostly drives is sized: one space per four seats, 8,000 spaces for 32,000 seats, at about 30 m² a space with its share of the aisles, about 24 hectares. Each lot's `capacity` is its area divided by 30 m², rounded down to ten: 8,050 spaces on 24.2 hectares in all. The lots lie on the open land east and south of the stadium, away from Easting station and gate A, so the walk from transit stays the short one and the station side stays open:
+
+| Lot | Where | Area | Spaces | Entrance |
+|---|---|---|---|---|
+| Lot A | East of the stadium, facing Equator Street East | 7.9 ha | 2,620 | Equator Street East, between the Easting Station and Equator Street East at Eastport stops (routes 4 and 5) |
+| Lot B | South of the stadium, facing Radius Road | 8.3 ha | 2,760 | Radius Road, north of the Radius Road at Eastport (2) stop (route 1) |
+| Lot C | East of Lot A, past the Equator Street East at Eastport stop | 8.0 ha | 2,670 | Equator Street East, just east of that stop (routes 4 and 5) |
+
+The entrances are where event traffic would meet the buses. Later work can use them, and none of it is built: slowdowns and waits on the street segments beside each entrance before and after a game, as cars queue to turn in or wait to leave, holding up routes 1, 4 and 5 ([traffic](../behaviors/traffic.md)), and a closure of Equator Street East or Radius Road beside the lots, with a detour for the routes that run there.
+
 ### The seed
 
-The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
+The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station, with three surface parking lots east and south of it. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
 
 Grid streets are numbered out from Meridian Avenue and Equator Street, except where a street carries a name instead. A renamed street keeps its id.
 
