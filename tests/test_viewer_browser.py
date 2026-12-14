@@ -219,8 +219,10 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
 
 def test_the_stadium_grounds_are_drawn_by_their_tags(base, browser):
     world = served_world(base)
-    of_kind = lambda k: sorted(f["id"] for f in world["features"] if f["id"].startswith(f"{k}/"))
-    gates = sorted(f["properties"]["ref"] for f in world["features"] if f["id"].startswith("entrance/"))
+    # The stadium's own grounds, by its slug: the camera at the stadium does not reach the university's.
+    ours = lambda f, k: f["id"].startswith(f"{k}/eastport-stadium")
+    of_kind = lambda k: sorted(f["id"] for f in world["features"] if ours(f, k))
+    gates = sorted(f["properties"]["ref"] for f in world["features"] if ours(f, "entrance"))
     stadium_buildings = sorted(f["id"] for f in world["features"] if f["properties"].get("building") == "stadium")
     assert of_kind("pitch") and of_kind("plaza") and len(gates) >= 4, "the stadium's grounds are served whole"
     site = stadium_site(base)
