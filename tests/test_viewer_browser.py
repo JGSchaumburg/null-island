@@ -12,6 +12,7 @@ It starts `null-island serve` on a free port, opens the page in headless Chromiu
 software, and checks what specs/screens/map-viewer.md says the page shows. Frame rates here say nothing
 about a laptop or a phone; the test only prints the median frame time as a floor for this machine.
 """
+import base64
 import json
 import math
 import os
@@ -180,6 +181,156 @@ def test_city_hall_is_drawn_by_its_parts_beside_the_station_label(base, browser)
                       ".map((f) => f.properties.name)")
         assert "City Hall" in labels
         p.clean(base)
+    finally:
+        p.close()
+
+
+# The stadium's grounds (specs/screens/map-viewer.md#map), read from the world as served, never hardcoded.
+GROUNDS_LAYERS = ["grounds-floor", "grounds-pitch", "grounds-pitch-markings", "grounds-plaza", "entrances",
+                  "label-entrance", "label-stadium"]
+STADIUM_AT = (0.02347, -0.00143)
+
+
+def served_world(base):
+    with urllib.request.urlopen(f"{base}/world/map.geojson", timeout=30) as r:
+        return json.load(r)
+
+
+def stadium_site(base):
+    return next(f for f in served_world(base)["features"] if f["properties"].get("leisure") == "stadium")
+
+
+def rendered(p, layer, prop="id"):
+    """The distinct values of a property among a layer's features drawn on screen."""
+    return sorted(set(p.js(f"window.__viewer.state.map.queryRenderedFeatures({{layers: ['{layer}']}})"
+                           f".map((f) => f.properties['{prop}'])")))
+
+
+def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
+    """Move the camera and wait until the map has drawn and placed its labels there."""
+    p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
+        const map = window.__viewer.state.map;
+        map.once('idle', () => done());
+        map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
+        map.triggerRepaint();
+    })""", [at[0], at[1], zoom, pitch, bearing])
+    p.page.wait_for_timeout(400)
+
+
+def test_the_stadium_grounds_are_drawn_by_their_tags(base, browser):
+    world = served_world(base)
+    of_kind = lambda k: sorted(f["id"] for f in world["features"] if f["id"].startswith(f"{k}/"))
+    gates = sorted(f["properties"]["ref"] for f in world["features"] if f["id"].startswith("entrance/"))
+    stadium_buildings = sorted(f["id"] for f in world["features"] if f["properties"].get("building") == "stadium")
+    assert of_kind("pitch") and of_kind("plaza") and len(gates) >= 4, "the stadium's grounds are served whole"
+    site = stadium_site(base)
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        jump(p, 17)
+        assert rendered(p, "grounds-pitch") == of_kind("pitch")
+        assert rendered(p, "grounds-plaza") == of_kind("plaza")
+        assert rendered(p, "grounds-floor") == stadium_buildings
+        assert p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['grounds-pitch-markings']}).length") >= 5
+        assert rendered(p, "entrances") == of_kind("entrance")
+        # Close in, every gate is labelled from its ref.
+        assert rendered(p, "label-entrance", "ref") == gates
+        # The stadium's name comes from its site's tags, and hovering over it gives the seats.
+        assert rendered(p, "label-stadium", "name") == [site["properties"]["name"]]
+        x, y = p.js("""(() => { const map = window.__viewer.state.map;
+            const f = map.queryRenderedFeatures({layers: ['label-stadium']})[0];
+            const at = map.project(f.geometry.coordinates); return [at.x, at.y]; })()""")
+        p.page.mouse.move(x, y)
+        p.page.wait_for_timeout(300)
+        card = p.js("document.getElementById('details-body').innerText")
+        assert site["properties"]["name"] in card
+        assert f"Stadium, {site['properties']['capacity']:,} seats" in card
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_gates_are_labelled_only_close_in_and_the_stadium_at_landmark_zooms(base, browser):
+    site = stadium_site(base)
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        jump(p, 16)
+        assert len(rendered(p, "entrances")) >= 4, "the gates are marked"
+        assert rendered(p, "label-entrance", "ref") == [], "no gate labels below zoom 16.5"
+        # A line layer's features stay queryable just under its minzoom, so ask whether it is drawn.
+        assert p.js("(() => { const m = window.__viewer.state.map; return m.getLayer('grounds-pitch-markings').isHidden(m.getZoom()); })()")
+        jump(p, 14.5)
+        assert rendered(p, "entrances") == []
+        assert rendered(p, "grounds-pitch") != []
+        # Downtown and Eastport together, tilted: the stadium is named, and so is Easting beside it.
+        jump(p, 13.6, pitch=30, at=(0.0115, -0.0012))
+        assert rendered(p, "label-stadium", "name") == [site["properties"]["name"]]
+        assert "Easting" in rendered(p, "label-station", "name")
+        jump(p, 12.5, at=(0.0115, -0.0012))
+        assert rendered(p, "label-stadium", "name") == [], "below zoom 13 the stadium takes no label"
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_grounds_sit_under_the_roads_and_buildings_and_labels_on_top(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        order = p.js("window.__viewer.state.map.getStyle().layers.map((l) => l.id)")
+        at = order.index
+        assert at("lake") < at("grounds-floor") < at("grounds-pitch") < at("grounds-pitch-markings") < at("grounds-plaza")
+        assert at("grounds-plaza") < at("road-casing") < at("route-bus") < at("stations")
+        # Vehicles are drawn just under the first extrusion layer; entrances and labels over the buildings.
+        assert at("stations") < at("buildings") < at("buildings-world") < at("entrances") < at("label-road")
+        assert at("buildings-world") < at("label-entrance") and at("label-stadium") < at("label-station")
+        assert p.js("window.__viewer.state.vehicles.overlay._deck.props.layers.map((l) => l.props.beforeId)") == ["buildings"] * 2
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_grounds_change_no_pixel_outside_the_stadium_site(base, browser):
+    """Drawing the grounds moves nothing else: hiding their layers changes only pixels inside the site."""
+    site = stadium_site(base)
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}", width=900, height=700)
+    try:
+        p.updates(1)
+        jump(p, 16.4)
+        p.js("document.getElementById('panel').style.visibility = 'hidden'")
+        p.page.wait_for_timeout(300)
+        shots = [p.page.screenshot()]
+        p.page.evaluate("""(layers) => new Promise((done) => {
+            const map = window.__viewer.state.map;
+            map.once('idle', () => done());
+            for (const id of layers) map.setLayoutProperty(id, 'visibility', 'none');
+        })""", GROUNDS_LAYERS)
+        p.page.wait_for_timeout(400)
+        shots.append(p.page.screenshot())
+        changed = p.page.evaluate("""async (pngs) => {
+            const load = async (b64) => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height);
+            };
+            const [x, y] = [await load(pngs[0]), await load(pngs[1])];
+            let box = null;
+            for (let i = 0; i < x.data.length; i += 4) {
+                const d = Math.abs(x.data[i] - y.data[i]) + Math.abs(x.data[i + 1] - y.data[i + 1]) + Math.abs(x.data[i + 2] - y.data[i + 2]);
+                if (d < 6) continue;
+                const px = (i / 4) % x.width, py = Math.floor(i / 4 / x.width);
+                box = box ? [Math.min(box[0], px), Math.min(box[1], py), Math.max(box[2], px), Math.max(box[3], py)] : [px, py, px, py];
+            }
+            return box;
+        }""", [base64.b64encode(s).decode() for s in shots])
+        assert changed, "the grounds draw something"
+        pts = p.page.evaluate("(ring) => ring.map((c) => { const q = window.__viewer.state.map.project(c); return [q.x, q.y]; })",
+                              site["geometry"]["coordinates"][0])
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        margin = 3   # antialiasing at the plaza's edge
+        assert min(xs) - margin <= changed[0] and changed[2] <= max(xs) + margin, (changed, min(xs), max(xs))
+        assert min(ys) - margin <= changed[1] and changed[3] <= max(ys) + margin, (changed, min(ys), max(ys))
     finally:
         p.close()
 

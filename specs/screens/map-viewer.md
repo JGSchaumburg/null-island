@@ -58,10 +58,17 @@ It makes no request to any other host: no third-party basemap, tile server, font
 - Water is the background. Islands are land, districts are tinted by `landuse`, parks are green, lakes and straits are water.
 - Roads are drawn by `highway` class, primary widest. Grid streets appear from about zoom 14.
 - Buildings are extruded to their height ([base-map.md](../world/base-map.md)), in one plain colour under MapLibre's default light, with no shadows. A building with parts is drawn by its parts alone, each from its `min_height` to its `height`. A building or part with a `building:colour` is drawn in that colour; Null Island City Hall uses a warm pale stone for its block, a deeper stone for the upper tower and a muted blue-green for the cap, so it stands apart from the grey provisional boxes. World buildings are one extrusion layer, drawn after the provisional set. Where the base map has no building, the viewer draws the provisional set ([Buildings](#buildings)).
-- The stadium's grounds are drawn under its building, planned (plan `viewer-stadium-grounds`): the `pitch` as a flat grass-green fill, the `plaza` as a flat pale paving fill, both at street level and from the zoom where buildings appear, and each `entrance` as a small dark mark with its `ref` (`A` to `D`) as a label from about zoom 16. The stadium site itself is not filled, so the district's colour shows around the plaza. Until then the open centre of the bowl shows the district's colour.
+- A stadium's grounds are drawn by their tags, so a second venue needs no change to the viewer ([base-map.md](../world/base-map.md#stadiums)):
+  - Any `leisure=pitch` is a flat grass-green fill at street level. A `sport=soccer` pitch with four corners gets white markings from about zoom 16.5, worked out in the browser from its outline: the touchlines and goal lines, the halfway line, the centre circle (9.15 m) and the two penalty areas (16.5 m deep, 40.3 m wide). Below that zoom they would blur into the fill, so they are not drawn.
+  - The open centre of a `building=stadium` outline, its inner ring, is a darker grass-green fill around the pitch, so the floor of the bowl reads as turf and not as the district.
+  - Any `highway=pedestrian` area (`area=yes`) is a flat pale paving fill at street level, a warm grey apart from the roads' white and from every district's colour.
+  - The stadium site itself (`leisure=stadium`) is not filled, so the district's colour shows around the plaza.
+  - Each `entrance` is a small dark disc with a white ring, from zoom 15. From about zoom 16.5 its `ref` is a label beside it: `Gate A` for `entrance=main`, the bare `ref` for any other door. The discs and their labels are drawn over the buildings, as the other labels are, since an entrance sits on its building's outline where an extruded wall would hide it.
+  - A named `leisure=stadium` site takes its `name` as a label from zoom 13, where park names appear: at its centre, or just beside the venue where a station's label leaves no room there. Hovering over the label, or tapping it, shows the name and its `capacity` ([Details on hover or tap](#details-on-hover-or-tap)).
+  - Order, from the ground up: districts, parks and lakes, the bowl floor, the pitch, its markings, the plaza, then the roads, the network and the stops, the vehicles, the extruded buildings, and the entrances and labels on top. The plaza never overlaps a road ([M9](../world/validation.md#map)), so no road is hidden.
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
-- Labels come from `name`: islands, districts, water, stations, then parks, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it.
+- Labels come from `name`: islands, districts, water, stations, then parks, stadiums, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it. A stadium is labelled by its site, not its building.
 - A fixed note says the city is fictional and the map is not for navigation, says the buildings are provisional while they are, and gives the project's license and a link to the repo.
 - A legend lists every line and route with its colour, ref and name, grouped by mode, and shows the vehicle marker of each mode. On a narrow screen it starts folded.
 
@@ -130,7 +137,7 @@ The viewer shows what the trip updates and alerts feeds say, at the drawn time, 
 
 ### Details on hover or tap
 
-Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed. Clicking or tapping pins it as a card, at the bottom right, or across the bottom on a narrow screen, clear of the time controls, until its close button (at least 40 pixels square on a touch screen), a tap on empty map, or a tap on something else. A pinned vehicle card follows its vehicle: it is rewritten after each update and each trip updates read, and closes when the vehicle leaves the feed.
+Hovering over a vehicle, station, bus stop or stadium name with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed. Clicking or tapping pins it as a card, at the bottom right, or across the bottom on a narrow screen, clear of the time controls, until its close button (at least 40 pixels square on a touch screen), a tap on empty map, or a tap on something else. A pinned vehicle card follows its vehicle: it is rewritten after each update and each trip updates read, and closes when the vehicle leaves the feed.
 
 - A vehicle: its label, its line or route (ref and name), its trip's headsign, whether it is stopped at or in transit to which stop (by name, from the feed's `current_status` and `stop_id`), its delay, and its vehicle and trip ids.
   - **The delay** is the trip update's `delay` for the vehicle's trip and `start_date`, from the last trip updates read: `on time` at 0, `40 s late` under a minute, `2 min late` from a minute (rounded to the nearest minute), and `early` the same way. For a detoured trip it is the delay of the `modified_trip` update, against the detour's timetable. Without a trip update for the trip it is left out.
@@ -139,6 +146,7 @@ Hovering over a vehicle, station or bus stop with a mouse, or tapping it, shows 
   - There is no tint or ring for a late vehicle on the map: the marker colour is the route's, and the card carries the delay.
 - A station: its name, its id and the lines that call there (from its platforms in `stops.txt`).
 - A bus stop: its name and its id.
+- A stadium, by its name label: its name and its seated capacity (`Stadium, 32,000 seats`). Nothing else on the map is inspected this way.
 
 ### Clock
 
