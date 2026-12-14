@@ -4,7 +4,7 @@
 
 `/` on the service, and the same page under a profile prefix at `/p/<profile>/` ([endpoints](../api/endpoints.md#the-profile-prefix)). The page's own files, the pinned libraries and glyphs, and the provisional buildings are served under `/viewer/` only, without a prefix ([Assets](#assets)).
 
-The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It sends no other feed parameter. The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
+The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It sends no other feed parameter. Planned with `viewer-deadheads`: it also sends `non_revenue=1`, unless the reader hides deadheads ([the viewer](../behaviors/non-revenue.md#the-viewer)). The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
 
 The page also reads `resume`, a speed in the same form as `speed`, which the feeds never see. It names the speed that **Resume** plays at on a page that shows a fixed moment ([Time controls](#time-controls)). It counts only when `speed` is absent or `0`, and a value that is not a speed above 0 and at most 1000 is ignored. Without it, a fixed moment resumes at 1 time.
 
