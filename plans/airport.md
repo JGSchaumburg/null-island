@@ -6,7 +6,7 @@ specs:
   - specs/world/validation.md
   - specs/world/streets.md
   - specs/screens/map-viewer.md
-pr: PRNUM
+pr: 47
 ---
 
 # Plan: Grace Hopper International Airport
