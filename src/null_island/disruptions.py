@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from . import cancellations, detours, running_time
 
-SHEETS = ("delays", "cancellations", "detours", "alerts")   # the record sheets this build knows, in validation order
+SHEETS = ("delays", "cancellations", "detours", "slowdowns", "waits", "alerts")   # the record sheets, in validation order
 TIMELINE_SHEETS = ("delays", "cancellations", "detours")    # the ones that change the timeline: an alert's parents
 HORIZON = 7 * 86400                    # an alert lists its windows that start within this many seconds
 DAY = 86400
@@ -161,6 +161,39 @@ class DetourRecord:
 
 
 @dataclass(frozen=True)
+class TrafficRecord:
+    """A slowdowns or waits record (specs/behaviors/traffic.md#the-factor-inputs-slowdowns-and-waits). It does not
+    change the timeline yet: traffic.Traffic resolves it, and an alert may be attached to it."""
+    sheet: str                    # "slowdowns" or "waits"
+    id: str
+    name: str
+    added: str
+    window: Window
+    period_ids: tuple | None      # the period ids it selects, as written, or None for the whole day
+    place: tuple                  # (field, names): its one place field, as written
+    low: int                      # low_kmh or low_s
+    high: int                     # high_kmh or high_s
+    frequency: float              # the share of passes affected; 1 when a slowdown gives none
+    routes: frozenset             # the GTFS route ids that use it: an attached alert informs these
+
+    @property
+    def start(self):
+        return self.window.start
+
+    @property
+    def end(self):
+        return self.window.end
+
+    @property
+    def services(self):
+        return self.window.services
+
+    @property
+    def periods(self):
+        return self.window.periods
+
+
+@dataclass(frozen=True)
 class AlertRecord:
     id: str
     attach: str | None
@@ -192,6 +225,32 @@ def route_id(slug):
     return f"route/{slug}" if slug.startswith("bus-") else f"line/{slug}"
 
 
+def traffic_records(w, periods, places=None):
+    """The slowdowns and waits records of a world that passes the validator, as two lists of TrafficRecord.
+    places is a traffic.Places of the world, built here when there is a record and none is given."""
+    from . import traffic
+    raw = [(sheet, r) for sheet in ("slowdowns", "waits") if sheet in w.sheets for r in w.records(sheet)]
+    if not raw:
+        return [], []
+    if places is None:
+        places = traffic.Places(w)
+    detour_routes = {r["id"]: route_id(r["route"]) for r in w.records("detours")} if "detours" in w.sheets else {}
+    out = {"slowdowns": [], "waits": []}
+    for sheet, r in raw:
+        if sheet == "slowdowns":
+            place = traffic.place_of(r, traffic.SLOWDOWN_PLACES)
+            used = places.routes_using(segments=places.segments(*place), detour_routes=detour_routes)
+            low, high, freq = r["low_kmh"], r["high_kmh"], r.get("frequency", 1)
+        else:
+            place = traffic.place_of(r, traffic.WAIT_PLACES)
+            used = places.routes_using(intersections=places.intersections(*place), detour_routes=detour_routes)
+            low, high, freq = r["low_s"], r["high_s"], r["frequency"]
+        out[sheet].append(TrafficRecord(sheet, r["id"], r["name"], r["added"], _window(r, periods),
+                                        tuple(r["periods"]) if r.get("periods") else None, place, low, high, freq,
+                                        frozenset(used)))
+    return out["slowdowns"], out["waits"]
+
+
 def _window(rec, periods):
     ps = rec.get("periods")
     return Window(rec.get("start") or rec["added"], rec.get("end"),
@@ -203,10 +262,12 @@ def _window(rec, periods):
 class Disruptions:
     """Every disruption record of a world, read once."""
 
-    def __init__(self, delays=(), alerts=(), span=DAY, cancels=(), detours_=()):
+    def __init__(self, delays=(), alerts=(), span=DAY, cancels=(), detours_=(), slowdowns=(), waits=()):
         self.delays = {r.id: r for r in delays}           # id -> DelayRecord
         self.cancellations = {r.id: r for r in cancels}   # id -> CancelRecord
         self.detours = {r.id: r for r in detours_}        # id -> DetourRecord
+        self.slowdowns = {r.id: r for r in slowdowns}     # id -> TrafficRecord
+        self.waits = {r.id: r for r in waits}             # id -> TrafficRecord
         self.alerts = {a.id: a for a in alerts}           # id -> AlertRecord
         self.span = span                                  # the service day's length: the latest period end
         self.impls = {r.id: running_time.Delay(r) for r in delays}
@@ -221,11 +282,13 @@ class Disruptions:
     def records(self):
         """Every record but an attached alert: the ones a profile picks."""
         return [*self.delays.values(), *self.cancellations.values(), *self.detours.values(),
+                *self.slowdowns.values(), *self.waits.values(),
                 *(a for a in self.alerts.values() if a.attach is None)]
 
     @classmethod
-    def from_world(cls, w, patterns):
-        """The records of a world that passes the validator. patterns maps route_id to its direction 0 Pattern."""
+    def from_world(cls, w, patterns, places=None):
+        """The records of a world that passes the validator. patterns maps route_id to its direction 0 Pattern.
+        places is a traffic.Places of the world, for the slowdowns and waits records; built when needed."""
         periods = {p["id"]: (_secs(p["start"]), _secs(p["end"])) for p in w.records("periods")}
         span = max([DAY] + [b for _, b in periods.values()])
         delays = []
@@ -251,7 +314,8 @@ class Disruptions:
             dets.append(DetourRecord(
                 r["id"], r["name"], r["added"], _window(r, periods), route_id(r["route"]), r.get("direction"),
                 r["leave"], r["rejoin"], tuple(tuple(p) for p in r["path"]), r["delay_s"], tuple(reps)))
-        by_id = {d.id: d for d in [*delays, *cancels, *dets]}
+        slows, waits = traffic_records(w, periods, places)
+        by_id = {d.id: d for d in [*delays, *cancels, *dets, *slows, *waits]}
         stations = {}                                      # station slug -> platform stop ids, sorted
         for rid, p in sorted(patterns.items()):
             for st in p.stops:
@@ -289,7 +353,7 @@ class Disruptions:
             alerts.append(AlertRecord(a["id"], a.get("attach"), a["cause"], a["effect"], a["header"],
                                       a["description"], a.get("url"), window, tuple(ents),
                                       a.get("added") or (parent.added if parent is not None else None)))
-        return cls(delays, alerts, span, cancels, dets)
+        return cls(delays, alerts, span, cancels, dets, slows, waits)
 
     def factor_names(self):
         """The record ids a custom profile may name: every record but an attached alert."""
@@ -304,7 +368,8 @@ class Disruptions:
             return {r.id: None for r in self.records() if profile.canonical in r.window.profiles}
         out = {}
         for name, settings in profile.factors:
-            if name in self.delays or name in self.cancellations or name in self.detours or name in self.alerts:
+            if name in self.delays or name in self.cancellations or name in self.detours or name in self.alerts \
+                    or name in self.slowdowns or name in self.waits:
                 s = dict(settings).get("seed")
                 out[name] = int(s) if s is not None else None
         return out

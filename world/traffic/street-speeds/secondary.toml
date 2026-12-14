@@ -1,0 +1,4 @@
+class = "secondary"
+id = "secondary"
+name = "Secondary streets, usual speed"
+speed_kmh = 20

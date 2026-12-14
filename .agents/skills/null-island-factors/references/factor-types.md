@@ -28,6 +28,7 @@ A rule factor is two functions, `extra` and `cap` ([rules.md](rules.md#8-what-a-
 | `CANCELED` trips | Yes, as a `cancellations` record without `stops`: by route, direction, service, period and a keyed share of trips. Not by block, and no spare covers the trip | A block-level draw for a run that never pulls out; depots for spares |
 | Service alerts | Yes, as an `alerts` record, attached to a record or standing alone | Nothing |
 | Detours along another street path, with stops not served and existing stops served instead | Yes, as a `detours` record: GTFS Realtime trip modifications, with a new shape in the trip updates feed | Nothing |
+| Slower buses on chosen streets, longer waits at chosen corners | Records only: `slowdowns` and `waits` are read, checked and can carry an alert, but move no bus yet ([disruption-records.md](disruption-records.md#a-slowdown-or-a-wait-on-the-streets)) | Plan `traffic-motion`. Until then a bus corridor's congestion is a `delays` record |
 | Temporary stops on a detour, at a corner that is not normally a stop | Yes, as a `temporary` replacement in a `detours` record: a realtime `Stop` entity in the trip updates feed | Nothing |
 | Temporary stops outside a detour, added trips | No. Trip ids must all be in the schedule, and a stop outside the schedule exists only as a detour's replacement | Spec work on `NEW` trips |
 | Depots, deadheads, pull-outs from a garage | No. There are no depots yet | World data (an operational extension in principles.md) |

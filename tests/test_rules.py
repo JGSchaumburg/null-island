@@ -370,6 +370,105 @@ def bus_stop_off_its_street(w):
     w.edit_record("world/transit/stops/bus-0086.toml", lambda r: r.update(lon=r5(r["lon"] - 0.00006)))
 
 
+SPEEDS = "world/traffic/street-speeds"
+SIGNALS = "world/traffic/signals"
+
+
+def speed(w, rid, **place):
+    w.write_record(f"{SPEEDS}/{rid}.toml", {"id": rid, "name": "A test speed", "speed_kmh": 15, **place})
+
+
+def signal(w, rid, **fields):
+    w.write_record(f"{SIGNALS}/{rid}.toml", {"id": rid, "name": "A test signal", "frequency": 0.4, **fields})
+
+
+@breaks("T5")
+def no_speed_for_residential_streets(w):
+    w.remove(f"{SPEEDS}/residential.toml")
+
+
+@breaks("T5")
+def no_speed_for_secondary_streets_at_night(w):
+    w.edit_record(f"{SPEEDS}/secondary.toml", lambda r: r.update(periods=["early", "am-peak", "midday", "pm-peak",
+                                                                          "evening"]))
+
+
+@breaks("T5")
+def two_class_speeds_for_secondary_streets(w):
+    speed(w, "secondary-peak", **{"class": "secondary", "periods": ["pm-peak"]})
+
+
+@breaks("T5")
+def two_street_speeds_for_one_street(w):
+    speed(w, "west-4th-a", streets=["grid-x-4"], services=["weekday"])
+    speed(w, "west-4th-b", streets=["grid-x-4"], periods=["pm-peak"])
+
+
+@breaks("T5")
+def two_signals_for_one_class_of_corner(w):
+    signal(w, "crossings-a", low_s=10, high_s=40, **{"class": ["residential", "secondary"]})
+    signal(w, "crossings-b", low_s=15, high_s=45, **{"class": ["secondary", "residential"]})
+
+
+@breaks("T6")
+def speed_on_a_street_that_does_not_exist(w):
+    speed(w, "nowhere", streets=["grid-x-99"])
+
+
+@breaks("T6")
+def speed_in_a_period_that_does_not_exist(w):
+    speed(w, "west-4th-rush", streets=["grid-x-4"], periods=["rush"])
+
+
+@breaks("T6")
+def signal_names_a_corner_twice(w):
+    signal(w, "twice", low_s=10, high_s=40, intersections=["grid-x+3--grid-y+4", "grid-x+3--grid-y+4"])
+
+
+@breaks("T6")
+def slowdown_on_a_segment_that_does_not_exist(w):
+    w.write_record("world/disruptions/slowdowns/nowhere.toml", {
+        "added": "2026-12-13", "high_kmh": 14, "id": "nowhere", "low_kmh": 11, "name": "Nowhere",
+        "profiles": [], "segments": ["grid-x-4/grid-y-9/grid-y-8"]})
+
+
+@breaks("T6")
+def wait_in_a_district_that_does_not_exist(w):
+    w.write_record("world/disruptions/waits/atlantis.toml", {
+        "added": "2026-12-13", "areas": ["atlantis"], "frequency": 0.5, "high_s": 40, "id": "atlantis",
+        "low_s": 10, "name": "Atlantis", "profiles": []})
+
+
+@breaks("T7")
+def speed_with_two_place_fields(w):
+    speed(w, "two-places", streets=["grid-x-4"], segments=["grid-y+4/grid-x+3/grid-x+4"])
+
+
+@breaks("T7")
+def signal_drawn_and_cycled(w):
+    signal(w, "both", low_s=10, high_s=40, cycle_s=60, intersections=["grid-x+3--grid-y+4"])
+
+
+@breaks("T7")
+def signal_with_no_wait(w):
+    signal(w, "neither", intersections=["grid-x+3--grid-y+4"])
+
+
+@breaks("T7")
+def signal_low_above_high(w):
+    signal(w, "upside-down", low_s=40, high_s=10, intersections=["grid-x+3--grid-y+4"])
+
+
+@breaks("T7")
+def signal_offset_past_its_cycle(w):
+    signal(w, "late-offset", frequency=0.5, cycle_s=60, offset_s=60, intersections=["grid-x+3--grid-y+4"])
+
+
+@breaks("T7")
+def signal_red_not_whole_seconds(w):
+    signal(w, "fractional-red", frequency=0.33, cycle_s=10, intersections=["grid-x+3--grid-y+4"])
+
+
 # ---------------------------------------------------------------- Service
 
 
@@ -503,6 +602,49 @@ def temporary_stop_not_in_the_alert(w):
                   lambda r: r.update(description="Route 7 buses run along West 5th Avenue."))
 
 
+def slowdown(w, rid, **fields):
+    w.write_record(f"world/disruptions/slowdowns/{rid}.toml", {
+        "added": "2026-12-13", "high_kmh": 14, "id": rid, "low_kmh": 11, "name": "A test slowdown",
+        "profiles": ["realistic"], **fields})
+
+
+def wait(w, rid, **fields):
+    w.write_record(f"world/disruptions/waits/{rid}.toml", {
+        "added": "2026-12-13", "frequency": 0.8, "high_s": 75, "id": rid, "low_s": 30, "name": "A test wait",
+        "profiles": ["realistic"], **fields})
+
+
+@breaks("D17")
+def slowdown_with_two_place_fields(w):
+    slowdown(w, "two-places", streets=["grid-x-4"], areas=["origin"])
+
+
+@breaks("D17")
+def slowdown_low_above_high(w):
+    slowdown(w, "upside-down", streets=["grid-x-4"], low_kmh=20)
+
+
+@breaks("D17")
+def wait_low_above_high(w):
+    wait(w, "upside-down", intersections=["grid-x-4--grid-y+1"], low_s=80)
+
+
+@breaks("D17")
+def wait_with_no_place(w):
+    wait(w, "nowhere")
+
+
+@breaks("D18")
+def slowdown_where_no_bus_runs(w):
+    slowdown(w, "empty-street", segments=["grid-x+0/grid-y+0/grid-y+1"])
+
+
+@breaks("D18")
+def wait_where_a_trip_only_starts(w):
+    # Route 7 starts and ends at this corner and no path crosses it mid-trip: no bus is ever held there.
+    wait(w, "terminal-corner", intersections=["grid-x+4--grid-y+4"])
+
+
 CASES = [(code, fn) for code, fns in BREAKS.items() for fn in fns]
 
 
@@ -515,4 +657,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 59
+    assert len(validate.RULES) == 64

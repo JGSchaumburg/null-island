@@ -1,0 +1,4 @@
+class = "residential"
+id = "residential"
+name = "Residential streets, usual speed"
+speed_kmh = 20

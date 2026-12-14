@@ -1,0 +1,75 @@
+# Typical signals: how often and how long buses are held at intersections, by class of intersection, street,
+# district or intersection, service and period. World data: the typical day of traffic. An intersection no
+# record matches has no signal. Spec: specs/behaviors/traffic.md#the-typical-day
+[gitsheet]
+root = 'world/traffic/signals'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name', 'frequency']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+maxLength = 32
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.class]
+type = 'array'
+minItems = 2
+items = { enum = ['primary', 'secondary', 'residential'] }
+
+[gitsheet.schema.properties.streets]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9+-]*$' }
+
+[gitsheet.schema.properties.intersections]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9+-]*$' }
+
+[gitsheet.schema.properties.areas]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9-]*$' }
+
+[gitsheet.schema.properties.services]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z]+$' }
+
+[gitsheet.schema.properties.periods]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z][a-z-]*$' }
+
+[gitsheet.schema.properties.frequency]
+type = 'number'
+minimum = 0
+maximum = 1
+
+[gitsheet.schema.properties.low_s]
+type = 'integer'
+minimum = 0
+maximum = 300
+
+[gitsheet.schema.properties.high_s]
+type = 'integer'
+minimum = 0
+maximum = 300
+
+[gitsheet.schema.properties.cycle_s]
+type = 'integer'
+minimum = 1
+maximum = 3600
+
+[gitsheet.schema.properties.offset_s]
+type = 'integer'
+minimum = 0
+maximum = 3599

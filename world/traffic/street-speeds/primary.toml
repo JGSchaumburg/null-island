@@ -1,0 +1,4 @@
+class = "primary"
+id = "primary"
+name = "Primary roads, usual speed"
+speed_kmh = 20

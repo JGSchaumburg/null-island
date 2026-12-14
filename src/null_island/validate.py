@@ -18,7 +18,7 @@ import shapely
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from . import detours, geojson, streets
+from . import detours, geojson, streets, traffic
 from .world import ALIGNMENTS, KIND, MAP, SHEETS
 
 # The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
@@ -229,6 +229,15 @@ class Context:
             p, q = streets._xy(a), streets._xy(b)
             out.append(any(streets.edge_along_road(p, q, r, ALONG_ROAD_M) for r in self.roads.values()))
         return out
+
+    @cached_property
+    def places(self):
+        """The street model with districts and the paths that use it (null_island.traffic.Places), or None when it
+        cannot be built from a broken world: other rules report why."""
+        try:
+            return traffic.Places(self.w)
+        except Exception:
+            return None
 
     def owners(self):
         """(sheet of stop lists, owner key, stop field, owner records, stop records) for lines and routes."""
@@ -997,6 +1006,139 @@ def t4_bus_stops_by_a_road(ctx):
             yield f"stop/{r['id']}", f"is {d:.1f} m from the nearest road, more than {STOP_FROM_ROAD_M} m"
 
 
+# The typical day's sheets and the factor sheets, with their place fields in cascade order
+# (specs/behaviors/traffic.md#validation).
+TRAFFIC_PLACES = {"street-speeds": traffic.SEGMENT_LEVELS, "signals": traffic.INTERSECTION_LEVELS,
+                  "slowdowns": traffic.SLOWDOWN_PLACES, "waits": traffic.WAIT_PLACES}
+SAMPLES = 3       # how many examples a T5 line names
+ROAD_CLASSES = MAP_KINDS["road"][1]["highway"]
+
+
+def _places_given(sheet, r):
+    return [f for f in TRAFFIC_PLACES[sheet] if f in r]
+
+
+def _matched(ctx, sheet, field, names):
+    if sheet in ("street-speeds", "slowdowns"):
+        return ctx.places.segments(field, names)
+    return ctx.places.intersections(field, names)
+
+
+def _ids(ctx, kind):
+    return sorted((r["id"] for r in ctx.w.records(kind) if isinstance(r.get("id"), str)), key=str.encode)
+
+
+def _selects(r, service, period):
+    services, periods = r.get("services"), r.get("periods")
+    return ((not isinstance(services, list) or service in services)
+            and (not isinstance(periods, list) or period in periods))
+
+
+def _some(items):
+    items = list(items)
+    more = f" and {len(items) - SAMPLES} more" if len(items) > SAMPLES else ""
+    return ", ".join(items[:SAMPLES]) + more
+
+
+@rule("T5")
+def t5_cascade(ctx):
+    if ctx.places is None:
+        return
+    services, periods = _ids(ctx, "services"), _ids(ctx, "periods")
+    for sheet, levels, what in (("street-speeds", traffic.SEGMENT_LEVELS, "segments"),
+                                ("signals", traffic.INTERSECTION_LEVELS, "intersections")):
+        recs = []
+        for path, r in ctx.w.record_files(sheet):
+            given = _places_given(sheet, r)
+            if len(given) != 1:
+                continue                                                   # T7
+            field = given[0]
+            names = r[field] if isinstance(r[field], list) else [r[field]]
+            recs.append((path, r, field, names, _matched(ctx, sheet, field, names)))
+        if sheet == "street-speeds":
+            for cls in sorted({seg.highway for seg in ctx.places.st.segments.values()} & ROAD_CLASSES):    # F5 for others
+                missing = [f"{sv} {pd}" for sv in services for pd in periods
+                           if not any(f == "class" and cls in names and _selects(r, sv, pd)
+                                      for _, r, f, names, _ in recs)]
+                if missing:
+                    yield f"world/traffic/{sheet}", (f"no class record gives {cls} segments a speed for "
+                                                     f"{_some(missing)}: every segment needs a speed")
+        for level in levels:
+            at = [x for x in recs if x[2] == level]
+            for i, (path_a, a, _, _, got_a) in enumerate(at):
+                for path_b, b, _, _, got_b in at[i + 1:]:
+                    both = sorted(got_a & got_b, key=str.encode)
+                    when = [f"{sv} {pd}" for sv in services for pd in periods
+                            if _selects(a, sv, pd) and _selects(b, sv, pd)]
+                    if both and when:
+                        yield path_b, (f"matches {len(both)} {what} that {path_a} also matches at the {level} level, "
+                                       f"for {_some(when)}, such as {both[0]}: one record per place at each level")
+
+
+@rule("T6")
+def t6_traffic_names(ctx):
+    if ctx.places is None:
+        return
+    st = ctx.places.st
+    known = {"segments": (st.segments, "segment"), "intersections": (st.intersections, "intersection"),
+             "streets": (st.roads, "road"), "areas": (ctx.places.districts, "district")}
+    records = {"services": set(_ids(ctx, "services")), "periods": set(_ids(ctx, "periods"))}
+    for sheet in TRAFFIC_PLACES:
+        for path, r in ctx.w.record_files(sheet):
+            for field in ("segments", "intersections", "streets", "areas"):
+                got = r.get(field)
+                if field not in TRAFFIC_PLACES[sheet] or not isinstance(got, list):
+                    continue
+                pool, what = known[field]
+                for v in got:
+                    if v not in pool:
+                        yield path, f"{field} names {v!r}, which is not a {what}"
+                if len(set(map(str, got))) != len(got):
+                    yield path, f"{field} lists something twice"
+            if sheet in ("street-speeds", "signals"):                      # D5 checks the factor sheets'
+                for field, pool in records.items():
+                    got = r.get(field)
+                    if not isinstance(got, list):
+                        continue
+                    for v in got:
+                        if v not in pool:
+                            yield path, f"{field} names {v!r}, which is not a {field[:-1]}"
+                    if len(set(map(str, got))) != len(got):
+                        yield path, f"{field} lists something twice"
+
+
+@rule("T7")
+def t7_typical_records(ctx):
+    for sheet in ("street-speeds", "signals"):
+        for path, r in ctx.w.record_files(sheet):
+            given = _places_given(sheet, r)
+            if len(given) != 1:
+                yield path, (f"has {' and '.join(given) if given else 'no place field'}: exactly one of "
+                             f"{', '.join(TRAFFIC_PLACES[sheet])}")
+    for path, r in ctx.w.record_files("signals"):
+        ranged, cycle = "low_s" in r or "high_s" in r, r.get("cycle_s")
+        if ranged and "cycle_s" in r:
+            yield path, "has low_s and high_s and cycle_s: a drawn wait or a fixed cycle, never both"
+        elif not ranged and "cycle_s" not in r:
+            yield path, "has neither low_s and high_s nor cycle_s"
+        elif ranged and not ("low_s" in r and "high_s" in r):
+            yield path, "has one of low_s and high_s: a drawn wait needs both"
+        lo, hi = r.get("low_s"), r.get("high_s")
+        if isinstance(lo, int) and isinstance(hi, int) and lo > hi:
+            yield path, f"low_s {lo} is more than high_s {hi}"
+        offset = r.get("offset_s")
+        if offset is not None and "cycle_s" not in r:
+            yield path, "has offset_s without cycle_s"
+        if isinstance(offset, int) and isinstance(cycle, int) and offset >= cycle:
+            yield path, f"offset_s {offset} is not below cycle_s {cycle}"
+        freq = r.get("frequency")
+        if isinstance(cycle, int) and is_number(freq):
+            red = Decimal(repr(freq)) * cycle
+            if red != red.to_integral_value():
+                yield path, (f"frequency {freq} times cycle_s {cycle} is {red.normalize()} s, "
+                             f"not a whole number of seconds")
+
+
 # ---------------------------------------------------------------- Service
 
 
@@ -1087,7 +1229,8 @@ def s5_modes(ctx):
 # ---------------------------------------------------------------- Disruptions
 
 
-DISRUPTION_SHEETS = ("delays", "cancellations", "detours", "alerts")       # specs/behaviors/disruption.md#the-record-sheets, as built
+# specs/behaviors/disruption.md#the-record-sheets
+DISRUPTION_SHEETS = ("delays", "cancellations", "detours", "slowdowns", "waits", "alerts")
 FACTOR_NAME = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*\Z")
 WINDOW_FIELDS = ("name", "added", "start", "end", "profiles", "services", "periods")
 
@@ -1226,13 +1369,15 @@ def d7_amounts(ctx):
 @rule("D8")
 def d8_alerts(ctx):
     detours = by_id(ctx.w.records("detours"))
-    parents = {**by_id(ctx.w.records("delays")), **by_id(ctx.w.records("cancellations")), **detours}
+    parents = {**by_id(ctx.w.records("delays")), **by_id(ctx.w.records("cancellations")), **detours,
+               **by_id(ctx.w.records("slowdowns")), **by_id(ctx.w.records("waits"))}
     attached = {}
     for path, r in ctx.w.record_files("alerts"):
         parent = r.get("attach")
         if parent is not None:
             if parent not in parents:
-                yield path, f"attach names {parent!r}, which is not a delays, cancellations or detours record"
+                yield path, (f"attach names {parent!r}, which is not a delays, cancellations, detours, slowdowns or "
+                             f"waits record")
             elif parent in detours and r.get("effect") != "DETOUR":
                 yield path, f"is attached to the detour {parent!r}, so its effect is DETOUR, not {r.get('effect')!r}"
             attached.setdefault(parent, []).append(path)
@@ -1510,6 +1655,39 @@ def d16_detour_path_on_streets(ctx):
             if not ok:
                 yield path, (f"path: the edge from {list(pts[k])} to {list(pts[k + 1])} is not within {ALONG_ROAD_M} m "
                              f"of one road along its whole length")
+
+
+@rule("D17")
+def d17_traffic_records(ctx):
+    for sheet, low, high in (("slowdowns", "low_kmh", "high_kmh"), ("waits", "low_s", "high_s")):
+        for path, r in ctx.w.record_files(sheet):
+            given = _places_given(sheet, r)
+            if len(given) != 1:
+                yield path, (f"has {' and '.join(given) if given else 'no place field'}: exactly one of "
+                             f"{', '.join(TRAFFIC_PLACES[sheet])}")
+            lo, hi = r.get(low), r.get(high)
+            if isinstance(lo, int) and isinstance(hi, int) and lo > hi:
+                yield path, f"{low} {lo} is more than {high} {hi}"
+
+
+@rule("D18")
+def d18_traffic_records_used(ctx):
+    if ctx.places is None:
+        return
+    pl = ctx.places
+    for sheet, used, what in (("slowdowns", pl.used_segments, "segment a bus route or detour runs on"),
+                              ("waits", pl.used_intersections, "intersection a bus route or detour crosses mid-trip")):
+        for path, r in ctx.w.record_files(sheet):
+            given = _places_given(sheet, r)
+            if len(given) != 1 or not isinstance(r[given[0]], list):
+                continue                                                   # D17, R3
+            field, names = given[0], r[given[0]]
+            if any(v not in pool for v in names
+                   for pool in [{"segments": pl.st.segments, "intersections": pl.st.intersections,
+                                 "streets": pl.st.roads, "areas": pl.districts}[field]]):
+                continue                                                   # T6
+            if not _matched(ctx, sheet, field, names) & used:
+                yield path, f"its {field} match no {what}, so it would do nothing"
 
 
 # ---------------------------------------------------------------- Counts

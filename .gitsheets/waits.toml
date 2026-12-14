@@ -1,0 +1,76 @@
+# Waits: buses held at chosen intersections, for a share of passes, for a duration in a range. One record per
+# wait. Its id is its factor name. Never changes the schedule feed.
+# Spec: specs/behaviors/traffic.md#the-factor-inputs-slowdowns-and-waits
+[gitsheet]
+root = 'world/disruptions/waits'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'name', 'added', 'profiles', 'frequency', 'low_s', 'high_s']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$'
+maxLength = 32
+
+[gitsheet.schema.properties.name]
+type = 'string'
+minLength = 1
+
+[gitsheet.schema.properties.added]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.start]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.end]
+type = 'string'
+pattern = '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+
+[gitsheet.schema.properties.profiles]
+type = 'array'
+items = { type = 'string', pattern = '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' }
+
+[gitsheet.schema.properties.services]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z]+$' }
+
+[gitsheet.schema.properties.periods]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z][a-z-]*$' }
+
+[gitsheet.schema.properties.intersections]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9+-]*$' }
+
+[gitsheet.schema.properties.streets]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9+-]*$' }
+
+[gitsheet.schema.properties.areas]
+type = 'array'
+minItems = 1
+items = { type = 'string', pattern = '^[a-z0-9][a-z0-9-]*$' }
+
+[gitsheet.schema.properties.frequency]
+type = 'number'
+minimum = 0
+maximum = 1
+
+[gitsheet.schema.properties.low_s]
+type = 'integer'
+minimum = 0
+maximum = 300
+
+[gitsheet.schema.properties.high_s]
+type = 'integer'
+minimum = 0
+maximum = 300

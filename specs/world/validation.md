@@ -8,7 +8,7 @@ The validator is the `null-island validate` command ([architecture.md](../archit
 
 ## Applies To
 
-`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/`, `world/service/` and `world/disruptions/` (and `world/traffic/`, once built).
+`world/map.geojson`, `world/alignments.geojson`, every sheet config in `.gitsheets/`, and every record under `world/transit/`, `world/service/` and `world/disruptions/` and `world/traffic/`.
 
 ## Details
 
@@ -30,7 +30,7 @@ Each rule has a stable code so reports and tests can name it. A rule marked plan
 
 | Code | Rule |
 |---|---|
-| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets), [service.md](service.md#sheets) and [disruption.md](../behaviors/disruption.md#the-record-sheets) (the built sheets) exists and gitsheets opens it: it parses, gives `root`, `path` and `schema`, the path template and the schema compile, and every field the template uses is required by the schema. |
+| R1 | Every sheet config named in [transit-network.md](transit-network.md#sheets), [service.md](service.md#sheets), [traffic.md](../behaviors/traffic.md#the-typical-day) and [disruption.md](../behaviors/disruption.md#the-record-sheets) (the built sheets) exists and gitsheets opens it: it parses, gives `root`, `path` and `schema`, the path template and the schema compile, and every field the template uses is required by the schema. |
 | R2 | Every record file is canonical: gitsheets serializes the parsed record to the same bytes. |
 | R3 | Every record passes its sheet's schema. |
 | R4 | Every record sits at the path its sheet's template renders from it. |
@@ -80,9 +80,9 @@ The rules of the [street model](streets.md) and of [traffic](../behaviors/traffi
 | T2 | No road slug contains `--` or is digits alone, so every [intersection id](streets.md#intersections) is unambiguous. |
 | T3 | Every edge of a bus alignment lies within 2 m of one road feature along its whole length. A shape that leaves the streets fails here. |
 | T4 | Every bus stop lies within 5 m of a road. T3 and N4 imply it, since a stop lies within 3 m of an alignment that lies within 2 m of a road. It is checked on its own so that a stop off its street is reported as one. |
-| T5 | Planned. `street-speeds` has a `class` record for every class, service and period, so every segment has a speed. No two records at one level of the cascade match the same segment, service and period. The same for `signals`, for intersections. |
-| T6 | Planned. Every name in `streets`, `segments`, `intersections` and `areas` is an existing road, derived segment or intersection id, or district. |
-| T7 | Planned. A `signals` record has `low_s` and `high_s` or `cycle_s`, never both. `offset_s` is below `cycle_s`, and `frequency × cycle_s` is a whole number. |
+| T5 | `street-speeds` has a `class` record for every class a segment has, every service and every period, so every segment has a speed. No two records at one level of the cascade match the same segment, service and period. The same for `signals` and intersections, except that no `signals` record is needed: an intersection with none has no signal. |
+| T6 | Every name in `streets`, `segments`, `intersections` and `areas` of a `street-speeds`, `signals`, `slowdowns` or `waits` record is an existing road, derived segment or intersection id, or district. Every name in a `street-speeds` or `signals` record's `services` and `periods` is an existing record. No list names one thing twice. |
+| T7 | A `street-speeds` or `signals` record has exactly one of its place fields. A `signals` record has `low_s` and `high_s` or `cycle_s`, never both, and its `low_s` is not above its `high_s`. `offset_s` is given only with `cycle_s` and is below it, and `frequency × cycle_s` is a whole number. |
 
 ### Service
 
@@ -116,8 +116,8 @@ The rules D1 to D18 of the [disruption framework](../behaviors/disruption.md#val
 | D14 | A temporary stop has a slug, a name and a position on land, within 3 m of the path, within 10 m of a road and more than 3 m from every bus stop. |
 | D15 | A detour's alert names each of its temporary stops in its description. |
 | D16 | Every edge of a detour's path lies within 2 m of one road along its whole length. |
-| D17 | Planned. A slowdown or wait has exactly one place field, and its low is not above its high. |
-| D18 | Planned. A slowdown or wait matches a segment or intersection that a bus route or detour path uses. |
+| D17 | A slowdown or wait has exactly one place field, and its low is not above its high. |
+| D18 | A slowdown or wait matches a segment or intersection that a bus route or detour path uses: a segment it runs on or an intersection it crosses mid-trip. |
 
 ### Not rules
 
