@@ -196,6 +196,13 @@ def served_world(base):
         return json.load(r)
 
 
+def lot_entrances(world):
+    """The ids of entrances that belong to a parking area: their slug is the area's slug, or that and a hyphen."""
+    lots = [f["id"].partition("/")[2] for f in world["features"] if f["properties"].get("amenity") == "parking"]
+    return sorted(f["id"] for f in world["features"] if f["id"].startswith("entrance/")
+                  and any(f["id"].partition("/")[2] == lot or f["id"].partition("/")[2].startswith(f"{lot}-") for lot in lots))
+
+
 def stadium_site(base):
     return next(f for f in served_world(base)["features"] if f["properties"].get("leisure") == "stadium")
 
@@ -333,6 +340,108 @@ def test_the_grounds_change_no_pixel_outside_the_stadium_site(base, browser):
         margin = 3   # antialiasing at the plaza's edge
         assert min(xs) - margin <= changed[0] and changed[2] <= max(xs) + margin, (changed, min(xs), max(xs))
         assert min(ys) - margin <= changed[1] and changed[3] <= max(ys) + margin, (changed, min(ys), max(ys))
+    finally:
+        p.close()
+
+
+# Parking (specs/screens/map-viewer.md#map), read from the world as served, never hardcoded.
+PARKING_LAYERS = ["parking", "parking-rows", "parking-stalls", "parking-entrances", "parking-entrances-p", "label-parking"]
+LOTS_AT = (0.0258, -0.0026)
+
+
+def lots(base):
+    return sorted((f for f in served_world(base)["features"] if f["properties"].get("amenity") == "parking"),
+                  key=lambda f: f["id"])
+
+
+def test_parking_is_drawn_by_its_tags_with_stall_rows_close_in(base, browser):
+    world, parking = served_world(base), lots(base)
+    assert len(parking) >= 2, "the stadium's lots are served"
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        jump(p, 15.6, at=LOTS_AT)
+        assert rendered(p, "parking") == [f["id"] for f in parking]
+        assert rendered(p, "label-parking", "label") == sorted(f["properties"].get("ref") or f["properties"]["name"] for f in parking)
+        assert rendered(p, "parking-entrances") == lot_entrances(world)
+        assert set(lot_entrances(world)).isdisjoint(rendered(p, "entrances"))
+        hidden = "(id) => { const m = window.__viewer.state.map; return m.getLayer(id).isHidden(m.getZoom()); }"
+        assert p.page.evaluate(hidden, "parking-rows") and p.page.evaluate(hidden, "parking-stalls"), "no rows below zoom 16"
+        for f in parking:
+            ring = f["geometry"]["coordinates"][0]
+            centre = (sum(c[0] for c in ring[:-1]) / (len(ring) - 1), sum(c[1] for c in ring[:-1]) / (len(ring) - 1))
+            jump(p, 16.5, at=centre)
+            assert f["id"] in rendered(p, "parking-rows"), f["id"]
+            assert p.page.evaluate(hidden, "parking-stalls"), "no stalls below zoom 17"
+            jump(p, 17.5, at=centre)
+            assert f["id"] in rendered(p, "parking-stalls"), f["id"]
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_parking_lies_over_the_ground_and_under_the_roads_vehicles_and_buildings(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        order = p.js("window.__viewer.state.map.getStyle().layers.map((l) => l.id)")
+        at = order.index
+        assert at("district") < at("grounds-plaza") < at("parking") < at("parking-rows") < at("parking-stalls") < at("road-casing")
+        assert at("bus-stops") < at("parking-entrances") < at("parking-entrances-p") < at("buildings")
+        assert at("buildings-world") < at("label-parking")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_parking_changes_no_pixel_outside_the_lots_and_their_entrances(base, browser):
+    """Drawing parking moves nothing else: hiding its layers changes only pixels on the lots and at their entrances."""
+    world, parking = served_world(base), lots(base)
+    entrances = [f for f in world["features"] if f["id"] in lot_entrances(world)]
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}", width=900, height=700)
+    try:
+        p.updates(1)
+        jump(p, 15.6, at=LOTS_AT)
+        p.js("document.getElementById('panel').style.visibility = 'hidden'")
+        p.page.wait_for_timeout(300)
+        shots = [p.page.screenshot()]
+        p.page.evaluate("""(layers) => new Promise((done) => {
+            const map = window.__viewer.state.map;
+            map.once('idle', () => done());
+            for (const id of layers) map.setLayoutProperty(id, 'visibility', 'none');
+        })""", PARKING_LAYERS)
+        p.page.wait_for_timeout(400)
+        shots.append(p.page.screenshot())
+        margin = 3   # antialiasing at a lot's edge
+        boxes = []
+        for f in parking:
+            pts = p.page.evaluate("(ring) => ring.map((c) => { const q = window.__viewer.state.map.project(c); return [q.x, q.y]; })",
+                                  f["geometry"]["coordinates"][0])
+            xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+            boxes.append([min(xs) - margin, min(ys) - margin, max(xs) + margin, max(ys) + margin])
+        for f in entrances:
+            x, y = p.page.evaluate("(c) => { const q = window.__viewer.state.map.project(c); return [q.x, q.y]; }",
+                                   f["geometry"]["coordinates"])
+            boxes.append([x - 12, y - 12, x + 12, y + 12])
+        changed, outside = p.page.evaluate("""async ([pngs, boxes]) => {
+            const load = async (b64) => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height);
+            };
+            const [x, y] = [await load(pngs[0]), await load(pngs[1])];
+            let changed = 0; const outside = [];
+            for (let i = 0; i < x.data.length; i += 4) {
+                const d = Math.abs(x.data[i] - y.data[i]) + Math.abs(x.data[i + 1] - y.data[i + 1]) + Math.abs(x.data[i + 2] - y.data[i + 2]);
+                if (d < 6) continue;
+                changed++;
+                const px = (i / 4) % x.width, py = Math.floor(i / 4 / x.width);
+                if (!boxes.some((b) => b[0] <= px && px <= b[2] && b[1] <= py && py <= b[3]) && outside.length < 10) outside.push([px, py]);
+            }
+            return [changed, outside];
+        }""", [[base64.b64encode(s).decode() for s in shots], boxes])
+        assert changed > 0, "parking draws something"
+        assert outside == [], outside
     finally:
         p.close()
 
