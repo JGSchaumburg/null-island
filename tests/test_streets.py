@@ -265,7 +265,7 @@ def test_no_route_lost_its_street(w, st):
     put_the_ring_back(w)
     old = world.load(w.root)
     before = edges(old, streets.build(old))
-    assert after.keys() == before.keys() and len(after) == 65
+    assert after.keys() == before.keys() and len(after) == 73   # 65, and 8 edges of routes 9, 10 and 11
     for key in after:
         assert len(after[key]) == 1, key                               # one road under every edge now
         assert {n for n, _ in after[key]} <= {n for n, _ in before[key]}, key   # a road of the same name as before
@@ -311,6 +311,9 @@ def test_streets_never_include_the_stadium(st):
 
 
 def test_alignments_unchanged_shape(st):
-    # The cleanup changed the map only: the bus alignments are the same file as when the stadium was placed.
-    assert hashlib.sha256((REPO / ALIGNMENTS).read_bytes()).hexdigest() == \
+    # The cleanup changed the map only: the bus alignments are the same file as when the stadium was placed, with
+    # routes 9, 10 and 11, which came later, set aside.
+    feats, _ = geojson.read(REPO / ALIGNMENTS)
+    earlier = geojson.dumps([f for f in feats if f["id"] not in ("route/bus-9", "route/bus-10", "route/bus-11")])
+    assert hashlib.sha256(earlier.encode()).hexdigest() == \
         "6124ec350f97a6f9b016a11dff3b08c664e2c5ce29b64b817217a62eaa7b00af"

@@ -26,9 +26,9 @@ def test_realistic_against_baseline(capsys):
             assert got[(mode, "realistic")][2:4] == base[2:4], "the same trips and stop events"
     # On 2027-03-01 realistic is dwell scatter, the route 7 afternoon congestion and the route 3 midday
     # operator shortage (specs/behaviors/disruption.md): a second more on the bus mean, five route 3 trips
-    # (75 stop events) not run, rail and subway unchanged.
-    assert got[("bus", "realistic")][2:4] == ["1,057", "15,765"] and got[("bus", "baseline")][2:4] == ["1,062", "15,820"]
-    assert got[("bus", "realistic")][4:8] == ["45 s", "121 s", "215 s", "71%"]
+    # (55 stop events) not run, rail and subway unchanged. The bus counts include routes 9, 10 and 11.
+    assert got[("bus", "realistic")][2:4] == ["1,777", "20,965"] and got[("bus", "baseline")][2:4] == ["1,782", "21,020"]
+    assert got[("bus", "realistic")][4:8] == ["38 s", "113 s", "215 s", "78%"]
     assert got[("bus", "realistic")][-2:] == ["5", "0"], "trips cancelled and stops skipped"
     assert got[("subway", "realistic")][4:8] == ["11 s", "30 s", "48 s", "100%"]
 
@@ -37,7 +37,7 @@ def test_dwell_scatter_alone(capsys):
     assert factor_stats.main(["--root", str(REPO), "--profile", "dwell-scatter"]) == 0
     got = rows(capsys.readouterr().out)
     # The envelope in specs/behaviors/dwell-scatter.md#expected-envelope, seed 0.
-    assert got[("bus", "dwell-scatter")][4:8] == ["44 s", "119 s", "215 s", "72%"]
+    assert got[("bus", "dwell-scatter")][4:8] == ["37 s", "110 s", "215 s", "79%"]
     assert got[("subway", "dwell-scatter")][4:8] == ["11 s", "30 s", "48 s", "100%"]
 
 

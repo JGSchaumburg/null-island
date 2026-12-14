@@ -510,9 +510,9 @@ def test_changing_one_headway_changes_only_that_service_and_mode(w, built):
     # Trips added or removed all depart in the midday period, 09:30 to 15:30.
     for tid in before_ids ^ after_ids:
         assert "093000" <= tid.rsplit("/", 1)[1] < "153000", tid
-    # Every bus route went from every 15 to every 20 minutes for six hours: 24 departures to 18,
-    # on five two-way routes and three loops.
-    assert len(before_ids) - len(after_ids) == 6 * (2 * 5 + 3)
+    # Every bus route without its own midday headway went from every 15 to every 20 minutes for six hours:
+    # 24 departures to 18, on seven two-way routes (2 to 6, 10 and 11) and three loops. Route 9 has an override.
+    assert len(before_ids) - len(after_ids) == 6 * (2 * 7 + 3)
 
 
 # ---------------------------------------------------------------- the validator (optional)

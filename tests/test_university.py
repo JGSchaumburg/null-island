@@ -163,7 +163,7 @@ def test_the_main_gate_faces_northing_and_routes_2_and_5_stop_near_it(w, campus)
 def test_footways_are_not_streets(w, campus):
     st = streets.build(w)
     assert (len(st.roads), len(st.intersections), len(st.segments)) == (42, 299, 560)
-    assert len({s for p in st.patterns.values() for s in p.segments}) == 48
+    assert len({s for p in st.patterns.values() for s in p.segments}) == 91   # 48, and 43 of routes 9, 10 and 11
     walks = {f["id"].partition("/")[2] for f in campus["footway"]}
     assert not walks & set(st.roads)
     assert not any(w_ in i for i in st.intersections for w_ in walks)
@@ -173,9 +173,18 @@ def test_no_provisional_building_stands_on_the_site(w, site):
     assert not unary_union([shape(f["geometry"]) for f in buildings.features(w)]).intersects(shape(site["geometry"]))
 
 
+# Routes 9, 10 and 11 came after the university (specs/world/transit-network.md#downtown-bus-routes). Set aside, the
+# alignments and shapes are the bytes they were when the university was placed.
+LATER_ROUTES = ("route/bus-9", "route/bus-10", "route/bus-11")
+
+
 def test_transit_shapes_and_detour_paths_are_untouched(w):
-    assert hashlib.sha256((REPO / world.ALIGNMENTS).read_bytes()).hexdigest() == ALIGNMENTS_SHA256
-    assert hashlib.sha256(gtfs.files(w)["shapes.txt"].encode()).hexdigest() == SHAPES_TXT_SHA256
+    feats, _ = geojson.read(REPO / world.ALIGNMENTS)
+    earlier = geojson.dumps([f for f in feats if f["id"] not in LATER_ROUTES])
+    assert hashlib.sha256(earlier.encode()).hexdigest() == ALIGNMENTS_SHA256
+    rows = gtfs.files(w)["shapes.txt"].splitlines(keepends=True)
+    earlier = "".join(r for r in rows if not r.startswith(tuple(f"{x}/" for x in LATER_ROUTES)))
+    assert hashlib.sha256(earlier.encode()).hexdigest() == SHAPES_TXT_SHA256
     paths = sorted((r["id"], r["path"]) for r in w.records("detours"))
     assert hashlib.sha256(json.dumps(paths).encode()).hexdigest() == DETOUR_PATHS_SHA256
 

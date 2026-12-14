@@ -554,7 +554,7 @@ def signal_red_not_whole_seconds(w):
 
 @breaks("S1")
 def override_for_missing_route(w):
-    w.edit_record("world/service/headways/weekday/am-peak.toml", lambda r: r["overrides"].update({"bus-9": 5}))
+    w.edit_record("world/service/headways/weekday/am-peak.toml", lambda r: r["overrides"].update({"bus-99": 5}))
 
 
 @breaks("S2")
