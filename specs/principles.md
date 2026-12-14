@@ -18,7 +18,7 @@ These are named so the design leaves room for them. Each is out of scope for the
 - an OpenStreetMap export
 - a ferry as a fourth mode
 - daylight-saving time, which would change the schedule feed and so is a change to the world, never a profile
-- operational feeds (TODS, TIDES) with non-revenue movement and depots
+- operational feeds (TODS, TIDES) with non-revenue movement and depots. [Depots and non-revenue movement](behaviors/non-revenue.md) designs them. The depots are on the map. The rest is planned
 
 ## How to read the principles
 

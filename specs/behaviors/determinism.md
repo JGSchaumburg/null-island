@@ -109,6 +109,8 @@ A profile string is either the name of a named profile or a factor list:
 - Every factor accepts the setting `seed`, an integer from 0 to 4294967295: the [factor seed override](#factor-seed-override). Any other setting must be one the factor declares, with a value of its type and range.
 - An empty string is an error.
 
+Planned: the rule factor `non-revenue`, which changes no time and makes no draws, may follow a named profile, as in `realistic,non-revenue` ([inclusion by profile](non-revenue.md#inclusion-by-profile)). Every other named profile still stands alone.
+
 Examples: `baseline`; `dwell-scatter`; `signal-delays,dwell-scatter:scale=1.5`; `breakdowns:seed=7,dwell-scatter`.
 
 #### Canonical form
@@ -149,6 +151,8 @@ Each field is a one-byte type tag followed by its value:
 | Integer | `i` (0x69) | 8 bytes, signed two's complement, big-endian. Range -2^63 to 2^63-1. |
 
 Every field says its own length, so two different field sequences never encode to the same bytes, and a field can never run into the next one.
+
+Planned: the daily assignment of fleet units to blocks hashes a key in the same encoding under its own domain, `null-island/fleet/v1`, with no seed and no factor name. It is world data, the same under every profile and seed ([the fleet](non-revenue.md#the-fleet)).
 
 What the fields hold:
 

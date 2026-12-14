@@ -81,7 +81,7 @@ Each file has exactly these columns, in this order. A field with no value is emp
 | `route_id`, `service_id`, `direction_id` | From the trip |
 | `shape_id` | `<route_id>/<direction_id>` |
 | `trip_headsign` | The name of the last stop, or for a loop the line's or route's `name` |
-| `block_id` | The block from [service.md](../world/service.md#vehicle-blocks) |
+| `block_id` | The block from [service.md](../world/service.md#vehicle-blocks). Depots and deadheads add nothing to the schedule feed ([non-revenue movement](../behaviors/non-revenue.md#what-each-public-feed-shows)) |
 
 ### stop_times.txt
 

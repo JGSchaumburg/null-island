@@ -90,7 +90,7 @@ The intersections by class: 225 of two `residential` streets, 60 of a `residenti
 
 Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. Outside downtown a segment is kilometres long, so routes 7, 9, 10 and 11 are the routes whose traffic a tool can see block by block. The downtown grid does not reach Radius Road: no road joins them, and Epsilon Loop Road is alone on Epsilon Isle. The gaps are 850 m on each axis, from the grid's edge to where Meridian Avenue North and South and Equator Street East and West begin at Radius Road, and 187 m from the grid's northeast corner to Northeast Boulevard.
 
-The stadium changed none of this. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`.
+The stadium and the depots changed none of this. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`. A depot's gate is not an intersection and its yard is not a street ([depots](base-map.md#depots)): a bus deadhead joins the streets at the point on its road nearest the gate.
 
 The university changed none of it either. Its site keeps off every road ([M9](validation.md#map)), and its footways are not streets ([M12](validation.md#map)): none is a segment, none meets a road at an intersection, and the counts above hold.
 

@@ -72,6 +72,14 @@ It makes no request to any other host: no third-party basemap, tile server, font
   - From about zoom 15 a label at its centre gives a large `P` over the lot's `ref`, or its `name` when it has no `ref`.
   - An entrance that belongs to a parking area, whose slug is the area's slug or that slug, a hyphen and more, is a small blue disc with a white ring and a white `P` from zoom 15, the blue of a parking sign, not the dark disc of a building's door. It sits on its road, so it is drawn with the stops, under the vehicles, and takes no label of its own: its lot's label names it.
   - Order: the parking fill and its stall rows lie over the districts and the venue's grounds and under the roads, the network, the vehicles and the buildings. A lot never overlaps a road ([M14](../world/validation.md#map)), so no road is hidden.
+- A depot's ground is drawn by its tags, so a new depot needs no change to the viewer ([base-map.md](../world/base-map.md#depots)):
+  - A `depot` site is a flat fill at street level, a light warm grey for a bus garage (`depot=bus`) and a light grey-brown for a yard (`landuse=railway`), with a thin darker edge, over the district and under the roads.
+  - A garage's apron is a parking area, a feature with `amenity=parking` whose slug begins with its depot's slug and a hyphen, and takes the same asphalt fill as any lot. Its bays are mapped, so no stall rows are worked out for it and it takes no `P` label: each `amenity=parking_space` is outlined in white from about zoom 16, so the rows of bus bays read close in, and the depot's label names it.
+  - Each `service=yard` track is a thin dark grey line on a wider ballast-brown bed from zoom 14, under the network's lines, so the fan of a yard reads beside its line. A track with `tunnel=yes` runs underground and is not drawn.
+  - Each `barrier=gate` is a small dark disc with a white ring from zoom 15, as an entrance is.
+  - Depot buildings are extruded like any building, in their `building:colour`.
+  - A named `depot` site takes its `name` as a label from zoom 13, as a stadium does, beside the site when its centre has no room.
+- Planned with `viewer-empty-runs`: a toggle, **Empty runs**, off by default, that shows vehicles not in service ([the viewer](../behaviors/non-revenue.md#the-viewer)).
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
 - Labels come from `name`: islands, districts, water, stations, then parks, stadiums, parking, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it. A stadium is labelled by its site, not its building.

@@ -45,7 +45,7 @@ Each rule has a stable code so reports and tests can name it. A rule marked plan
 | M1 | `poi/city-hall` and `station/city-hall` are at exactly 0, 0. |
 | M2 | Each island has a coastline equal to its exterior ring. |
 | M3 | Districts on an island do not overlap by more than 1 m², and with lakes they cover the island except for at most 100 m² in all. The allowance absorbs slivers from rounding coordinates to 5 decimals. |
-| M4 | Roads, parks, districts, buildings, building parts, venue sites, pitches, plazas, footways, entrances and parking areas lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
+| M4 | Roads, parks, districts, buildings, building parts, venue sites, pitches, plazas, footways, entrances, parking areas, depot sites, parking spaces, gates and depot tracks lie on land: no point of them is more than 2 m off land. The allowance absorbs slivers along the coast from rounding coordinates to 5 decimals. |
 | M5 | Each bridge crosses water and its `carries` names an existing alignment. |
 | M6 | Buildings do not overlap each other, roads, or rail and bus alignments. Subway alignments run underground and may pass under buildings. |
 | M7 | Every building part belongs to a building: its slug is that building's slug, a hyphen and more, and it lies inside that building with at most 1 m to spare. Its `height` is a number above its `min_height`, which is 0 or more, and no more than its building's `height` or 300 m. Every `building:colour` is `#rrggbb`. |
@@ -55,7 +55,10 @@ Each rule has a stable code so reports and tests can name it. A rule marked plan
 | M11 | A venue site's `nearest_station` is the world id of a station no more than 800 m from the nearest of the site's main entrances (`entrance=main`, inside the site within 1 m), and no other station is nearer to them: the station the venue faces. |
 | M12 | A footway is not a street. No more than 1 m of it lies within 1 m of a road, so it may cross a street but never runs along one, and it crosses no building's interior. The street model reads only `road` features, so no footway is a segment or meets a road at an intersection. |
 | M13 | Every feature whose slug is a venue site's slug, or begins with that slug and a hyphen, lies inside that site, within 1 m. |
-| M14 | Each parking area has a `capacity` that is a whole number above 0 and at least one entrance. It overlaps no road, footway, rail or bus alignment, venue site, building, building part, pitch, plaza, park, lake or other parking area, and lies at least 10 m from every station and stop. |
+| M14 | Each parking area has a `capacity` that is a whole number above 0 and at least one entrance, except a depot's apron (a parking area inside a depot site, within 1 m), which its depot's gates serve. It overlaps no road, footway, rail or bus alignment, venue site, building, building part, pitch, plaza, park, lake or other parking area, and lies at least 10 m from every station and stop. |
+| M15 | Each depot site has a `capacity` that is a whole number above 0. A `depot=bus` site is `landuse=industrial` with `industrial=depot`, and a `depot=train` or `depot=subway` site is `landuse=railway` with no `industrial`. A site overlaps no road, no rail or bus alignment, no park, lake, venue site, parking area outside it or other depot, and no station or bus stop lies within 20 m of it. |
+| M16 | A `depot=bus` site holds a parking apron and at least one gate, and its `capacity` equals the number of parking spaces in it and the apron's `capacity`. Every parking space lies inside a depot site, within 1 m, and inside a parking apron. Every gate lies within 1 m of a bus depot's outline and within 15 m of a road. A building tagged `amenity` (`car_wash` or `fuel`) lies inside a bus depot, and one tagged `railway=workshop` inside a train or subway depot. |
+| M17 | A `depot=train` or `depot=subway` site has at least one lead: a track with `joins`. A track's `railway` is `rail` in a train depot and `subway` in a subway depot. Every track lies inside a depot site, within 1 m, except a lead, which has one end inside its depot site and the other within 1 m of the alignment it `joins`, a line of the same mode. No track crosses a road, unless it is `tunnel=yes`. |
 
 ### Network
 
@@ -134,5 +137,5 @@ Counts of stations, stops and lines describe the seed. The validator may report 
 
 ## Open questions
 
-1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a venue's main entrances to its nearest station) are first guesses from the seed and may need tuning.
+1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a venue's main entrances to its nearest station, 20 m from a depot to a station or stop, 15 m from a gate to its road, 1 m from a lead to its line) are first guesses from the seed and may need tuning.
 2. Whether a minimum spacing between bus stops on a route should be a rule.

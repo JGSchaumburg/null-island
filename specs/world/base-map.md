@@ -2,7 +2,7 @@
 
 ## Rule
 
-`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and its parking, and the university. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
+`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and its parking, the university and the depots. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
 
 The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/sketch-map.png).
 
@@ -25,7 +25,7 @@ The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/ske
 | `poi` | Point | `amenity=townhall`, `townhall:type=city` | | 1 |
 | `road` | LineString | `highway=primary`, `secondary` or `residential` | | 42 |
 | `bridge` | LineString | `bridge=yes`, `layer=1`, `railway=rail`, `carries` | | 1 |
-| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape`, `building:colour` | 22 |
+| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape`, `building:colour`, and in a depot `amenity`, `access`, `bus`, `railway` | 27 |
 | `building-part` | Polygon | `building:part=yes`, `height` | `min_height`, `roof:shape`, `building:colour` | 71 |
 | `stadium` | Polygon | `leisure=stadium`, `capacity`, `nearest_station` | | 1 |
 | `university` | Polygon | `amenity=university`, `short_name`, `nearest_station`, `demand:students`, `demand:staff` | `demand:beds` | 1 |
@@ -33,7 +33,11 @@ The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/ske
 | `plaza` | Polygon | `highway=pedestrian`, `area=yes` | | 1 |
 | `footway` | LineString | `highway=footway` | | 9 |
 | `entrance` | Point | `entrance=main` or `yes` | `ref` | 10 |
-| `parking` | Polygon | `amenity=parking`, `parking=surface`, `access=yes`, `customers`, `permissive` or `private`, `capacity` | `ref` | 3 |
+| `parking` | Polygon | `amenity=parking`, `parking=surface`, `access=yes`, `customers`, `permissive` or `private`, `capacity` | `ref` | 5 |
+| `depot` | Polygon | `depot=bus` with `landuse=industrial` and `industrial=depot`, or `depot=train` or `subway` with `landuse=railway`, and `capacity` | | 3 |
+| `parking-space` | Polygon | `amenity=parking_space`, `access=private` | | 96 |
+| `gate` | Point | `barrier=gate`, `access=private` | | 3 |
+| `track` | LineString | `railway=rail` or `subway`, `service=yard` | `joins`, `tunnel`, `layer` | 10 |
 
 Every feature also has `id` and `name`. Tags not in this table are not allowed until this spec lists them.
 
@@ -48,8 +52,9 @@ Every feature also has `id` and `name`. Tags not in this table are not allowed u
 | `demand:students` | `university` | Students enrolled, a whole number. Later demand modelling reads it. |
 | `demand:staff` | `university` | Staff, academic and other, a whole number. |
 | `demand:beds` | `university` | Beds in the residence halls, a whole number. Students who live on campus make no trip to reach it. |
+| `joins` | `track` | The id of the alignment a depot's lead joins, such as `line/rail-r1` ([depots](#depots)). A track with `joins` is a lead. |
 
-The `demand:` keys are this map's own namespace, not OpenStreetMap's: OSM has no agreed key for a university's enrolment. An OSM export drops `id`, `label_point`, `carries`, `nearest_station` and every `demand:` key.
+The `demand:` keys are this map's own namespace, not OpenStreetMap's: OSM has no agreed key for a university's enrolment. An OSM export drops `id`, `label_point`, `carries`, `nearest_station`, `joins` and every `demand:` key.
 
 ### Rules per kind
 
@@ -110,9 +115,20 @@ Nil-Nil Stadium has three lots, written by the stadium's own script. They are si
 
 The entrances are where event traffic would meet the buses. Later work can use them, and none of it is built: slowdowns and waits on the street segments beside each entrance before and after a game, as cars queue to turn in or wait to leave, holding up routes 1, 4 and 5 ([traffic](../behaviors/traffic.md)), and a closure of Equator Street East or Radius Road beside the lots, with a detour for the routes that run there.
 
+### Depots
+
+A depot is where SimTA keeps its vehicles: a bus garage or a rail yard ([non-revenue movement](../behaviors/non-revenue.md#depots)). It is drawn as OpenStreetMap draws one:
+
+- **The site** is a `depot` feature: the whole depot, fence to fence. A bus garage is `landuse=industrial`, `industrial=depot` and `depot=bus`. `landuse=depot` is only a proposal in OSM, whose wiki suggests "landuse=industrial with industrial=depot" instead. A rail yard is `landuse=railway`, OSM's "area of land dedicated to train operation or support", with `depot=train`, or `depot=subway` for a subway yard. `depot=*` is OSM's key "to specify what is stored in a depot". The site carries the depot's `capacity`: buses for a garage, trains for a yard. It touches no road, no rail or bus alignment, no park, lake, venue site, parking lot or other depot, and keeps 20 m from every station and bus stop.
+- **A bus garage** holds a parking apron, `amenity=parking` with `parking=surface` and `access=private`, and its bays inside it, each an `amenity=parking_space` sized for one bus. The garage's `capacity` and its apron's are its number of bays. The apron is a parking area like a lot and keeps clear the same way, but it has no `entrance` of its own: its depot's gates serve it ([M14](validation.md#map)). Its buildings are `building=industrial`: a maintenance building, a bus wash tagged `amenity=car_wash`, `access=no` and `bus=designated`, as OSM tags a bus-only wash, and a fuel canopy, `building=roof` with `amenity=fuel` and `access=private`. Its **gates** are `barrier=gate` points with `access=private`, on the site's outline within 15 m of the road they open onto: where its buses join the street network.
+- **A rail yard** holds its tracks, `railway=rail` (or `subway`) with `service=yard`, OSM's "Tracks within railway company operated marshalling or maintenance yards": storage tracks, a ladder, and tracks into its shop. Its shop is a building with `railway=workshop`, OSM's "Workshop for a railway". Its **lead** is a yard track with `joins`, the alignment it leaves: it runs from inside the site to the line and ends within 1 m of it, which is where trains join the network. An underground stretch of a subway lead carries `tunnel=yes` and `layer=-1`.
+- Features of a depot take the depot's slug, a hyphen and a word: `parking-space/waypoint-garage-017`, `track/bearing-yard-lead`.
+
+A depot is drawn by a small committed script, [`tools/world/depots.py`](../../tools/world/depots.py), as the stadium and City Hall are. Depots are not streets: a gate is not an intersection, and the paths inside a depot are not roads ([streets](streets.md#what-a-street-is)).
+
 ### The seed
 
-The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station, with three surface parking lots east and south of it. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
+The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station, with three surface parking lots east and south of it. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)). Three depots stand outside downtown. Waypoint Garage, the main bus garage, is on the north side of Equator Street East in Eastport, across the street from the stadium. Epsilon Outstation is a small bus shed inside the loop of Epsilon Loop Road. Bearing Yard, the rail yard, lies beside the Headway Line between the downtown grid and Farebox Lane.
 
 Grid streets are numbered out from Meridian Avenue and Equator Street, except where a street carries a name instead. A renamed street keeps its id.
 
@@ -129,6 +145,9 @@ Grid streets are numbered out from Meridian Avenue and Equator Street, except wh
 | Nil-Nil Stadium | `stadium/eastport-stadium` | Eastport, south of Equator Street East and east of Radius Road, beside Easting station | The city's stadium, 32,000 seats. A goalless draw, and the island's coordinates. |
 | University of Origin and Destination (UOD) | `university/northing-university` | Northing, west of Meridian Avenue North, with Polaris Park behind, facing Northing station | The city's university, about 16,000 students and 3,500 staff. Every trip has one of each. |
 | The Legend | `building/northing-university-library` | On the university's quad, facing the main gate | The university library, a domed reading room 64 m to its lantern. A map's legend explains it. |
+| Waypoint Garage | `depot/waypoint-garage` | Eastport, north side of Equator Street East, across from the stadium | The main bus garage, 92 bays. A waypoint is a point a route passes through, and every bus passes through here twice a day. |
+| Epsilon Outstation | `depot/epsilon-outstation` | Epsilon Isle, inside the loop of Epsilon Loop Road, west of Epsilon Landing | Route 8's bus shed, 4 bays. |
+| Bearing Yard | `depot/bearing-yard` | Beside the Headway Line, between East 8th Avenue and Farebox Lane | The rail yard, 12 trains. A bearing is a direction on a map and a part every train runs on. |
 
 No stop, station, line, route or headsign takes its name from these.
 

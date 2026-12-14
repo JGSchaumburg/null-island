@@ -51,7 +51,7 @@ So the weekday morning peak is `world/service/headways/weekday/am-peak.toml`, an
 | `speed_kmh` | integer | yes | running speed between stops |
 | `dwell_s` | integer | yes | seconds stopped at each intermediate stop |
 | `layover_s` | integer | yes | minimum seconds at a terminal before the next trip |
-| `pull_out_s` | integer | yes | seconds a vehicle is shown at its first stop before its first trip |
+| `pull_out_s` | integer | yes | seconds a vehicle is shown at its first stop before its first trip. A planned pull-out from the depot reaches the first stop at this moment ([the vehicle day](../behaviors/non-revenue.md#the-vehicle-day)) |
 
 **`headways`**
 
@@ -95,6 +95,8 @@ Vehicles are assigned to trips by one fixed rule, per line or route and service:
 3. Number blocks in the order they are created, from 1.
 
 A block id is `<route_id>/<service id>/<n>`, for example `route/bus-7/weekday/3`. Blocks do not cross service dates.
+
+Each block is one vehicle's day. Planned: the day starts with a pull-out from the block's depot and ends with a pull-in to it, with mid-day pull-ins in long gaps ([the vehicle day](../behaviors/non-revenue.md#the-vehicle-day)). That changes no trip, time or block.
 
 ### The seed service
 
