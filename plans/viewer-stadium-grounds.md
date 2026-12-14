@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: [stadium]
 specs:
   - specs/screens/map-viewer.md
+pr: 42
 ---
 
 # Plan: the stadium's pitch, plaza and gates in the viewer
