@@ -7,7 +7,7 @@ from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
 from conftest import REPO
-from null_island import gtfs, world
+from null_island import geojson, gtfs, streets, world
 from null_island.viewer import buildings
 
 M_PER_DEG = 111_320
@@ -53,7 +53,7 @@ def parts(w):
 
 @pytest.fixture(scope="module")
 def gates(w):
-    return [f for f in w.map if f["id"].startswith(f"entrance/{SLUG}-")]
+    return [f for f in w.map if f["id"].startswith(f"entrance/{SLUG}-gate-")]
 
 
 def heights(f):
@@ -166,3 +166,91 @@ def test_renaming_is_one_line(tool):
     assert sum(1 for line in (REPO / "tools" / "world" / "stadium.py").read_text().splitlines()
                if line.startswith("NAME = ")) == 1
     assert {f["properties"]["name"].startswith(tool.NAME) for f in tool.features()} == {True}
+
+
+# The stadium's parking (specs/world/base-map.md#parking).
+SEATS_PER_SPACE = 4
+M2_PER_SPACE = 30
+# The street model as it stood on main when the lots were added. Adding them changed none of it.
+STREETS = {"roads": 42, "intersections": 299, "segments": 560}
+
+
+@pytest.fixture(scope="module")
+def lots(w):
+    return sorted((f for f in w.map if f["id"].startswith("parking/eastport-lot-")), key=lambda f: f["id"])
+
+
+def area_m2(f):
+    return shape(f["geometry"]).area * M_PER_DEG ** 2
+
+
+def test_the_lots_are_tagged_as_osm_tags_a_surface_lot(lots, site):
+    assert [f["properties"]["ref"] for f in lots] == ["Lot A", "Lot B", "Lot C"]
+    for f in lots:
+        p = f["properties"]
+        assert (p["amenity"], p["parking"], p["access"]) == ("parking", "surface", "customers")
+        assert p["name"] == f"{site['properties']['name']} {p['ref']}"
+        assert p["capacity"] == int(area_m2(f) // M2_PER_SPACE) // 10 * 10, f["id"]
+
+
+def test_the_lots_are_giant_one_space_per_four_seats(lots, site):
+    spaces = sum(f["properties"]["capacity"] for f in lots)
+    assert abs(spaces - site["properties"]["capacity"] / SEATS_PER_SPACE) <= 100, spaces
+    assert 22 <= sum(area_m2(f) for f in lots) / 10_000 <= 26
+    assert all(area_m2(f) >= 60_000 for f in lots), "each lot is at least 6 hectares"
+    # Together the lots cover more than twice the stadium's whole site.
+    assert sum(area_m2(f) for f in lots) > 2 * area_m2(site)
+
+
+def test_the_lots_lie_east_and_south_away_from_easting(w, lots, site, by_id):
+    g = shape(site["geometry"])
+    easting = next(r for r in w.records("stations") if r["id"] == "easting")
+    at = Point(easting["lon"], easting["lat"])
+    for f in lots:
+        lot = shape(f["geometry"])
+        assert shape(by_id["district/eastport"]["geometry"]).contains(lot), f["id"]
+        east, south = lot.bounds[0] >= g.bounds[2], lot.bounds[3] <= g.bounds[1]
+        assert east or south, f["id"]
+        # The walk from Easting to the stadium stays the short one.
+        assert lot.distance(at) > 2 * g.distance(at) + 200 / M_PER_DEG, f["id"]
+
+
+def test_the_lots_clear_the_site_roads_alignments_stations_and_stops(w, lots):
+    for f in lots:
+        g = shape(f["geometry"])
+        for o in w.map:
+            if o["id"].partition("/")[0] in ("road", "bridge", "stadium", "plaza", "building", "building-part", "park",
+                                             "water") or (o["id"].startswith("parking/") and o["id"] != f["id"]):
+                assert g.distance(shape(o["geometry"])) * M_PER_DEG >= 10, (f["id"], o["id"])
+        for o in w.alignments:
+            if o["id"] != "line/subway-c":   # underground
+                assert g.distance(shape(o["geometry"])) * M_PER_DEG >= 10, (f["id"], o["id"])
+        for sheet in ("stations", "stops"):
+            for r in w.records(sheet):
+                assert g.distance(Point(r["lon"], r["lat"])) * M_PER_DEG >= 10, (f["id"], r["id"])
+
+
+def test_each_lot_has_an_entrance_on_a_road_that_carries_buses(w, lots, by_id):
+    """Where event traffic would queue and slow routes 1, 4 and 5."""
+    routes = {f["id"]: shape(f["geometry"]) for f in w.alignments if f["id"].startswith("route/")}
+    passing = {}
+    for f in lots:
+        entrance = by_id[f["id"].replace("parking/", "entrance/")]
+        assert entrance["properties"]["entrance"] == "yes" and entrance["properties"]["ref"] == f["properties"]["ref"]
+        at = shape(entrance["geometry"])
+        road = min(("road/equator-street-east", "road/radius-road"), key=lambda r: shape(by_id[r]["geometry"]).distance(at))
+        assert shape(by_id[road]["geometry"]).distance(at) * M_PER_DEG < 1, f["id"]
+        assert shape(f["geometry"]).distance(at) * M_PER_DEG <= 40, f["id"]
+        passing[f["properties"]["ref"]] = sorted(r for r, g in routes.items() if g.distance(at) * M_PER_DEG < 3)
+    assert passing == {"Lot A": ["route/bus-4", "route/bus-5"], "Lot B": ["route/bus-1"],
+                       "Lot C": ["route/bus-4", "route/bus-5"]}
+
+
+def test_the_lots_add_nothing_to_the_street_model(w):
+    st = streets.build(w)
+    assert {"roads": len(st.roads), "intersections": len(st.intersections), "segments": len(st.segments)} == STREETS
+    assert not any(f["id"].startswith("road/") and "lot" in f["id"] for f in w.map)
+
+
+def test_the_script_writes_the_same_lots_every_time(tool):
+    assert geojson.dumps(tool.features()) == geojson.dumps(tool.features())

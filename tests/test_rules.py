@@ -285,6 +285,30 @@ def campus_walk_outside_the_campus(w):
                    lambda f: f["geometry"]["coordinates"].append([-0.0002, 0.0325]))
 
 
+LOT = "parking/eastport-lot-a"
+
+
+@breaks("M10")
+def lot_entrance_off_the_road(w):
+    w.edit_feature(MAP, "entrance/eastport-lot-a", lambda f: f["geometry"].update(coordinates=[0.0264, -0.0001]))
+
+
+@breaks("M14")
+def lot_without_capacity(w):
+    w.edit_feature(MAP, LOT, lambda f: f["properties"].update(capacity=0))
+
+
+@breaks("M14")
+def lot_without_an_entrance(w):
+    w.remove_feature(MAP, "entrance/eastport-lot-a")
+
+
+@breaks("M14")
+def lot_over_the_road(w):
+    w.edit_feature(MAP, LOT, lambda f: f["geometry"].update(
+        coordinates=[[[0.02525, 0.0001], [0.02525, -0.0029], [0.0276, -0.0029], [0.0276, 0.0001], [0.02525, 0.0001]]]))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -713,4 +737,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 66
+    assert len(validate.RULES) == 67
