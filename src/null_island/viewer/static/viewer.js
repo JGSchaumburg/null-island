@@ -1511,7 +1511,7 @@ function style(world, alignments, buildings, schedule) {
       { id: 'label-airport', type: 'symbol', source: 'labels', minzoom: 12, filter: ['==', ['get', 'kind'], 'aerodrome'],
         layout: { 'text-field': ['format', ['get', 'name'], {}, '\n', {}, ['get', 'iata'], { 'font-scale': 1.25 }],
           'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 12, 17, 15], 'text-line-height': 1.15,
-          'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 1.2, 'text-max-width': 12 },
+          'text-anchor': 'center', 'text-max-width': 12 },
         paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 2 } },
       { id: 'label-district', type: 'symbol', source: 'labels', minzoom: 11.5, filter: ['==', ['get', 'kind'], 'district'],
         layout: { 'text-field': ['upcase', ['get', 'name']], 'text-font': FONT_BOLD, 'text-size': 12, 'text-letter-spacing': 0.12 },
