@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import cached_property
+from types import SimpleNamespace
 
 import gitsheets
 import shapely
@@ -47,10 +48,12 @@ ALONG_ROAD_M = streets.ALONG_M     # T3, D16
 STOP_FROM_ROAD_M = streets.STOP_M  # T4
 PART_ALLOWANCE_M = 1             # M7
 PART_MAX_HEIGHT_M = 300      # M7
-STADIUM_ALLOWANCE_M = 1      # M9
+STADIUM_ALLOWANCE_M = 1      # M9, M11, M13: how far a venue's features may stand outside its site
 ENTRANCE_ON_OUTLINE_M = 1    # M10
 STADIUM_ENTRANCES = 4        # M10
 NEAREST_STATION_M = 800      # M11
+FOOTWAY_ALONG_ROAD_M = 1     # M12: a footway may lie this near a road for this long, so it may cross one
+VENUE_KINDS = ("stadium", "university")   # venue sites (specs/world/base-map.md#venue-sites)
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
@@ -74,6 +77,9 @@ MAP_KINDS = {
     "stadium": ("Polygon", {"leisure": {"stadium"}, "capacity": ANY, "nearest_station": ANY}, set()),
     "pitch": ("Polygon", {"leisure": {"pitch"}, "sport": ANY}, set()),
     "plaza": ("Polygon", {"highway": {"pedestrian"}, "area": {"yes"}}, set()),
+    "university": ("Polygon", {"amenity": {"university"}, "short_name": ANY, "nearest_station": ANY,
+                               "demand:students": ANY, "demand:staff": ANY}, {"demand:beds"}),
+    "footway": ("LineString", {"highway": {"footway"}}, set()),
     "entrance": ("Point", {"entrance": {"main", "yes"}}, {"ref"}),
 }
 ALIGNMENT_KINDS = {"line", "route"}
@@ -597,7 +603,8 @@ def m3_districts(ctx):
 
 @rule("M4")
 def m4_on_land(ctx):
-    for kind in ("road", "park", "district", "building", "building-part", "stadium", "pitch", "plaza", "entrance"):
+    for kind in ("road", "park", "district", "building", "building-part", *VENUE_KINDS, "pitch", "plaza", "footway",
+                 "entrance"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
             if g is None:
@@ -713,21 +720,43 @@ def _stadium_buildings(ctx, site):
             and sg is not None and ctx.geom(f) is not None and sg.buffer(STADIUM_ALLOWANCE_M).covers(ctx.geom(f))]
 
 
+def _venue_sites(ctx):
+    """Every venue site with its geometry in metres: stadiums, then universities."""
+    return [(f, g) for kind in VENUE_KINDS for f in ctx.of_kind(kind) if (g := ctx.geom(f)) is not None]
+
+
+def _whole(v, least):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= least
+
+
 @rule("M9")
-def m9_stadiums(ctx):
-    sites = [(f, ctx.geom(f)) for f in ctx.of_kind("stadium")]
-    sites = [(f, g) for f, g in sites if g is not None]
+def m9_venues(ctx):
+    sites = _venue_sites(ctx)
     ways = _surface_ways(ctx)
     covered = [g for f in ctx.of_kind("building") + ctx.of_kind("building-part") if (g := ctx.geom(f)) is not None]
     for f, g in sites:
-        cap = (f.get("properties") or {}).get("capacity")
-        if not (isinstance(cap, int) and not isinstance(cap, bool) and cap > 0):
-            yield f["id"], f"capacity {cap!r} is not a whole number above 0"
-        if len(_stadium_buildings(ctx, f)) != 1:
-            yield f["id"], f"holds {len(_stadium_buildings(ctx, f))} buildings tagged building=stadium, not 1"
+        props = f.get("properties") or {}
         inside = g.buffer(STADIUM_ALLOWANCE_M)
-        if not any(pg is not None and inside.covers(pg) for pg in map(ctx.geom, ctx.of_kind("pitch"))):
-            yield f["id"], "holds no pitch"
+        if ctx.kind(f) == "stadium":
+            cap = props.get("capacity")
+            if not _whole(cap, 1):
+                yield f["id"], f"capacity {cap!r} is not a whole number above 0"
+            if len(_stadium_buildings(ctx, f)) != 1:
+                yield f["id"], f"holds {len(_stadium_buildings(ctx, f))} buildings tagged building=stadium, not 1"
+            if not any(pg is not None and inside.covers(pg) for pg in map(ctx.geom, ctx.of_kind("pitch"))):
+                yield f["id"], "holds no pitch"
+        else:
+            short = props.get("short_name")
+            if not (isinstance(short, str) and short.strip()):
+                yield f["id"], f"short_name {short!r} is empty"
+            for key, least in (("demand:students", 1), ("demand:staff", 1)):
+                if not _whole(props.get(key), least):
+                    yield f["id"], f"{key} {props.get(key)!r} is not a whole number above 0"
+            if "demand:beds" in props and not _whole(props["demand:beds"], 0):
+                yield f["id"], f"demand:beds {props['demand:beds']!r} is not a whole number of 0 or more"
+            if not any((b.get("properties") or {}).get("building") == "university" and (bg := ctx.geom(b)) is not None
+                       and inside.covers(bg) for b in ctx.of_kind("building")):
+                yield f["id"], "holds no building tagged building=university"
         for b, bg in ways:
             if g.relate_pattern(bg, "T********"):
                 yield f["id"], f"overlaps {b['id']}"
@@ -737,7 +766,7 @@ def m9_stadiums(ctx):
             if g is None:
                 continue  # F5, F7
             if not any(sg.buffer(STADIUM_ALLOWANCE_M).covers(g) for _, sg in sites):
-                yield f["id"], f"a {kind} lies inside no stadium site"
+                yield f["id"], f"a {kind} lies inside no venue site"
             if any(g.relate_pattern(bg, "T********") for bg in covered):
                 yield f["id"], f"a {kind} lies under a building or building part"
             if kind == "plaza":
@@ -764,26 +793,70 @@ def m10_entrances(ctx):
         if (f.get("properties") or {}).get("building") == "stadium" and count.get(f["id"], 0) < STADIUM_ENTRANCES:
             yield f["id"], f"has {count.get(f['id'], 0)} entrances on its outline, a stadium has at least " \
                            f"{STADIUM_ENTRANCES}"
+    for f, g in _venue_sites(ctx):
+        if not _main_entrances(ctx, g):
+            yield f["id"], "holds no entrance tagged entrance=main"
+
+
+def _main_entrances(ctx, site):
+    """The entrances tagged entrance=main inside a venue site (in metres), within the allowance."""
+    inside = site.buffer(STADIUM_ALLOWANCE_M)
+    return [g for f in ctx.of_kind("entrance") if (f.get("properties") or {}).get("entrance") == "main"
+            and (g := ctx.geom(f)) is not None and inside.covers(g)]
 
 
 @rule("M11")
 def m11_nearest_station(ctx):
     stations = {f"station/{i}": p for i, r in ctx.stations.items() if (p := ctx.point(r)) is not None}
-    for f in ctx.of_kind("stadium"):
+    for f, g in _venue_sites(ctx):
         named = (f.get("properties") or {}).get("nearest_station")
         if named not in stations:
             yield f["id"], f"nearest_station {named!r} is not a station"
             continue
-        buildings = _stadium_buildings(ctx, f)
-        if len(buildings) != 1:
-            continue  # M9
-        bg = ctx.geom(buildings[0])
-        far = bg.distance(stations[named])
+        gates = _main_entrances(ctx, g)
+        if not gates:
+            continue  # M10
+        at = lambda p: min(e.distance(p) for e in gates)  # noqa: E731
+        far = at(stations[named])
         if far > NEAREST_STATION_M:
-            yield f["id"], f"nearest_station {named} is {far:.0f} m from its building, more than {NEAREST_STATION_M} m"
-        nearer = sorted(i for i, p in stations.items() if bg.distance(p) < far)
+            yield f["id"], f"nearest_station {named} is {far:.0f} m from its main entrances, more than {NEAREST_STATION_M} m"
+        nearer = sorted(i for i, p in stations.items() if at(p) < far)
         if nearer:
-            yield f["id"], f"nearest_station {named} is {far:.0f} m from its building, but {nearer[0]} is nearer"
+            yield f["id"], f"nearest_station {named} is {far:.0f} m from its main entrances, but {nearer[0]} is nearer"
+
+
+@rule("M12")
+def m12_footways(ctx):
+    # The street model's own measure of two ways running along each other (T1), with footways as the second way.
+    walks = streets.roads(SimpleNamespace(map=[{**f, "id": "road/" + f["id"].partition("/")[2]}
+                                               for f in ctx.of_kind("footway")]))
+    buildings = [(f, g) for f in ctx.of_kind("building") if (g := ctx.geom(f)) is not None]
+    for f in ctx.of_kind("footway"):
+        g = ctx.geom(f)
+        if g is None:
+            continue  # F5
+        walk = walks.get(f["id"].partition("/")[2])
+        for road in ctx.roads.values() if walk else ():
+            along = streets.overlaps(road, walk, FOOTWAY_ALONG_ROAD_M)
+            if along:
+                yield f["id"], f"runs {along:.0f} m along road/{road.slug}: a footway may cross a street, never run along one"
+        for b, bg in buildings:
+            if g.relate_pattern(bg, "T********"):
+                yield f["id"], f"passes through {b['id']}"
+
+
+@rule("M13")
+def m13_venue_features(ctx):
+    for site, g in _venue_sites(ctx):
+        slug = site["id"].partition("/")[2]
+        inside = g.buffer(STADIUM_ALLOWANCE_M)
+        for f in ctx.map:
+            s = f["id"].partition("/")[2]
+            if f is site or not (s == slug or s.startswith(f"{slug}-")):
+                continue
+            fg = ctx.geom(f)
+            if fg is not None and not inside.covers(fg):
+                yield f["id"], f"belongs to {site['id']} by its slug but lies outside it"
 
 
 # ---------------------------------------------------------------- Network
