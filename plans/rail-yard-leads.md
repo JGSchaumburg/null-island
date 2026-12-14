@@ -1,0 +1,32 @@
+---
+status: planned
+depends: [depot-records]
+specs:
+  - specs/behaviors/non-revenue.md
+---
+
+# Plan: rail and subway deadheads over the leads
+
+## Scope
+
+In: the track graph of each mode, its alignments joined at shared points and each yard's lead joined to its line. Shortest paths from each yard's throat to each terminal of the lines it serves. Running times at the mode's speed on the line and 15 km/h on the lead.
+
+Out: the timeline ([vehicle-day](vehicle-day.md)).
+
+## Implements
+
+- `specs/behaviors/non-revenue.md`: paths and running times for rail and subway.
+
+## Approach
+
+1. Build the graph from `world/alignments.geojson` and the depots' `track` features with `joins`.
+2. Paths and times, cached per build.
+
+## Validation
+
+- [ ] Bearing Yard's paths and times match the spec's table.
+- [ ] Subway trains of both lines reach their yard through City Hall.
+
+## Risks / unknowns
+
+- A lead joins its line within 1 m, not exactly on it. The join is the nearest point of the line.
