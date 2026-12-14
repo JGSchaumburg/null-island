@@ -309,6 +309,68 @@ def lot_over_the_road(w):
         coordinates=[[[0.02525, 0.0001], [0.02525, -0.0029], [0.0276, -0.0029], [0.0276, 0.0001], [0.02525, 0.0001]]]))
 
 
+GARAGE = "depot/waypoint-garage"
+YARD = "depot/bearing-yard"
+
+
+@breaks("M15")
+def depot_without_capacity(w):
+    w.edit_feature(MAP, YARD, lambda f: f["properties"].update(capacity=0))
+
+
+@breaks("M15")
+def bus_depot_tagged_as_a_yard(w):
+    w.edit_feature(MAP, "depot/epsilon-outstation", lambda f: f["properties"].update(landuse="railway"))
+
+
+@breaks("M15", also=("M16",))
+def depot_on_a_road(w):
+    """Waypoint Garage's front fence moved 20 m south, across Equator Street East. Its gates are then off its
+    outline, which M16 reports too."""
+    w.edit_feature(MAP, GARAGE, lambda f: f["geometry"].update(
+        coordinates=[[[x, -0.00006 if y == 0.00012 else y] for x, y in ring] for ring in f["geometry"]["coordinates"]]))
+
+
+@breaks("M16")
+def garage_capacity_not_its_bays(w):
+    w.edit_feature(MAP, GARAGE, lambda f: f["properties"].update(capacity=100))
+
+
+@breaks("M16")
+def gate_far_from_the_road(w):
+    """The west gate moved to the garage's back fence, 150 m from any road."""
+    w.edit_feature(MAP, "gate/waypoint-garage-west", lambda f: f["geometry"].update(coordinates=[0.0239, 0.00147]))
+
+
+@breaks("M16")
+def bus_wash_outside_a_garage(w):
+    w.edit_feature(MAP, "building/bearing-yard-shop", lambda f: f["properties"].update(amenity="car_wash"))
+
+
+@breaks("M16")
+def apron_capacity_not_its_bays(w):
+    w.edit_feature(MAP, "parking/waypoint-garage-apron", lambda f: f["properties"].update(capacity=90))
+
+
+@breaks("M17")
+def lead_short_of_its_line(w):
+    """The lead's first point pulled 20 m off the Headway Line."""
+    def move(f):
+        c = f["geometry"]["coordinates"]
+        c[0] = [r5(c[0][0] + 0.00011), r5(c[0][1] - 0.00014)]
+    w.edit_feature(MAP, "track/bearing-yard-lead", move)
+
+
+@breaks("M17")
+def lead_joins_a_subway_line(w):
+    w.edit_feature(MAP, "track/bearing-yard-lead", lambda f: f["properties"].update(joins="line/subway-c"))
+
+
+@breaks("M17")
+def yard_track_outside_its_yard(w):
+    w.edit_feature(MAP, "track/bearing-yard-1", lambda f: f["geometry"]["coordinates"].append([0.0205, 0.008]))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -737,4 +799,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 67
+    assert len(validate.RULES) == 70

@@ -57,6 +57,10 @@ VENUE_KINDS = ("stadium", "university")   # venue sites (specs/world/base-map.md
 PARKING_ENTRANCE_ON_ROAD_M = 2    # M10
 PARKING_ENTRANCE_FROM_LOT_M = 40  # M10
 PARKING_FROM_STOP_M = 10     # M14
+DEPOT_ALLOWANCE_M = 1        # M14, M16, M17
+DEPOT_CLEAR_OF_STOPS_M = 20  # M15
+GATE_TO_ROAD_M = 15          # M16
+LEAD_TO_LINE_M = 1           # M17
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
@@ -74,7 +78,8 @@ MAP_KINDS = {
     "poi": ("Point", {"amenity": {"townhall"}, "townhall:type": {"city"}}, set()),
     "road": ("LineString", {"highway": {"primary", "secondary", "residential"}}, set()),
     "bridge": ("LineString", {"bridge": {"yes"}, "layer": {"1"}, "railway": {"rail"}, "carries": ANY}, set()),
-    "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape", "building:colour"}),
+    "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape", "building:colour",
+                                                "amenity", "access", "bus", "railway"}),
     "building-part": ("Polygon", {"building:part": {"yes"}, "height": ANY},
                       {"min_height", "roof:shape", "building:colour"}),
     "stadium": ("Polygon", {"leisure": {"stadium"}, "capacity": ANY, "nearest_station": ANY}, set()),
@@ -86,6 +91,11 @@ MAP_KINDS = {
     "entrance": ("Point", {"entrance": {"main", "yes"}}, {"ref"}),
     "parking": ("Polygon", {"amenity": {"parking"}, "parking": {"surface"},
                             "access": {"yes", "customers", "permissive", "private"}, "capacity": ANY}, {"ref"}),
+    "depot": ("Polygon", {"landuse": {"industrial", "railway"}, "depot": {"bus", "train", "subway"}, "capacity": ANY},
+              {"industrial"}),
+    "parking-space": ("Polygon", {"amenity": {"parking_space"}, "access": {"private"}}, set()),
+    "gate": ("Point", {"barrier": {"gate"}, "access": {"private"}}, set()),
+    "track": ("LineString", {"railway": {"rail", "subway"}, "service": {"yard"}}, {"joins", "tunnel", "layer"}),
 }
 ALIGNMENT_KINDS = {"line", "route"}
 
@@ -609,7 +619,7 @@ def m3_districts(ctx):
 @rule("M4")
 def m4_on_land(ctx):
     for kind in ("road", "park", "district", "building", "building-part", *VENUE_KINDS, "pitch", "plaza", "footway",
-                 "entrance", "parking"):
+                 "entrance", "parking", "depot", "parking-space", "gate", "track"):
         for f in ctx.of_kind(kind):
             g = ctx.geom(f)
             if g is None:
@@ -881,6 +891,17 @@ def m13_venue_features(ctx):
                 yield f["id"], f"belongs to {site['id']} by its slug but lies outside it"
 
 
+def _depots(ctx):
+    """(feature, geometry in metres) of every depot site that parses."""
+    return [(f, g) for f in ctx.of_kind("depot") if (g := ctx.geom(f)) is not None]
+
+
+def _inside(sites, g, mode=None):
+    """The depot sites, of a mode if given, that hold g with the allowance."""
+    return [f for f, sg in sites if (mode is None or (f.get("properties") or {}).get("depot") in mode)
+            and sg.buffer(DEPOT_ALLOWANCE_M).covers(g)]
+
+
 @rule("M14")
 def m14_parking(ctx):
     lots = [(f, g) for f in ctx.of_kind("parking") if (g := ctx.geom(f)) is not None]
@@ -892,12 +913,13 @@ def m14_parking(ctx):
     points = [(f"station/{i}", p) for i, r in ctx.stations.items() if (p := ctx.point(r)) is not None]
     points += [(f"stop/{i}", p) for i, r in ctx.stops.items() if (p := ctx.point(r)) is not None]
     with_entrance = {_lot_of(ctx, f)["id"] for f in ctx.of_kind("entrance") if _lot_of(ctx, f) is not None}
+    sites = _depots(ctx)
     for i, (f, g) in enumerate(lots):
         props = f.get("properties") or {}
         cap = props.get("capacity")
         if not (isinstance(cap, int) and not isinstance(cap, bool) and cap > 0):
             yield f["id"], f"capacity {cap!r} is not a whole number above 0"
-        if f["id"] not in with_entrance:
+        if f["id"] not in with_entrance and not _inside(sites, g):
             yield f["id"], "has no entrance"
         for b, bg in others + lots[i + 1:]:
             if g.relate_pattern(bg, "T********"):
@@ -905,6 +927,135 @@ def m14_parking(ctx):
         for pid, p in points:
             if g.distance(p) < PARKING_FROM_STOP_M:
                 yield f["id"], f"lies {g.distance(p):.0f} m from {pid}, less than {PARKING_FROM_STOP_M} m"
+
+
+@rule("M15")
+def m15_depots(ctx):
+    sites = _depots(ctx)
+    ways = _surface_ways(ctx)
+    areas = [(f, ctx.geom(f)) for kind in ("park", "water", *VENUE_KINDS) for f in ctx.of_kind(kind)]
+    areas = [(f, g) for f, g in areas if g is not None]
+    lots = [(f, g) for f in ctx.of_kind("parking") if (g := ctx.geom(f)) is not None]
+    points = [(f"station/{i}", ctx.point(r)) for i, r in ctx.stations.items()]
+    points += [(f"stop/{i}", ctx.point(r)) for i, r in ctx.stops.items()]
+    for i, (f, g) in enumerate(sites):
+        props = f.get("properties") or {}
+        cap = props.get("capacity")
+        if not (isinstance(cap, int) and not isinstance(cap, bool) and cap > 0):
+            yield f["id"], f"capacity {cap!r} is not a whole number above 0"
+        kind = props.get("depot")
+        if kind == "bus" and (props.get("landuse") != "industrial" or props.get("industrial") != "depot"):
+            yield f["id"], "a bus depot is landuse=industrial with industrial=depot"
+        if kind in ("train", "subway") and (props.get("landuse") != "railway" or "industrial" in props):
+            yield f["id"], f"a {kind} depot is landuse=railway with no industrial tag"
+        for b, bg in ways + areas + sites[i + 1:]:
+            if g.relate_pattern(bg, "T********"):
+                yield f["id"], f"overlaps {b['id']}"
+        for b, bg in lots:
+            if g.relate_pattern(bg, "T********") and not g.buffer(DEPOT_ALLOWANCE_M).covers(bg):
+                yield f["id"], f"overlaps {b['id']}, a parking area outside it"
+        for ident, p in points:
+            if p is not None and g.distance(p) < DEPOT_CLEAR_OF_STOPS_M:
+                yield f["id"], f"lies {g.distance(p):.0f} m from {ident}, less than {DEPOT_CLEAR_OF_STOPS_M} m"
+
+
+@rule("M16")
+def m16_bus_depots(ctx):
+    sites = _depots(ctx)
+    roads = [g for f in ctx.of_kind("road") if (g := ctx.geom(f)) is not None]
+    aprons = [(f, g) for f in ctx.of_kind("parking") if (g := ctx.geom(f)) is not None]
+    spaces = [(f, g) for f in ctx.of_kind("parking-space") if (g := ctx.geom(f)) is not None]
+    gates = [(f, g) for f in ctx.of_kind("gate") if (g := ctx.geom(f)) is not None]
+    for f, g in spaces:
+        if not _inside(sites, g):
+            yield f["id"], "a parking space lies inside no depot site"
+        if not any(ag.buffer(DEPOT_ALLOWANCE_M).covers(g) for _, ag in aprons):
+            yield f["id"], "a parking space lies inside no parking apron"
+    for f, g in gates:
+        on = [s for s, sg in sites if (s.get("properties") or {}).get("depot") == "bus"
+              and sg.exterior.distance(g) <= DEPOT_ALLOWANCE_M]
+        if not on:
+            yield f["id"], f"a gate lies more than {DEPOT_ALLOWANCE_M} m from every bus depot's outline"
+        if not any(rg.distance(g) <= GATE_TO_ROAD_M for rg in roads):
+            yield f["id"], f"a gate lies more than {GATE_TO_ROAD_M} m from every road"
+    for f, g in sites:
+        props = f.get("properties") or {}
+        if props.get("depot") != "bus":
+            continue
+        inside = g.buffer(DEPOT_ALLOWANCE_M)
+        held = [a for a, ag in aprons if inside.covers(ag)]
+        if not held:
+            yield f["id"], "a bus depot holds no parking apron"
+        if not any(g.exterior.distance(gg) <= DEPOT_ALLOWANCE_M for _, gg in gates):
+            yield f["id"], "a bus depot has no gate on its outline"
+        bays = sum(1 for _, sg in spaces if inside.covers(sg))
+        if props.get("capacity") != bays:
+            yield f["id"], f"capacity {props.get('capacity')!r} is not its {bays} parking spaces"
+        for a in held:
+            cap = (a.get("properties") or {}).get("capacity")
+            if cap != bays:
+                yield a["id"], f"capacity {cap!r} is not its depot's {bays} parking spaces"
+    for f in ctx.of_kind("building"):
+        props, g = f.get("properties") or {}, ctx.geom(f)
+        if g is None:
+            continue
+        if "amenity" in props:
+            if props["amenity"] not in ("car_wash", "fuel"):
+                yield f["id"], f"amenity={props['amenity']} is not allowed on a building"
+            elif not _inside(sites, g, {"bus"}):
+                yield f["id"], f"a building tagged amenity={props['amenity']} lies inside no bus depot"
+        if "railway" in props:
+            if props["railway"] != "workshop":
+                yield f["id"], f"railway={props['railway']} is not allowed on a building"
+            elif not _inside(sites, g, {"train", "subway"}):
+                yield f["id"], "a building tagged railway=workshop lies inside no train or subway depot"
+
+
+@rule("M17")
+def m17_yards(ctx):
+    sites = _depots(ctx)
+    roads = [(f, g) for f in ctx.of_kind("road") if (g := ctx.geom(f)) is not None]
+    mode = {"train": "rail", "subway": "subway"}
+    leads = {}
+    for f in ctx.of_kind("track"):
+        g = ctx.geom(f)
+        if g is None:
+            continue
+        props = f.get("properties") or {}
+        joins = props.get("joins")
+        if joins is None:
+            holders = _inside(sites, g)
+            if not holders:
+                yield f["id"], "a track lies inside no depot site"
+        else:
+            ends = [Point(g.coords[0]), Point(g.coords[-1])]
+            line = ctx.alignment_by_id.get(joins)
+            ident = joins.partition("/")[2] if isinstance(joins, str) else None
+            if line is None or not joins.startswith("line/"):
+                yield f["id"], f"joins {joins!r}, which is not a line's alignment"
+                holders = []
+            else:
+                lg = ctx.geom(line)
+                if (ctx.lines.get(ident) or {}).get("mode") != props.get("railway"):
+                    yield f["id"], f"a {props.get('railway')} lead joins {joins}, a line of another mode"
+                holders = [s for s, sg in sites for a, b in (ends, ends[::-1])
+                           if sg.buffer(DEPOT_ALLOWANCE_M).covers(a) and lg.distance(b) <= LEAD_TO_LINE_M]
+                if not holders:
+                    yield f["id"], (f"a lead does not run from inside a depot site to within {LEAD_TO_LINE_M} m "
+                                    f"of {joins}")
+            for s in holders:
+                leads[s["id"]] = leads.get(s["id"], 0) + 1
+        for s in holders:
+            want = mode.get((s.get("properties") or {}).get("depot"))
+            if want != props.get("railway"):
+                yield f["id"], f"a railway={props.get('railway')} track lies in {s['id']}, a depot for {want or 'buses'}"
+        if props.get("tunnel") != "yes":
+            for r, rg in roads:
+                if g.intersects(rg):
+                    yield f["id"], f"crosses {r['id']}"
+    for f, _ in sites:
+        if (f.get("properties") or {}).get("depot") in mode and not leads.get(f["id"]):
+            yield f["id"], "a yard has no lead: a track with joins"
 
 
 # ---------------------------------------------------------------- Network
