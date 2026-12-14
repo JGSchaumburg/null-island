@@ -1011,6 +1011,7 @@ def t4_bus_stops_by_a_road(ctx):
 TRAFFIC_PLACES = {"street-speeds": traffic.SEGMENT_LEVELS, "signals": traffic.INTERSECTION_LEVELS,
                   "slowdowns": traffic.SLOWDOWN_PLACES, "waits": traffic.WAIT_PLACES}
 SAMPLES = 3       # how many examples a T5 line names
+ROAD_CLASSES = MAP_KINDS["road"][1]["highway"]
 
 
 def _places_given(sheet, r):
@@ -1055,7 +1056,7 @@ def t5_cascade(ctx):
             names = r[field] if isinstance(r[field], list) else [r[field]]
             recs.append((path, r, field, names, _matched(ctx, sheet, field, names)))
         if sheet == "street-speeds":
-            for cls in sorted({seg.highway for seg in ctx.places.st.segments.values()}):
+            for cls in sorted({seg.highway for seg in ctx.places.st.segments.values()} & ROAD_CLASSES):    # F5 for others
                 missing = [f"{sv} {pd}" for sv in services for pd in periods
                            if not any(f == "class" and cls in names and _selects(r, sv, pd)
                                       for _, r, f, names, _ in recs)]
