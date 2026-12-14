@@ -33,7 +33,7 @@ Out: records, fleet and the vehicle day ([depot-records](depot-records.md)).
 ## Validation
 
 - [ ] Every bus route's two terminals are reachable by road from one garage's gate, and every line's from one yard's lead.
-- [ ] M12 to M14 pass. T1 to T4 pass, with the street counts in `streets.md` updated if a road is added.
+- [ ] M14 to M16 pass. T1 to T4 pass, with the street counts in `streets.md` updated if a road is added.
 - [ ] Alignments and shapes are byte-identical. Only `feed_version` changes in the schedule zip.
 
 ## Risks / unknowns
