@@ -38,7 +38,7 @@ Out: any change to stations, stops, lines, routes, trips, times, alignments or d
 - [x] `tests/test_airport.py` checks the tags, the runway's length (2,800 m within 5 m) and heading (135 degrees), the 16 gates, the parts inside the terminal's outline, the new land joining the island with no gap or overlap, the districts tiling the island, the shore changed only in its stretch, nothing overlapping a road or an alignment, and the parking.
 - [x] The script reproduces the committed features, writes the same bytes twice, and a second run over its own output changes nothing.
 - [x] `world/alignments.geojson`, `shapes.txt` and every detour path are byte-identical to `main`'s, checked by digest.
-- [x] The street model's counts are 44 roads, 300 intersections and 563 segments, and T1 to T4 pass.
+- [x] The street model's counts are 44 roads, 300 intersections and 568 segments (42, 299 and 565 on `main` at 9b57fa6), and T1 to T4 pass.
 - [x] The schedule zip differs from `main`'s only in `feed_version`, and `tests/test_frozen_history.py` passes unedited.
 - [x] The browser tests find the aeroway layers at the airport, the label with the name and the code and the details card, and hiding the airport's layers changes no pixel outside its site.
 - [x] Every test passes.
@@ -56,7 +56,7 @@ Out: any change to stations, stops, lines, routes, trips, times, alignments or d
 - No `ele`: the map has no heights of the ground. The runway numbers are true headings: the map has no magnetic variation.
 - Naming touches, each one line in the script or the spec: Nanosecond Way (the kerb), Pier A-0 and Pier COBOL, and gates numbered from 0.
 - Parked aircraft are drawn by the viewer at gates whose ref ends in 0, 3 or 6: six aircraft. They are decoration, not world features.
-- Garage and yard (PR 44) merged first and took M15 to M17. The airport's rules are M18 to M20.
+- Garage and yard (PR 44) merged first and took M15 to M17. Roads out of downtown (PR 48) merged next and added T8. The airport's rules are M18 to M20, rebased on `main` at 9b57fa6.
 
 ## Follow-ups
 
