@@ -1,6 +1,6 @@
 ---
 status: planned
-depends: [vehicle-day, depot-records]
+depends: [vehicle-day, depot-records, fleet-numbers-in-realtime]
 specs:
   - specs/behaviors/non-revenue.md
 ---
