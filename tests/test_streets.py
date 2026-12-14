@@ -37,9 +37,26 @@ def put_the_ring_back(w):
     w.write_features(MAP, feats)
 
 
+# The roads outside the grid that this file counts: main's on 2026-12-14. A road another change adds is set aside
+# when counting, so these counts hold until that change updates them (specs/world/streets.md#the-streets-today).
+OUTSIDE = ("epsilon-loop-road", "equator-street-east", "equator-street-west", "meridian-avenue-north",
+           "meridian-avenue-south", "northeast-boulevard", "radius-road", "shore-road")
+
+
+def counted(w, *extra):
+    """A loaded world with only the grid streets, the roads in OUTSIDE and any extra road slugs."""
+    keep = {f"road/{s}" for s in (*GRID, *OUTSIDE, *extra)}
+    w.geo[world.MAP].features = [f for f in w.map if not f["id"].startswith("road/") or f["id"] in keep]
+    return w
+
+
+def build(root, *extra):
+    return streets.build(counted(world.load(root), *extra))
+
+
 @pytest.fixture(scope="module")
 def st():
-    return streets.build(world.load(REPO))
+    return build(REPO)
 
 
 def y(n):
@@ -70,30 +87,36 @@ def route_7_intersections():
 def test_the_counts(st):
     assert len(st.roads) == 42
     assert len(st.intersections) == 299
-    assert len(st.segments) == 560
+    assert len(st.segments) == 565
     grid = [i for i in st.intersections.values() if set(i.roads) <= set(GRID)]
-    assert len(grid) == 289
+    assert len(grid) == 284
     ends = {}
     for s in st.segments.values():
         for i in (s.start, s.end):
             if i:
                 ends[i] = ends.get(i, 0) + 1
     assert sorted(ends[i.id] for i in grid).count(4) == 225
-    assert sorted(ends[i.id] for i in grid).count(3) == 60
-    assert sorted(ends[i.id] for i in grid).count(2) == 4
+    assert sorted(ends[i.id] for i in grid).count(3) == 56
+    assert sorted(ends[i.id] for i in grid).count(2) == 3
     outside = [i for i in st.intersections.values() if i not in grid]
-    assert len(outside) == 10 and all({"radius-road", "shore-road"} & set(i.roads) for i in outside)
+    joins = [i for i in outside if set(i.roads) & set(GRID)]
+    assert sorted(ends[i.id] for i in joins) == [3, 4, 4, 4, 4]      # the roads out of downtown meet the grid's edge
+    rest = [i for i in outside if i not in joins]
+    assert len(rest) == 10 and all({"radius-road", "shore-road"} & set(i.roads) for i in rest)
     assert sum(1 for s in st.segments.values() if s.road in GRID) == 544
-    assert sorted(round(s.length) for s in st.segments.values() if s.road not in GRID)[::15] == [173, 6161]
+    out = sorted(round(s.length) for s in st.segments.values() if s.road not in GRID)
+    assert len(out) == 21 and out[0] == 173 and out[-1] == 6161
 
 
 def test_classes(st):
     by = {}
     for i in st.intersections.values():
         by[i.highway] = by.get(i.highway, 0) + 1
-    assert by == {("residential", "residential"): 225, ("residential", "secondary"): 60,
-                  ("secondary", "secondary"): 4, ("primary", "primary"): 10}
+    assert by == {("residential", "residential"): 220, ("residential", "secondary"): 60,
+                  ("secondary", "secondary"): 4, ("primary", "primary"): 10,
+                  ("primary", "residential", "residential"): 5}
     assert sum(1 for s in st.segments.values() if s.highway == "secondary") == 65
+    assert sum(1 for s in st.segments.values() if s.highway == "primary") == 20
 
 
 def test_bus_segments(st):
@@ -183,11 +206,12 @@ def snapshot(st):
 
 
 def test_the_same_world_gives_the_same_model(st):
-    assert snapshot(streets.build(world.load(REPO))) == snapshot(st)
-    assert streets.build(world.load(REPO)).geojson() == st.geojson()
+    assert snapshot(build(REPO)) == snapshot(st)
+    assert build(REPO).geojson() == st.geojson()
 
 
-def test_the_same_in_another_process(st):
+def test_the_same_in_another_process():
+    st = streets.build(world.load(REPO))
     code = ("import hashlib; from null_island import streets, world; "
             "print(hashlib.sha256(streets.build(world.load(%r)).geojson().encode()).hexdigest())" % str(REPO))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip()
@@ -200,7 +224,7 @@ def test_a_building_renumbers_nothing(w, st):
         "geometry": {"type": "Polygon", "coordinates": [[[0.0009, 0.0009], [0.001, 0.0009], [0.001, 0.001],
                                                         [0.0009, 0.001], [0.0009, 0.0009]]]}})
     w.edit_record("world/transit/stops/bus-0086.toml", lambda r: r.update(lat=0.00063))
-    assert snapshot(streets.build(world.load(w.root))) == snapshot(st)
+    assert snapshot(build(w.root)) == snapshot(st)
 
 
 def test_a_new_street_splits_only_what_it_crosses(w, st):
@@ -208,7 +232,7 @@ def test_a_new_street_splits_only_what_it_crosses(w, st):
     w.add_feature(MAP, {"type": "Feature", "id": "road/test-lane", "properties": {
         "highway": "residential", "id": "road/test-lane", "name": "Test Lane"},
         "geometry": {"type": "LineString", "coordinates": [[0.0009, 0], [0.0009, -0.0018]]}})
-    after = streets.build(world.load(w.root))
+    after = build(w.root, "test-lane")
     gone = set(st.segments) - set(after.segments)
     assert gone == {"grid-y+0/grid-x+0/grid-x+1", "grid-y-1/grid-x+0/grid-x+1"}
     new = set(after.segments) - set(st.segments)
@@ -225,7 +249,7 @@ def test_the_published_file(st):
     text = st.geojson()
     feats = json.loads(text)["features"]
     assert geojson.dumps(feats) == text
-    assert len(feats) == 299 + 560
+    assert len(feats) == 299 + 565
     seg = next(f for f in feats if f["id"] == "segment/grid-y+4/grid-x+3/grid-x+4")
     assert seg["properties"] == {"id": "segment/grid-y+4/grid-x+3/grid-x+4", "road": "road/grid-y+4",
                                  "name": "North 4th Street", "highway": "secondary", "length_m": 200.4,
@@ -239,8 +263,11 @@ def test_the_command():
     out = subprocess.run([sys.executable, "-m", "null_island.cli", "streets", "--root", str(REPO), "--route", "bus-7"],
                          capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.splitlines()[0] == ("streets: 42 roads; 299 intersections, 289 on the downtown grid; "
-                                          "560 segments; 91 with a scheduled bus, 15 more on detour paths")
+    full = streets.build(world.load(REPO))
+    grid = sum(1 for i in full.intersections.values() if all(r.startswith("grid-") for r in i.roads))
+    assert out.stdout.splitlines()[0] == (f"streets: {len(full.roads)} roads; {len(full.intersections)} intersections, "
+                                          f"{grid} on the downtown grid; {len(full.segments)} segments; "
+                                          "91 with a scheduled bus, 15 more on detour paths")
     assert "  route/bus-7/0: 32 segments, 31 intersections mid-trip, 6403 m" in out.stdout
     assert "     200.4 m  segment grid-y+4/grid-x+2/grid-x+3 (against its coordinates)" in out.stdout
 
@@ -279,11 +306,11 @@ def test_the_ring_broke_t1_and_doubled_the_pavement(w, st):
     put_the_ring_back(w)
     assert w.codes() == {"T1"}
     old = streets.build(world.load(w.root))
-    assert len(old.roads) == 46
+    assert len(old.roads) == len(streets.build(world.load(REPO)).roads) + 4
     # With the four ring features set aside, the proposal's counts: the cleanup changed no segment or intersection
     # id, only the class of the 4th streets.
     w.write_features(MAP, [f for f in w.features(MAP) if f["id"] not in {r[0] for r in RING}])
-    aside = streets.build(world.load(w.root))
+    aside = build(w.root)
     assert list(aside.segments) == list(st.segments) and list(aside.intersections) == list(st.intersections)
     assert {p: v.segments for p, v in aside.patterns.items()} == {p: v.segments for p, v in st.patterns.items()}
 

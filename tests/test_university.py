@@ -162,7 +162,11 @@ def test_the_main_gate_faces_northing_and_routes_2_and_5_stop_near_it(w, campus)
 
 def test_footways_are_not_streets(w, campus):
     st = streets.build(w)
-    assert (len(st.roads), len(st.intersections), len(st.segments)) == (42, 299, 560)
+    # Measured against the same map with the footways taken off, so it holds whatever road is added.
+    bare = world.load(REPO)
+    bare.geo[world.MAP].features = [f for f in bare.map if not f["id"].startswith("footway/")]
+    without = streets.build(bare)
+    assert (list(st.intersections), list(st.segments)) == (list(without.intersections), list(without.segments))
     assert len({s for p in st.patterns.values() for s in p.segments}) == 91   # 48, and 43 of routes 9, 10 and 11
     walks = {f["id"].partition("/")[2] for f in campus["footway"]}
     assert not walks & set(st.roads)
