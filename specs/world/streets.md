@@ -88,18 +88,18 @@ The roads on one island form one network: from any of them a bus can reach any o
 
 ### The streets today
 
-After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), and the roads out of downtown of 2026-12-14:
+After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), the roads out of downtown of 2026-12-14, and the airport's two roads:
 
 | Thing | Downtown grid | Outside the grid | Total |
 |---|---|---|---|
-| Road features | 34 grid streets: 30 `residential` and the four 4th streets, `secondary` end to end | 8: 7 `primary`, and Epsilon Loop Road, `secondary` | 42 |
-| Intersections | 284 of grid streets alone: 225 four-way, 56 where a street ends on the edge, 3 corners. And 5 on the edge where a road out of downtown joins: 4 four-way and the north-east corner | 10, all where a road meets Radius Road or Shore Road | 299 |
-| Segments | 544 blocks of about 200 m | 21, from 173 m to about 6.2 km, five of them the roads out of downtown | 565 |
+| Road features | 34 grid streets: 30 `residential` and the four 4th streets, `secondary` end to end | 10: 8 `primary`, and Epsilon Loop Road and Nanosecond Way, `secondary` | 44 |
+| Intersections | 284 of grid streets alone: 225 four-way, 56 where a street ends on the edge, 3 corners. And 5 on the edge where a road out of downtown joins: 4 four-way and the north-east corner | 11: 10 where a road meets Radius Road or Shore Road, and Airport Way at Nanosecond Way | 300 |
+| Segments | 544 blocks of about 200 m | 24, from 173 m to about 6.2 km, five of them the roads out of downtown and three the airport's | 568 |
 | Segments with a scheduled bus on them | 75: 32 of route 7 and 43 of routes 9, 10 and 11 | 16 | 91 |
 | Segments with two or more bus routes | 8: six blocks of South 4th Street (routes 7 and 11), West 8th Avenue from Equator Street to the first street north (9 and 11), East 2nd Avenue from South 4th to South 5th Street (10 and 11) | 4 | 12 |
 | Segments on a detour path | 22, 15 of them with no scheduled bus | none | 22 |
 
-The intersections by class: 220 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), 10 of two `primary` roads, and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the grid. Of the 565 segments, 20 are `primary`, 65 `secondary` and 480 `residential`.
+The intersections by class: 220 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), 9 of two `primary` roads, 1 of three `primary` roads (Shore Road, Northeast Boulevard and Airport Way), 1 of a `primary` and a `secondary` road (Airport Way at Nanosecond Way), and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the grid. Of the 568 segments, 21 are `primary`, 67 `secondary` and 480 `residential`.
 
 | Route | Length | Segments | Intersections crossed mid-trip | Stops at an intersection |
 |---|---|---|---|---|
