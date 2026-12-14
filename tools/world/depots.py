@@ -17,10 +17,16 @@ The depots are the places vehicles start and end their day (specs/behaviors/non-
 - Bearing Yard, the rail yard, lies beside the Headway Line (R1) between the downtown grid and
   Farebox Lane, about 1 km from Origin Terminal, where both rail lines start. A lead leaves the line
   and fans out into six storage tracks. Two more tracks run into a maintenance shop at the far end.
+- Antipode Yard, the subway yard, lies at grade on open land in Eastport on the north side of Equator
+  Street East, east of Waypoint Garage. Its lead carries the Cerulean Line's tunnel on from Easting, the
+  line's eastern end, under Equator Street East, and rises to a portal at the yard's west fence. From the
+  portal a ladder fans out into fourteen storage tracks, each long enough for two trains, and two tracks
+  run into a maintenance shop along the yard's back.
 
 Each depot is drawn in its own frame: an origin and two axes, along and across, in units of 0.00001
 degree (about 1.1 m). Waypoint Garage's frame is square to the compass, so its coordinates are exact
-at 5 decimals. The other two lie along a road or a line and are rounded to the nearest unit.
+at 5 decimals. The other two lie along a road or a line and are rounded to the nearest unit. Antipode Yard's frame is square
+to the compass too.
 """
 import argparse
 import math
@@ -36,6 +42,7 @@ NAMES = {
     "waypoint-garage": "Waypoint Garage",
     "epsilon-outstation": "Epsilon Outstation",
     "bearing-yard": "Bearing Yard",
+    "antipode-yard": "Antipode Yard",
 }
 
 MAINTENANCE = "#9aa6ad"   # the garages' maintenance buildings: a light steel grey
@@ -182,8 +189,46 @@ def bearing_yard():
     return out
 
 
+def antipode_yard():
+    """Antipode Yard: a tunnel lead from Easting to a portal, a ladder, fourteen storage tracks and a two-track shop.
+
+    The site is 440 by 110 units, about 490 m along Equator Street East by 122 m deep. Its front fence is 30 units,
+    about 33 m, north of the street's centre line, so it keeps 20 m from the Equator Street East at Eastport stop
+    (specs/world/validation.md#map, M15). A storage track holds two trains of up to 120 m: the shortest is about
+    270 m. The lead is underground (tunnel=yes, layer=-1) from the end of the Cerulean Line at Easting to the
+    portal, its last point, just inside the yard's west fence, where the ladder begins at the surface.
+    """
+    slug, name = "antipode-yard", NAMES["antipode-yard"]
+    f = Frame((2580, 30), (1, 0))   # the south-west corner of the site; along is east, across is north
+    track = {"railway": "subway", "service": "yard"}
+    portal = (12, 8)
+    slope = 2.5                     # the ladder: 2.5 units along for each unit across
+    storage = [12 + 5 * k for k in range(14)]
+    shop = [87, 92]
+    out = [polygon(f"depot/{slug}", {"name": name, "landuse": "railway", "depot": "subway",
+                                     "capacity": 2 * len(storage)}, f.rect(0, 0, 440, 110))]
+    # Easting, the Cerulean Line's end, is at (2156, 0) on the map: 424 units west of the frame's origin and 30
+    # south. The tunnel runs east under Equator Street East's centre line, then bears north-east to the portal.
+    out.append(feature(f"track/{slug}-lead", {"name": f"{name} lead", **track, "joins": "line/subway-c",
+                                              "tunnel": "yes", "layer": "-1"},
+                       "LineString", f.line((-424, -30), (-110, -30), (-40, -24), (-5, -10), portal)))
+    top = shop[-1]
+    out.append(feature(f"track/{slug}-ladder", {"name": f"{name} ladder", **track}, "LineString",
+                       f.line(portal, (portal[0] + (top - portal[1]) * slope, top))))
+    for k, v in enumerate(storage):
+        out.append(feature(f"track/{slug}-{k + 1}", {"name": f"{name} track {k + 1}", **track}, "LineString",
+                           f.line((portal[0] + (v - portal[1]) * slope, v), (430, v))))
+    for k, v in enumerate(shop):
+        out.append(feature(f"track/{slug}-shop-{k + 1}", {"name": f"{name} shop track {k + 1}", **track},
+                           "LineString", f.line((portal[0] + (v - portal[1]) * slope, v), (428, v))))
+    out.append(polygon(f"building/{slug}-shop", {"name": f"{name} shop", "building": "yes", "railway": "workshop",
+                                                  "height": 14, "building:colour": SHOP},
+                       f.rect(300, 82, 434, 97)))
+    return out
+
+
 def features():
-    return waypoint_garage() + epsilon_outstation() + bearing_yard()
+    return waypoint_garage() + epsilon_outstation() + bearing_yard() + antipode_yard()
 
 
 SLUGS = tuple(NAMES)
