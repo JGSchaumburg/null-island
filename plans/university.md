@@ -1,10 +1,11 @@
 ---
-status: in-progress
+status: done
 depends: [stadium]
 specs:
   - specs/world/base-map.md
   - specs/world/validation.md
   - specs/world/streets.md
+pr: 43
 ---
 
 # Plan: a university at Northing
@@ -30,16 +31,28 @@ Out: any change to stops, routes, trips, times, roads or alignments, any demand 
 
 ## Validation
 
-- [ ] `null-island validate` passes, and each of M9 to M13 fires on a world broken that way in `tests/test_rules.py`.
-- [ ] A test checks the site's tags and size, that every ring is closed, every part lies inside the library, every campus building lies inside the site, nothing overlaps a road or a surface alignment, and the heights step up to the lantern.
-- [ ] A test checks that the main gate faces Northing station within 80 m and that routes 2 and 5 stop within 150 m.
-- [ ] A test checks that `world/alignments.geojson`, the schedule's `shapes.txt` and every detour path are byte-identical to `main`'s.
-- [ ] A test checks that the street model still has 42 roads, 299 intersections, 560 segments and 48 with a bus, and that no footway is in it.
-- [ ] A test checks that `tools/world/university.py` reproduces the committed features, that a second run changes nothing, and that the name and the library's name are set on one line each.
-- [ ] The schedule zip differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited.
-- [ ] The viewer's headless browser test passes.
+- [x] `null-island validate` passes, and each of M9 to M13 fires on a world broken that way in `tests/test_rules.py`.
+- [x] A test checks the site's tags and size, that every ring is closed, every part lies inside the library, every campus building lies inside the site, nothing overlaps a road or a surface alignment, and the heights step up to the lantern.
+- [x] A test checks that the main gate faces Northing station within 80 m and that routes 2 and 5 stop within 150 m.
+- [x] A test checks that `world/alignments.geojson`, the schedule's `shapes.txt` and every detour path are byte-identical to `main`'s.
+- [x] A test checks that the street model still has 42 roads, 299 intersections, 560 segments and 48 with a bus, and that no footway is in it.
+- [x] A test checks that `tools/world/university.py` reproduces the committed features, that a second run changes nothing, and that the name and the library's name are set on one line each.
+- [x] The schedule zip differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited.
+- [x] The viewer's headless browser test passes.
 
 ## Risks / unknowns
 
 - **feed_version.** It hashes every file under `world/`, so the campus gives a new `feed_version` and a new zip digest. That is the spec working, as it was for the stadium.
 - **Undrawn features.** The viewer draws no site outline, footpath, pitch or entrance yet, and no building label.
+
+## Notes
+
+- Site B of three. The other two were six downtown blocks between West 4th and West 7th Avenue, and Epsilon Isle by the north shore. The generator keeps only site B: the others live in the owner's options work, not here.
+- The site is 32.3 ha, 620 m by 690 m before rounding, and clears Meridian Avenue North by 55 m. Polaris Park lies behind it and does not touch it.
+- The main gate is 54 m from Northing station. Routes 2 and 5 stop 113 m away at Northing Station. The side gate is 511 m from Almanac.
+- 46 features: the site, 20 buildings (11 `university`, 5 `dormitory`, 1 `library`, 1 `sports_centre`, 2 `gatehouse`), the library's 9 parts, 3 greens, 1 pitch, 9 footways and 3 entrances. No provisional building stood on the site, since it lies outside the downtown grid.
+- M11 now measures from a venue's main entrances, not from a stadium's building. Gate A is 110 m from Easting, so the stadium still passes.
+- After rebasing on `main` at `c1d20d5`, the schedule zip differs only in `feed_info.txt`'s `feed_version`, `3286383910bd` to `04604a1deee8`. No realtime pin moved.
+- `viewer-stadium-grounds` merged first. It draws any pitch and any entrance by tag, so the campus's pitch and gate discs draw with no viewer change. `viewer-campus-grounds` was narrowed to the rest.
+- `docs/images/viewer-island.png` is redrawn: the campus shows at Northing. `viewer-downtown.png` does not reach it and is unchanged.
+- The viewer's browser tests that time real playback (pause and resume, the copied link, a train leaving Farebox Lane) failed locally on a heavily loaded machine and pass in CI.
