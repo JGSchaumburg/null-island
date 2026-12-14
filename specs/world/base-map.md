@@ -2,7 +2,7 @@
 
 ## Rule
 
-`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings and the stadium. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
+`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and the university. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
 
 The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/sketch-map.png).
 
@@ -20,17 +20,19 @@ The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/ske
 | `coastline` | LineString | `natural=coastline` | | 2 |
 | `district` | Polygon | `place=suburb`, `landuse=residential` or `commercial` or `industrial` | `label_point` | 9 |
 | `water` | Polygon | `natural=water`, `water=lake` or `strait` | `label_point` | 3 |
-| `park` | Polygon | `leisure=park` | | 5 |
+| `park` | Polygon | `leisure=park` | | 8 |
 | `place` | Point | `place=sea` | | 1 |
 | `poi` | Point | `amenity=townhall`, `townhall:type=city` | | 1 |
 | `road` | LineString | `highway=primary`, `secondary` or `residential` | | 42 |
 | `bridge` | LineString | `bridge=yes`, `layer=1`, `railway=rail`, `carries` | | 1 |
-| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape`, `building:colour` | 2 |
-| `building-part` | Polygon | `building:part=yes`, `height` | `min_height`, `roof:shape`, `building:colour` | 62 |
+| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape`, `building:colour` | 22 |
+| `building-part` | Polygon | `building:part=yes`, `height` | `min_height`, `roof:shape`, `building:colour` | 71 |
 | `stadium` | Polygon | `leisure=stadium`, `capacity`, `nearest_station` | | 1 |
-| `pitch` | Polygon | `leisure=pitch`, `sport` | | 1 |
+| `university` | Polygon | `amenity=university`, `short_name`, `nearest_station`, `demand:students`, `demand:staff` | `demand:beds` | 1 |
+| `pitch` | Polygon | `leisure=pitch`, `sport` | | 2 |
 | `plaza` | Polygon | `highway=pedestrian`, `area=yes` | | 1 |
-| `entrance` | Point | `entrance=main` or `yes` | `ref` | 4 |
+| `footway` | LineString | `highway=footway` | | 9 |
+| `entrance` | Point | `entrance=main` or `yes` | `ref` | 7 |
 
 Every feature also has `id` and `name`. Tags not in this table are not allowed until this spec lists them.
 
@@ -41,9 +43,12 @@ Every feature also has `id` and `name`. Tags not in this table are not allowed u
 | `id` | every feature | Copy of the feature id ([format.md](format.md#ids)). |
 | `label_point` | `district`, `water` | `[lon, lat]` where a map should put the label, when the centroid is a poor spot. |
 | `carries` | `bridge` | The id of the alignment the bridge carries, such as `line/rail-r2` ([transit-network.md](transit-network.md#alignments)). |
-| `nearest_station` | `stadium` | The world id of the station nearest the stadium's building, such as `station/easting`. Event-day modelling reads it to know where the crowd boards. |
+| `nearest_station` | `stadium`, `university` | The world id of the station nearest the venue's main entrances, the station it faces, such as `station/easting`. Event-day and term-time modelling read it to know where the crowd boards. |
+| `demand:students` | `university` | Students enrolled, a whole number. Later demand modelling reads it. |
+| `demand:staff` | `university` | Staff, academic and other, a whole number. |
+| `demand:beds` | `university` | Beds in the residence halls, a whole number. Students who live on campus make no trip to reach it. |
 
-An OSM export drops these four.
+The `demand:` keys are this map's own namespace, not OpenStreetMap's: OSM has no agreed key for a university's enrolment. An OSM export drops `id`, `label_point`, `carries`, `nearest_station` and every `demand:` key.
 
 ### Rules per kind
 
@@ -51,15 +56,20 @@ An OSM export drops these four.
 - **Districts** tile each island: they do not overlap, and together with the lakes they cover the island. Each district lies within one island.
 - **Water.** Lakes lie inside an island. Straits and the sea lie outside all islands.
 - **Roads** lie on land. A road is one named way from end to end. A street with two named halves is two features. Two roads never share more than a point ([T1](validation.md#streets)), so a stretch of street is one feature with one class. The build derives segments and intersections from roads ([streets](streets.md)).
+- **Footways** are paths for people on foot, `highway=footway`. A footway is not a street: the street model reads only `road` features ([streets](streets.md#what-a-street-is)), so a footway is never a segment, never meets a road at an intersection and never carries a bus. A footway may cross a street but never runs along one, and it passes through no building ([M12](validation.md#map)).
 - **Bridges** cross water and are the only place an alignment may leave land.
 - **Buildings** lie on land, inside one district, and do not overlap each other, roads, or rail and bus alignments, so each stands inside one block. Subway alignments run underground and may pass under them. Height is in metres. Where only `building:levels` is given, height is 3 m per level. `building:colour` is a colour as `#rrggbb`.
 - **Building parts.** A building with more than one height is drawn in parts, as in OpenStreetMap's Simple 3D Buildings. The `building` feature is the outline: it carries the name and the full height. Each `building-part` is one block of it, standing from `min_height` (0 when absent) to `height`. A part's slug is its building's slug, a hyphen and a word for the part, so `building-part/city-hall-tower-clock` belongs to `building/city-hall`. A part lies inside its building, and its height is no more than its building's. Two parts of one building may cover the same ground only if one starts at or above the height where the other ends, so stacked parts never share a face. A map draws a building with parts by its parts alone.
+
+### Venue sites
+
+A venue is a place that draws a crowd to one spot: a stadium or a university. Its **site** is one polygon, a `stadium` or a `university` feature, that holds the venue's ground. A site names the station its main entrances face as `nearest_station` ([M11](validation.md#map)). It touches no road and no rail or bus alignment ([M9](validation.md#map)), so closing a street beside it is a choice an event makes, not something the map has already done. Every feature whose slug is the site's slug, or begins with it and a hyphen, belongs to the venue and lies inside the site: its buildings, parts, greens, pitch, plaza, footways and entrances ([M13](validation.md#map)). That shared prefix is also how the venue's script finds its own features to replace them.
 
 ### Stadiums
 
 A stadium is a venue for events that draw a crowd. It is drawn as OpenStreetMap draws one:
 
-- **The site** is a `stadium` feature, `leisure=stadium`: the whole venue, its building and the paved ground around it. It carries the venue's name, its seated `capacity` as a whole number, and `nearest_station`. It touches no road and no rail or bus alignment, so closing a street beside it is a choice an event makes, not something the map has already done.
+- **The site** is a `stadium` feature, `leisure=stadium`: the whole venue, its building and the paved ground around it. It carries the venue's name, its seated `capacity` as a whole number, and `nearest_station`.
 - **The building** is a `building` with `building=stadium`, drawn in parts. Its outline is the bowl's outer edge with the open centre as a hole. Its parts are the tiers of seating, stepping up from the open centre, a roof over the stands, and the gates.
 - **The pitch** is a `pitch` feature, `leisure=pitch` with `sport`, inside the site and open to the sky: under no building or part.
 - **The plaza** is a `plaza` feature, `highway=pedestrian` and `area=yes`: the paved apron between the building and the streets, where a crowd gathers and queues. It lies inside the site, with the building's outline as a hole.
@@ -67,9 +77,22 @@ A stadium is a venue for events that draw a crowd. It is drawn as OpenStreetMap 
 
 A stadium is a landmark, drawn by a small committed script like City Hall. The provisional building generator leaves it alone, as it does any block with a base-map building.
 
+### Universities
+
+A university is a campus that draws students and staff every day of term. It is drawn as OpenStreetMap draws one:
+
+- **The site** is a `university` feature, `amenity=university`: the whole campus. It carries the university's `name`, its `short_name`, `nearest_station`, and the numbers later demand modelling reads: `demand:students`, `demand:staff` and, where it houses students, `demand:beds`.
+- **Buildings** are `building` features inside the site: `building=university` for teaching and offices, `building=dormitory` for residence halls, `building=library`, `building=sports_centre` and `building=gatehouse` for a gate's pavilions. Each carries its own name. A landmark among them is drawn in parts, as City Hall is.
+- **Greens** are `park` features inside the site, each named: the quad, a residence court, the playing fields.
+- **The pitch** is a `pitch` feature, `leisure=pitch` with `sport`, inside the site and under no building.
+- **Footways** are `footway` features inside the site: the walks between the buildings.
+- **Entrances** are `entrance` points on a building's outline, `entrance=main` at the main gate, which faces `nearest_station`, and `entrance=yes` for a side gate.
+
+A university is drawn by a small committed script, like the stadium. The provisional building generator leaves alone any block with a base-map building.
+
 ### The seed
 
-The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
+The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)).
 
 Grid streets are numbered out from Meridian Avenue and Equator Street, except where a street carries a name instead. A renamed street keeps its id.
 
@@ -84,6 +107,8 @@ Grid streets are numbered out from Meridian Avenue and Equator Street, except wh
 | Transit Lake | `water/transit-lake` | Transfer Hill, inside the district | The island's second lake, after Zero Lake. |
 | Null Island City Hall | `building/city-hall` | The block southeast of City Hall station, across Equator Street from Jarvus Square | The seat of the city: a courtyard block with a clock tower, the tallest thing downtown. |
 | Nil-Nil Stadium | `stadium/eastport-stadium` | Eastport, south of Equator Street East and east of Radius Road, beside Easting station | The city's stadium, 32,000 seats. A goalless draw, and the island's coordinates. |
+| University of Origin and Destination (UOD) | `university/northing-university` | Northing, west of Meridian Avenue North, with Polaris Park behind, facing Northing station | The city's university, about 16,000 students and 3,500 staff. Every trip has one of each. |
+| The Legend | `building/northing-university-library` | On the university's quad, facing the main gate | The university library, a domed reading room 64 m to its lantern. A map's legend explains it. |
 
 No stop, station, line, route or headsign takes its name from these.
 
@@ -95,6 +120,6 @@ No stop, station, line, route or headsign takes its name from these.
 
 ## Open questions
 
-1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable. Null Island City Hall is drawn by a small committed script, [`tools/world/city_hall.py`](../../tools/world/city_hall.py), and Nil-Nil Stadium by [`tools/world/stadium.py`](../../tools/world/stadium.py), each with its output committed in `world/map.geojson`; that answers it for landmarks, not for the rest of downtown. The viewer's provisional buildings are a stopgap, not an answer to this question.
+1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable. Null Island City Hall is drawn by a small committed script, [`tools/world/city_hall.py`](../../tools/world/city_hall.py), Nil-Nil Stadium by [`tools/world/stadium.py`](../../tools/world/stadium.py) and the University of Origin and Destination by [`tools/world/university.py`](../../tools/world/university.py), each with its output committed in `world/map.geojson`; that answers it for landmarks, not for the rest of downtown. The viewer's provisional buildings are a stopgap, not an answer to this question.
 2. Whether roads need more OSM detail (`oneway`, `lanes`, `maxspeed`, junction nodes shared between ways) before an OSM export is useful to routers. The [street model](streets.md) derives every junction's place, so shared nodes could be added from it.
 3. Whether districts should use `place=neighbourhood` for the downtown blocks and `place=suburb` only for outer districts.

@@ -14,7 +14,7 @@ The `road` features of `world/map.geojson`, the bus alignments in `world/alignme
 
 ### What a street is
 
-- A street is a `road` feature ([base-map.md](base-map.md#feature-kinds)). Nothing else is: a `plaza` (`highway=pedestrian`, `area=yes`), a bridge, a coastline or an alignment is not a street, and an `entrance` is not an intersection.
+- A street is a `road` feature ([base-map.md](base-map.md#feature-kinds)). Nothing else is: a `plaza` (`highway=pedestrian`, `area=yes`), a `footway` (`highway=footway`), a bridge, a coastline or an alignment is not a street, and an `entrance` is not an intersection.
 - A street is one feature from end to end. Two road features never share more than a point ([T1](validation.md#streets)). A street with two named halves is two features that meet at a point, as [base-map.md](base-map.md#rules-per-kind) says.
 - A street's class is its `highway` tag: `primary`, `secondary` or `residential`.
 - All distances use [the distance rule](format.md#the-distance-rule).
@@ -67,7 +67,7 @@ The `null-island streets` command prints the counts, and with `--route` a route'
 
 ### The streets today
 
-After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)) and the stadium:
+After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium and the university, which added footways and no road:
 
 | Thing | Downtown grid | Outside the grid | Total |
 |---|---|---|---|
@@ -87,6 +87,8 @@ The intersections by class: 225 of two `residential` streets, 60 of a `residenti
 Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. Outside downtown a segment is kilometres long, so route 7 is the only route whose traffic a tool can see block by block. The downtown grid does not reach Radius Road: no road joins them, and Epsilon Loop Road is alone on Epsilon Isle.
 
 The stadium changed none of this. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`.
+
+The university changed none of it either. Its site keeps off every road ([M9](validation.md#map)), and its footways are not streets ([M12](validation.md#map)): none is a segment, none meets a road at an intersection, and the counts above hold.
 
 ## Principles
 
