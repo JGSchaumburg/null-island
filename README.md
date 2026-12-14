@@ -22,9 +22,9 @@ Early. The service builds the GTFS Schedule feed, serves GTFS Realtime computed 
 |---|---|---|
 | Subway | 2 (Vermilion, Cerulean), crossing at City Hall | 14 stations |
 | Rail | 2 (Headway Line, Epsilon Line) from a shared downtown terminal; the Epsilon Line crosses a 1 km bridge to Epsilon Isle | 9 stations |
-| Bus | 8, including a ring route, shore routes, a downtown circulator and a shuttle on Epsilon Isle | 99 stops |
+| Bus | 11, including a ring route, shore routes, a downtown circulator, three routes across downtown and a shuttle on Epsilon Isle | 115 stops |
 
-About 90 route km. Local time is UTC.
+About 100 route km. Local time is UTC.
 
 ## Run the image
 
