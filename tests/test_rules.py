@@ -371,6 +371,108 @@ def yard_track_outside_its_yard(w):
     w.edit_feature(MAP, "track/bearing-yard-1", lambda f: f["geometry"]["coordinates"].append([0.0205, 0.008]))
 
 
+AIRPORT = "aerodrome/headway-airport"
+RUNWAY = "runway/headway-airport-14-32"
+TERMINAL = "building/headway-airport-terminal"
+
+
+@breaks("M9")
+def airport_code_not_three_capitals(w):
+    w.edit_feature(MAP, AIRPORT, lambda f: f["properties"].update(iata="nil"))
+
+
+@breaks("M9")
+def airport_without_passengers(w):
+    w.edit_feature(MAP, AIRPORT, lambda f: f["properties"].update({"demand:passengers_day": 0}))
+
+
+@breaks("M9", also=("M19",))
+def airport_terminal_tagged_as_something_else(w):
+    """A building's aeroway may only be terminal, and the site then holds no terminal, so its gates stand on no
+    terminal's outline (M19)."""
+    w.edit_feature(MAP, TERMINAL, lambda f: f["properties"].update(aeroway="hangar"))
+
+
+@breaks("M11", also=("N5",))
+def airport_names_no_station_with_one_at_the_kerb(w):
+    """A station landside of the kerb, 150 m from the main entrance: the airport must now name it. A station no
+    line serves is also N5."""
+    w.write_record("world/transit/stations/airport.toml", {
+        "id": "airport", "name": "Airport", "mode": "rail", "lat": 0.04644, "lon": 0.04644,
+        "tags": {"public_transport": "station", "railway": "station", "train": "yes"}})
+
+
+@breaks("M11")
+def airport_names_a_far_station(w):
+    w.edit_feature(MAP, AIRPORT, lambda f: f["properties"].update(nearest_station="station/peak-hour"))
+
+
+@breaks("M18")
+def runway_numbers_not_its_heading(w):
+    w.edit_feature(MAP, RUNWAY, lambda f: f["properties"].update(ref="09/27"))
+
+
+@breaks("M18")
+def runway_numbers_swapped(w):
+    w.edit_feature(MAP, RUNWAY, lambda f: f["properties"].update(ref="32/14"))
+
+
+@breaks("M18")
+def runway_with_a_bend(w):
+    def bend(f):
+        (a, b) = f["geometry"]["coordinates"]
+        f["geometry"]["coordinates"] = [a, [r5((a[0] + b[0]) / 2), r5((a[1] + b[1]) / 2)], b]
+    w.edit_feature(MAP, RUNWAY, bend)
+
+
+@breaks("M18")
+def runway_over_a_lot(w):
+    """A second runway laid across Lot A, outside the site."""
+    w.add_feature(MAP, {"type": "Feature", "id": "runway/airport-lot-strip",
+                        "properties": {"id": "runway/airport-lot-strip", "name": "Strip", "aeroway": "runway",
+                                       "ref": "18/36", "surface": "grass", "width": 20},
+                        "geometry": {"type": "LineString", "coordinates": [[0.0475, 0.0462], [0.0475, 0.0446]]}})
+
+
+@breaks("M19")
+def taxiway_without_width(w):
+    w.edit_feature(MAP, "taxiway/headway-airport-a3", lambda f: f["properties"].update(width=0))
+
+
+@breaks("M19")
+def taxiway_that_leads_nowhere(w):
+    """Taxiway A3 cut short, so it touches neither the runway nor taxiway A."""
+    def cut(f):
+        (a, b) = f["geometry"]["coordinates"]
+        f["geometry"]["coordinates"] = [[r5(a[0] + (b[0] - a[0]) * 0.3), r5(a[1] + (b[1] - a[1]) * 0.3)],
+                                        [r5(a[0] + (b[0] - a[0]) * 0.7), r5(a[1] + (b[1] - a[1]) * 0.7)]]
+    w.edit_feature(MAP, "taxiway/headway-airport-a3", cut)
+
+
+@breaks("M19")
+def two_gates_with_one_ref(w):
+    w.edit_feature(MAP, "boarding-gate/headway-airport-c7", lambda f: f["properties"].update(ref="C6"))
+
+
+@breaks("M19")
+def gate_off_the_terminal(w):
+    """Gate A7 moved 20 m out onto the apron, off the end of its jet bridge."""
+    def move(f):
+        x, y = f["geometry"]["coordinates"]
+        f["geometry"]["coordinates"] = [r5(x - 0.00009), r5(y - 0.00009)]
+    w.edit_feature(MAP, "boarding-gate/headway-airport-a7", move)
+
+
+@breaks("M20")
+def district_label_out_at_sea(w):
+    w.edit_feature(MAP, "district/airport", lambda f: f["properties"].update(label_point=[0.06, 0.06]))
+
+
+@breaks("M20")
+def sea_label_on_land(w):
+    w.edit_feature(MAP, "place/gulf-of-origin", lambda f: f["geometry"].update(coordinates=[0.03, 0.03]))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -799,4 +901,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 70
+    assert len(validate.RULES) == 73

@@ -68,9 +68,9 @@ def route_7_intersections():
 
 
 def test_the_counts(st):
-    assert len(st.roads) == 42
-    assert len(st.intersections) == 299
-    assert len(st.segments) == 560
+    assert len(st.roads) == 44                 # 42, and the airport's Airport Way and Nanosecond Way
+    assert len(st.intersections) == 300
+    assert len(st.segments) == 563
     grid = [i for i in st.intersections.values() if set(i.roads) <= set(GRID)]
     assert len(grid) == 289
     ends = {}
@@ -82,9 +82,10 @@ def test_the_counts(st):
     assert sorted(ends[i.id] for i in grid).count(3) == 60
     assert sorted(ends[i.id] for i in grid).count(2) == 4
     outside = [i for i in st.intersections.values() if i not in grid]
-    assert len(outside) == 10 and all({"radius-road", "shore-road"} & set(i.roads) for i in outside)
+    assert len(outside) == 11
+    assert [i.id for i in outside if not {"radius-road", "shore-road"} & set(i.roads)] == ["airport-way--nanosecond-way"]
     assert sum(1 for s in st.segments.values() if s.road in GRID) == 544
-    assert sorted(round(s.length) for s in st.segments.values() if s.road not in GRID)[::15] == [173, 6161]
+    assert sorted(round(s.length) for s in st.segments.values() if s.road not in GRID)[::18] == [173, 6161]
 
 
 def test_classes(st):
@@ -92,8 +93,9 @@ def test_classes(st):
     for i in st.intersections.values():
         by[i.highway] = by.get(i.highway, 0) + 1
     assert by == {("residential", "residential"): 225, ("residential", "secondary"): 60,
-                  ("secondary", "secondary"): 4, ("primary", "primary"): 10}
-    assert sum(1 for s in st.segments.values() if s.highway == "secondary") == 65
+                  ("secondary", "secondary"): 4, ("primary", "primary"): 9, ("primary", "primary", "primary"): 1,
+                  ("primary", "secondary"): 1}
+    assert sum(1 for s in st.segments.values() if s.highway == "secondary") == 67   # and Nanosecond Way's two
 
 
 def test_bus_segments(st):
@@ -225,7 +227,7 @@ def test_the_published_file(st):
     text = st.geojson()
     feats = json.loads(text)["features"]
     assert geojson.dumps(feats) == text
-    assert len(feats) == 299 + 560
+    assert len(feats) == 300 + 563
     seg = next(f for f in feats if f["id"] == "segment/grid-y+4/grid-x+3/grid-x+4")
     assert seg["properties"] == {"id": "segment/grid-y+4/grid-x+3/grid-x+4", "road": "road/grid-y+4",
                                  "name": "North 4th Street", "highway": "secondary", "length_m": 200.4,
@@ -239,8 +241,8 @@ def test_the_command():
     out = subprocess.run([sys.executable, "-m", "null_island.cli", "streets", "--root", str(REPO), "--route", "bus-7"],
                          capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.splitlines()[0] == ("streets: 42 roads; 299 intersections, 289 on the downtown grid; "
-                                          "560 segments; 91 with a scheduled bus, 15 more on detour paths")
+    assert out.stdout.splitlines()[0] == ("streets: 44 roads; 300 intersections, 289 on the downtown grid; "
+                                          "563 segments; 91 with a scheduled bus, 15 more on detour paths")
     assert "  route/bus-7/0: 32 segments, 31 intersections mid-trip, 6403 m" in out.stdout
     assert "     200.4 m  segment grid-y+4/grid-x+2/grid-x+3 (against its coordinates)" in out.stdout
 
@@ -279,7 +281,7 @@ def test_the_ring_broke_t1_and_doubled_the_pavement(w, st):
     put_the_ring_back(w)
     assert w.codes() == {"T1"}
     old = streets.build(world.load(w.root))
-    assert len(old.roads) == 46
+    assert len(old.roads) == 48                  # 46, and the airport's two roads, which came later
     # With the four ring features set aside, the proposal's counts: the cleanup changed no segment or intersection
     # id, only the class of the 4th streets.
     w.write_features(MAP, [f for f in w.features(MAP) if f["id"] not in {r[0] for r in RING}])

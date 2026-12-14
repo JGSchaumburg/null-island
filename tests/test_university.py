@@ -7,7 +7,7 @@ import pytest
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from conftest import REPO
+from conftest import REPO, WithoutAirportRoads
 from null_island import geojson, gtfs, streets, world
 from null_island.viewer import buildings
 
@@ -161,7 +161,7 @@ def test_the_main_gate_faces_northing_and_routes_2_and_5_stop_near_it(w, campus)
 
 
 def test_footways_are_not_streets(w, campus):
-    st = streets.build(w)
+    st = streets.build(WithoutAirportRoads(w))   # the airport's two roads came later
     assert (len(st.roads), len(st.intersections), len(st.segments)) == (42, 299, 560)
     assert len({s for p in st.patterns.values() for s in p.segments}) == 91   # 48, and 43 of routes 9, 10 and 11
     walks = {f["id"].partition("/")[2] for f in campus["footway"]}

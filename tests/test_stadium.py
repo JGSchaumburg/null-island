@@ -6,7 +6,7 @@ import pytest
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from conftest import REPO
+from conftest import REPO, WithoutAirportRoads
 from null_island import geojson, gtfs, streets, world
 from null_island.viewer import buildings
 
@@ -180,7 +180,8 @@ def test_renaming_is_one_line(tool):
 # The stadium's parking (specs/world/base-map.md#parking).
 SEATS_PER_SPACE = 4
 M2_PER_SPACE = 30
-# The street model as it stood on main when the lots were added. Adding them changed none of it.
+# The street model as it stood on main when the lots were added, before the airport's two roads. Adding them changed
+# none of it.
 STREETS = {"roads": 42, "intersections": 299, "segments": 560}
 
 
@@ -256,7 +257,7 @@ def test_each_lot_has_an_entrance_on_a_road_that_carries_buses(w, lots, by_id):
 
 
 def test_the_lots_add_nothing_to_the_street_model(w):
-    st = streets.build(w)
+    st = streets.build(WithoutAirportRoads(w))
     assert {"roads": len(st.roads), "intersections": len(st.intersections), "segments": len(st.segments)} == STREETS
     assert not any(f["id"].startswith("road/") and "lot" in f["id"] for f in w.map)
 

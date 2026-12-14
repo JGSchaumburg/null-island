@@ -8,7 +8,7 @@ import pytest
 from shapely.geometry import LineString, Point, shape
 from shapely.ops import unary_union
 
-from conftest import REPO
+from conftest import REPO, WithoutAirportRoads
 from null_island import geojson, gtfs, streets, world
 from null_island.viewer import buildings
 
@@ -178,8 +178,8 @@ def test_transit_shapes_are_untouched(w):
 
 def test_the_street_model_is_unchanged(w):
     """Depots add no street: a gate is not an intersection and a yard is not a road (specs/world/streets.md)."""
-    model = streets.build(w)
-    assert sum(1 for f in w.map if f["id"].startswith("road/")) == 42
+    model = streets.build(WithoutAirportRoads(w))   # the airport's two roads came later
+    assert sum(1 for f in WithoutAirportRoads(w).map if f["id"].startswith("road/")) == 42
     assert len(model.intersections) == 299 and len(model.segments) == 560
 
 
