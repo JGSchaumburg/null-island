@@ -215,12 +215,15 @@ def rendered(p, layer, prop="id"):
 
 def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
     """Move the camera and wait until the map has drawn and placed its labels there."""
-    p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
+    # A map that never goes idle there fails here, after 90 s, rather than holding the whole run until CI stops it.
+    idle = p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
         const map = window.__viewer.state.map;
-        map.once('idle', () => done());
+        const timer = setTimeout(() => done(false), 90000);
+        map.once('idle', () => { clearTimeout(timer); done(true); });
         map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
         map.triggerRepaint();
     })""", [at[0], at[1], zoom, pitch, bearing])
+    assert idle, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}"
     p.page.wait_for_timeout(400)
 
 
