@@ -96,6 +96,8 @@ const COLOURS = {
   pitch: '#7cb861', bowlFloor: '#5e9649', plaza: '#d8d1c3', plazaEdge: '#c4bba9',
   parking: '#bdbbb5', parkingEdge: '#a7a59f', parkingSign: '#1f5fae',
   garage: '#dedbd3', yard: '#d9d0c2', depotEdge: '#b3ab9c', track: '#5c5650', ballast: '#b8aa95',
+  apron: '#c9cdd1', apronEdge: '#b2b7bc', taxiway: '#5d6064', runway: '#3c3f43', runwayPaint: '#f4f4f0',
+  taxiwayLine: '#e8b62c', gate: '#f2c230', aircraft: '#f7f7f5', aircraftFin: '#2a7ab9',
 };
 const MODE_OF_TYPE = { 1: 'subway', 2: 'rail', 3: 'bus' };
 const MODE_NAMES = { subway: 'Subway', rail: 'Rail', bus: 'Bus' };
@@ -1002,17 +1004,35 @@ function labelPoints(world) {
     // A stadium and a depot are labelled by their site, found by its tags; a parking lot by its area, except a
     // depot's apron, which its depot's label names (specs/screens/map-viewer.md#map).
     const polygon = f.geometry.type === 'Polygon';
-    const site = polygon && (p.leisure === 'stadium' ? 'stadium' : p.depot ? 'depot' : null);
+    const site = polygon && (p.leisure === 'stadium' ? 'stadium' : p.depot ? 'depot' : p.aeroway === 'aerodrome' ? 'aerodrome' : null);
     if (p.amenity === 'parking' && isApron(f, depots)) continue;
     const kind = site || (p.amenity === 'parking' && polygon ? 'parking' : f.id.split('/')[0]);
-    if (!['island', 'district', 'water', 'park', 'place', 'stadium', 'depot', 'parking'].includes(kind) || !p.name) continue;
+    if (!['island', 'district', 'water', 'park', 'place', 'stadium', 'depot', 'parking', 'aerodrome'].includes(kind) || !p.name) continue;
     const at = p.label_point || (f.geometry.type === 'Point' ? f.geometry.coordinates : centre(f.geometry.coordinates[0]));
     const props = { kind, name: p.name };
     if (kind === 'stadium') Object.assign(props, { id: f.id, capacity: p.capacity });
     if (kind === 'parking') Object.assign(props, { id: f.id, label: p.ref || p.name });
+    if (kind === 'aerodrome') {
+      Object.assign(props, { id: f.id, iata: p.iata || '', year: p['demand:passengers_year'], day: p['demand:passengers_day'],
+        gates: gatesIn(world, f.geometry.coordinates[0]) });
+    }
     features.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: at } });
   }
   return { type: 'FeatureCollection', features };
+}
+
+// How many aeroway=gate points lie inside a ring: an airport's gates, counted from the map.
+function gatesIn(world, ring) {
+  const inside = ([x, y]) => {
+    let c = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  };
+  return world.features.filter((f) => f.properties && f.properties.aeroway === 'gate' && f.geometry.type === 'Point'
+    && inside(f.geometry.coordinates)).length;
 }
 
 function networkSources(alignments, schedule) {
@@ -1152,6 +1172,127 @@ function parkingSource(world) {
   return { type: 'FeatureCollection', features };
 }
 
+// An airport's paved ways and runway markings, worked out from the tags of its runways and taxiways
+// (specs/screens/map-viewer.md#map), in metres by the distance rule: each runway's and taxiway's surface, its line
+// widened to its width (square at a runway's ends, round at a taxiway's bends), and on each runway its threshold
+// bars, centreline dashes, aiming point bars and the runway number at each end.
+const RUNWAY_DASH_M = 30, RUNWAY_GAP_M = 20, THRESHOLD_FROM_END_M = 6, THRESHOLD_BAR_M = 30, THRESHOLD_BAR_WIDTH_M = 1.8;
+const AIMING_FROM_END_M = 400, AIMING_LENGTH_M = 50, AIMING_WIDTH_M = 8, AIMING_GAP_M = 9, NUMBER_FROM_END_M = 50;
+// Threshold bars across a runway, by its width: ICAO Annex 14's table.
+const THRESHOLD_BARS = [[60, 16], [45, 12], [30, 8], [23, 6], [0, 4]];
+function aerowaySource(world) {
+  const features = [];
+  const back = ([x, y]) => [Math.round((x / M_PER_DEG) * 1e7) / 1e7, Math.round((y / M_PER_DEG) * 1e7) / 1e7];
+  const polygon = (part, id, ring) => ({ type: 'Feature', properties: { part, id },
+    geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]].map(back)] } });
+  // The quadrilateral from a to b, offset l0 to l1 along it and w0 to w1 across it (left positive), in metres.
+  const quad = (a, b, l0, l1, w0, w1) => {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+    const at = (l, w) => [a[0] + ux * l - uy * w, a[1] + uy * l + ux * w];
+    return [at(l0, w0), at(l1, w0), at(l1, w1), at(l0, w1)];
+  };
+  const heading = (a, b) => ((Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI + 360) % 360;
+  const terminals = world.features.filter((f) => f.properties && f.properties.aeroway === 'terminal' && f.geometry.type === 'Polygon')
+    .map((f) => f.geometry.coordinates[0].map(([lon, lat]) => [lon * M_PER_DEG, lat * M_PER_DEG]));
+  for (const f of world.features) {
+    const p = f.properties || {}, g = f.geometry;
+    if (g && g.type === 'Point' && p.aeroway === 'gate') features.push(...gateDressing(f, terminals, quad, polygon, back));
+    if (g && g.type === 'LineString' && p.aeroway === 'taxiway') {
+      features.push({ type: 'Feature', properties: { part: 'taxiway-line', id: f.id }, geometry: g });
+    }
+    if (!g || g.type !== 'LineString' || !['runway', 'taxiway'].includes(p.aeroway) || !(Number(p.width) > 0)) continue;
+    const w = Number(p.width), pts = g.coordinates.map(([lon, lat]) => [lon * M_PER_DEG, lat * M_PER_DEG]);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      if (len > 0) features.push(polygon(`${p.aeroway}-surface`, f.id, quad(pts[i], pts[i + 1], 0, len, -w / 2, w / 2)));
+      if (p.aeroway === 'taxiway' && i > 0) {
+        const joint = [];
+        for (let k = 0; k < 16; k++) joint.push([pts[i][0] + (w / 2) * Math.cos((k * Math.PI) / 8), pts[i][1] + (w / 2) * Math.sin((k * Math.PI) / 8)]);
+        features.push(polygon('taxiway-surface', f.id, joint));
+      }
+    }
+    if (p.aeroway !== 'runway' || pts.length !== 2) continue;
+    const ends = [[pts[0], pts[1]], [pts[1], pts[0]]];
+    const len = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
+    const numbers = String(p.ref || '').split('/');
+    const bars = (THRESHOLD_BARS.find(([least]) => w >= least) || [0, 4])[1];
+    for (const [k, [a, b]] of ends.entries()) {
+      // Threshold bars, evenly across each half of the runway, 3 m clear of the centreline and of the edges.
+      const inner = 3 + THRESHOLD_BAR_WIDTH_M / 2, outer = w / 2 - 3 - THRESHOLD_BAR_WIDTH_M / 2, n = bars / 2;
+      for (let j = 0; j < n; j++) {
+        for (const side of [-1, 1]) {
+          const c = side * (inner + (j * (outer - inner)) / Math.max(1, n - 1));
+          features.push(polygon('runway-marking', f.id, quad(a, b, THRESHOLD_FROM_END_M, THRESHOLD_FROM_END_M + THRESHOLD_BAR_M,
+            c - THRESHOLD_BAR_WIDTH_M / 2, c + THRESHOLD_BAR_WIDTH_M / 2)));
+        }
+      }
+      // Aiming point bars, one each side of the centreline.
+      if (len > 2 * (AIMING_FROM_END_M + AIMING_LENGTH_M)) {
+        for (const side of [-1, 1]) {
+          const w0 = side * AIMING_GAP_M, w1 = side * (AIMING_GAP_M + AIMING_WIDTH_M);
+          features.push(polygon('runway-marking', f.id, quad(a, b, AIMING_FROM_END_M, AIMING_FROM_END_M + AIMING_LENGTH_M,
+            Math.min(w0, w1), Math.max(w0, w1))));
+        }
+      }
+      // The number at this end: the one whose heading matches the heading along the runway from here.
+      const h = heading(a, b);
+      const number = numbers.find((n) => Math.abs((((Number(n) * 10 - h) % 360) + 540) % 360 - 180) <= 5) || numbers[k] || '';
+      const at = quad(a, b, NUMBER_FROM_END_M, NUMBER_FROM_END_M, 0, 0)[0];
+      if (number) {
+        features.push({ type: 'Feature', properties: { part: 'runway-number', id: f.id, number, heading: h },
+          geometry: { type: 'Point', coordinates: back(at) } });
+      }
+    }
+    // Centreline dashes, from beyond the numbers at one end to the numbers at the other.
+    const from = NUMBER_FROM_END_M + 40, to = len - NUMBER_FROM_END_M - 40, dashes = [];
+    for (let l = from; l + RUNWAY_DASH_M <= to; l += RUNWAY_DASH_M + RUNWAY_GAP_M) {
+      const [s0, s1] = quad(pts[0], pts[1], l, l + RUNWAY_DASH_M, 0, 0);
+      dashes.push([back(s0), back(s1)]);
+    }
+    features.push({ type: 'Feature', properties: { part: 'runway-centreline', id: f.id },
+      geometry: { type: 'MultiLineString', coordinates: dashes } });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+// What a gate adds to the map, from its point and its terminal's outline: the way out from the terminal is the outward
+// normal of the outline's edge the gate stands on. A label point 13 m out, a yellow stand line 50 m out along the way an
+// aircraft parks, and, at a gate whose ref ends in 0, 3 or 6, a parked aircraft. The aircraft are decoration
+// (specs/screens/map-viewer.md#map): not features of the map and not in any feed.
+const STAND_LINE_M = 50, GATE_LABEL_M = 13;
+const AIRCRAFT = [   // a generic narrow-body, nose 4 m from the gate: [part, along from, along to, across from, across to, base, top]
+  ['fuselage', 4, 42, -2, 2, 1.5, 5.5], ['wing', 18, 25, -17, 17, 2.5, 3.2], ['tail', 37, 41, -6.5, 6.5, 4.5, 5.2],
+  ['fin', 35.5, 42, -0.6, 0.6, 5.5, 11],
+];
+function gateDressing(f, terminals, quad, polygon, back) {
+  const at = [f.geometry.coordinates[0] * M_PER_DEG, f.geometry.coordinates[1] * M_PER_DEG];
+  let best = null;
+  for (const ring of terminals) {
+    for (let i = 0; i < ring.length - 1; i++) {
+      const [a, b] = [ring[i], ring[i + 1]], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+      if (!l2) continue;
+      const t = Math.max(0, Math.min(1, ((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / l2));
+      const d = Math.hypot(a[0] + t * dx - at[0], a[1] + t * dy - at[1]);
+      // A counterclockwise ring has the outside on its right: (dy, -dx).
+      if (!best || d < best.d) best = { d, n: [dy / Math.sqrt(l2), -dx / Math.sqrt(l2)] };
+    }
+  }
+  if (!best || best.d > 2) return [];
+  const out = [{ type: 'Feature', properties: { part: 'gate-label', id: f.id, ref: f.properties.ref || '' },
+    geometry: { type: 'Point', coordinates: back([at[0] + best.n[0] * GATE_LABEL_M, at[1] + best.n[1] * GATE_LABEL_M]) } }];
+  const far = [at[0] + best.n[0] * 100, at[1] + best.n[1] * 100];
+  const [s0, s1] = quad(at, far, 2, STAND_LINE_M, 0, 0);
+  out.push({ type: 'Feature', properties: { part: 'taxiway-line', id: f.id }, geometry: { type: 'LineString', coordinates: [back(s0), back(s1)] } });
+  if (/[036]$/.test(f.properties.ref || '')) {
+    for (const [part, l0, l1, w0, w1, base, top] of AIRCRAFT) {
+      const p = polygon('aircraft', f.id, quad(at, far, l0, l1, w0, w1));
+      Object.assign(p.properties, { base, top, colour: part === 'fin' ? COLOURS.aircraftFin : COLOURS.aircraft });
+      out.push(p);
+    }
+  }
+  return out;
+}
+
 function style(world, alignments, buildings, schedule) {
   const kind = (k) => ['==', ['slice', ['get', 'id'], 0, k.length + 1], `${k}/`];
   const net = networkSources(alignments, schedule);
@@ -1169,6 +1310,7 @@ function style(world, alignments, buildings, schedule) {
       buildings: { type: 'geojson', data: buildings },
       grounds: { type: 'geojson', data: groundsSource(world) },
       parking: { type: 'geojson', data: parkingSource(world) },
+      aeroways: { type: 'geojson', data: aerowaySource(world) },
       // Disruptions at the drawn time (specs/screens/map-viewer.md#disruptions), empty until read.
       detourPaths: { type: 'geojson', data: EMPTY },
       detourClosed: { type: 'geojson', data: EMPTY },
@@ -1199,6 +1341,27 @@ function style(world, alignments, buildings, schedule) {
       // and its yard tracks (specs/screens/map-viewer.md#map).
       { id: 'depot-site', type: 'fill', source: 'world', filter: ['all', POLYGON, ['has', 'depot']],
         paint: { 'fill-color': ['match', ['get', 'landuse'], 'railway', COLOURS.yard, COLOURS.garage], 'fill-outline-color': COLOURS.depotEdge } },
+      // An airport's apron, taxiways and runways, by their tags, at street level under the parking, the roads and the
+      // buildings: markings close in (specs/screens/map-viewer.md#map).
+      { id: 'aeroway-apron', type: 'fill', source: 'world', filter: ['all', POLYGON, ['==', ['get', 'aeroway'], 'apron']],
+        paint: { 'fill-color': COLOURS.apron, 'fill-outline-color': COLOURS.apronEdge } },
+      { id: 'aeroway-taxiway', type: 'fill', source: 'aeroways', filter: ['==', ['get', 'part'], 'taxiway-surface'],
+        paint: { 'fill-color': COLOURS.taxiway, 'fill-antialias': false } },
+      { id: 'aeroway-taxiway-line', type: 'line', source: 'aeroways', minzoom: 15, filter: ['==', ['get', 'part'], 'taxiway-line'],
+        paint: { 'line-color': COLOURS.taxiwayLine, 'line-width': ['interpolate', ['linear'], ['zoom'], 15, 0.8, 18, 2.4] } },
+      { id: 'aeroway-runway', type: 'fill', source: 'aeroways', filter: ['==', ['get', 'part'], 'runway-surface'],
+        paint: { 'fill-color': COLOURS.runway, 'fill-antialias': false } },
+      { id: 'aeroway-runway-markings', type: 'fill', source: 'aeroways', minzoom: 14.5, filter: ['==', ['get', 'part'], 'runway-marking'],
+        paint: { 'fill-color': COLOURS.runwayPaint } },
+      { id: 'aeroway-runway-centreline', type: 'line', source: 'aeroways', minzoom: 14.5, filter: ['==', ['get', 'part'], 'runway-centreline'],
+        paint: { 'line-color': COLOURS.runwayPaint, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.5, 0.7, 17, 1.6, 19, 6.4] } },
+      // A runway number is paint: it lies flat on the runway, turned to face an aircraft landing at that end.
+      { id: 'aeroway-runway-numbers', type: 'symbol', source: 'aeroways', minzoom: 14.5, filter: ['==', ['get', 'part'], 'runway-number'],
+        layout: { 'text-field': ['get', 'number'], 'text-font': FONT_BOLD, 'text-rotate': ['get', 'heading'],
+          'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map', 'text-anchor': 'bottom',
+          'text-size': ['interpolate', ['exponential', 2], ['zoom'], 14.5, 7, 16, 18, 18, 72],
+          'text-allow-overlap': true, 'text-ignore-placement': true },
+        paint: { 'text-color': COLOURS.runwayPaint } },
       // Any parking area, by its tags: asphalt at street level, faint stall rows close in (specs/screens/map-viewer.md#map).
       { id: 'parking', type: 'fill', source: 'world', filter: ['all', POLYGON, ['==', ['get', 'amenity'], 'parking']],
         paint: { 'fill-color': COLOURS.parking, 'fill-outline-color': COLOURS.parkingEdge } },
@@ -1291,6 +1454,9 @@ function style(world, alignments, buildings, schedule) {
         layout: { 'text-field': 'T', 'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10, 16, 15],
           'text-allow-overlap': true, 'text-ignore-placement': true },
         paint: { 'text-color': TEMPORARY } },
+      // Parked aircraft at some gates: decoration, not world features (specs/screens/map-viewer.md#map).
+      { id: 'aeroway-aircraft', type: 'fill-extrusion', source: 'aeroways', minzoom: 14, filter: ['==', ['get', 'part'], 'aircraft'],
+        paint: { 'fill-extrusion-color': ['get', 'colour'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'top'] } },
       // Vehicles are drawn here by deck.gl, below the buildings.
       { id: 'buildings', type: 'fill-extrusion', source: 'buildings', minzoom: 12,
         paint: { 'fill-extrusion-color': COLOURS.building, 'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-opacity': 0.9 } },
@@ -1308,6 +1474,10 @@ function style(world, alignments, buildings, schedule) {
       { id: 'depot-gates', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['==', ['get', 'barrier'], 'gate']],
         paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.5, 18, 5], 'circle-color': '#2b2b2b',
           'circle-stroke-color': '#ffffff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1, 18, 1.8] } },
+      // An airport's gates stand on its terminal's outline, like entrances: drawn over the buildings.
+      { id: 'aeroway-gates', type: 'circle', source: 'world', minzoom: 15, filter: ['all', POINT, ['==', ['get', 'aeroway'], 'gate']],
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.5, 18, 5.5], 'circle-color': COLOURS.gate,
+          'circle-stroke-color': '#2b2b2b', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 1, 18, 1.8] } },
       { id: 'label-road', type: 'symbol', source: 'world', minzoom: 15, filter: kind('road'),
         layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11 },
         paint: { 'text-color': '#4a4a4a', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
@@ -1334,6 +1504,15 @@ function style(world, alignments, buildings, schedule) {
         layout: { 'text-field': ['case', ['==', ['get', 'entrance'], 'main'], ['concat', 'Gate ', ['get', 'ref']], ['get', 'ref']],
           'text-font': FONT_BOLD, 'text-size': 12, 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': 0.8 },
         paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
+      // A gate's label stands just out from the terminal, on the apron, clear of the pier.
+      { id: 'label-gate', type: 'symbol', source: 'aeroways', minzoom: 16.5, filter: ['==', ['get', 'part'], 'gate-label'],
+        layout: { 'text-field': ['get', 'ref'], 'text-font': FONT_BOLD, 'text-size': 11, 'text-allow-overlap': true },
+        paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.8 } },
+      { id: 'label-airport', type: 'symbol', source: 'labels', minzoom: 12, filter: ['==', ['get', 'kind'], 'aerodrome'],
+        layout: { 'text-field': ['format', ['get', 'name'], {}, '\n', {}, ['get', 'iata'], { 'font-scale': 1.25 }],
+          'text-font': FONT_BOLD, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 12, 17, 15], 'text-line-height': 1.15,
+          'text-variable-anchor': ['center', 'top', 'bottom', 'left', 'right'], 'text-radial-offset': 1.2, 'text-max-width': 12 },
+        paint: { 'text-color': COLOURS.label, 'text-halo-color': COLOURS.halo, 'text-halo-width': 2 } },
       { id: 'label-district', type: 'symbol', source: 'labels', minzoom: 11.5, filter: ['==', ['get', 'kind'], 'district'],
         layout: { 'text-field': ['upcase', ['get', 'name']], 'text-font': FONT_BOLD, 'text-size': 12, 'text-letter-spacing': 0.12 },
         paint: { 'text-color': '#5a5246', 'text-halo-color': COLOURS.halo, 'text-halo-width': 1.5 } },
@@ -1822,6 +2001,15 @@ function stadiumDetails(props) {
     + `<div class="muted">${esc(props.id)}</div>`;
 }
 
+// An airport, from its name label: its name, code, passengers and gates.
+function airportDetails(props) {
+  const n = (v) => esc(Number(v).toLocaleString('en-US'));
+  const lines = [`<h2>${esc(props.name)}</h2>`, `<div>Airport${props.iata ? `, code ${esc(props.iata)}` : ''}</div>`];
+  if (Number(props.year) > 0) lines.push(`<div>About ${n(props.year)} passengers a year${Number(props.day) > 0 ? `, ${n(props.day)} a day` : ''}</div>`);
+  if (Number(props.gates) > 0) lines.push(`<div>${n(props.gates)} gates</div>`);
+  return lines.join('') + `<div class="muted">${esc(props.id)}</div>`;
+}
+
 function setupDetails(state) {
   const box = $('details'), body = $('details-body');
   let pinned = null;   // { vehicle: id } or { html } while a card is pinned
@@ -1834,8 +2022,9 @@ function setupDetails(state) {
     const box2 = [[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]];
     const hits = state.map.queryRenderedFeatures(box2, { layers: ['temporary-stops', 'stations', 'bus-stops', 'not-served'] });
     if (hits.length) return { html: stopDetails(hits[0].properties, state) };
-    const venue = state.map.queryRenderedFeatures(box2, { layers: ['label-stadium'] });
-    return venue.length ? { html: stadiumDetails(venue[0].properties) } : null;
+    const venue = state.map.queryRenderedFeatures(box2, { layers: ['label-stadium', 'label-airport'] });
+    if (!venue.length) return null;
+    return { html: venue[0].layer.id === 'label-airport' ? airportDetails(venue[0].properties) : stadiumDetails(venue[0].properties) };
   };
   state.map.on('click', (e) => {
     const hit = find(e.point);
