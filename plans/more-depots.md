@@ -8,7 +8,6 @@ specs:
 awaits:
   - "the owner's decision 2 in specs/behaviors/non-revenue.md: one bus garage with a road joining the downtown grid to the ring, or a second garage downtown"
   - "the owner's decision 3 in specs/behaviors/non-revenue.md: a subway yard of its own, as recommended, or one shared with rail"
-  - "the downtown bus routes 9 to 11, being built on another branch, which size the downtown fleet"
 ---
 
 # Plan: a depot for every route and line
@@ -33,9 +32,11 @@ Out: records, fleet and the vehicle day ([depot-records](depot-records.md)).
 ## Validation
 
 - [ ] Every bus route's two terminals are reachable by road from one garage's gate, and every line's from one yard's lead.
-- [ ] M14 to M16 pass. T1 to T4 pass, with the street counts in `streets.md` updated if a road is added.
+- [ ] M15 to M17 pass. T1 to T4 pass, with the street counts in `streets.md` updated if a road is added.
 - [ ] Alignments and shapes are byte-identical. Only `feed_version` changes in the schedule zip.
 
 ## Risks / unknowns
+
+- Routes 9, 10 and 11 are built (PR #45). Downtown's weekday peak is 15 blocks (route 7 5, route 9 6, routes 10 and 11 2 each), a fleet of 18. With the road, Waypoint Garage's peak is 59 and its fleet 71, inside its 92 bays; without it, a downtown garage of about 1 ha holds 18.
 
 - A road joining the grid changes Equator Street East's segments, which traffic records may name. Do it after `traffic-records` and before `downtown-traffic`.

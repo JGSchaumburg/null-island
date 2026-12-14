@@ -37,4 +37,4 @@ Out: paths and times ([bus-deadhead-paths](bus-deadhead-paths.md), [rail-yard-le
 
 ## Risks / unknowns
 
-- Routes 9 to 11 change the downtown peak. The fleet follows from the blocks, so no number is written by hand.
+- Routes 9 to 11 set the downtown peak: 15 weekday blocks with route 7, a fleet of 18. The fleet follows from the blocks, so no number is written by hand.

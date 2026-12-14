@@ -19,9 +19,9 @@ Out: any change to stops, routes, trips, times, alignments, roads or feeds, apar
 
 ## Implements
 
-- `specs/behaviors/non-revenue.md`: the whole design, and built from it the depots on the map and rules M14 to M16.
+- `specs/behaviors/non-revenue.md`: the whole design, and built from it the depots on the map and rules M15 to M17.
 - `specs/world/base-map.md`: the `depot`, `parking`, `parking-space`, `gate` and `track` kinds, the depot tags on buildings, the `joins` property, the Depots section, the seed text and the named places.
-- `specs/world/validation.md`: M4 covers the new kinds. New rules M14 to M16.
+- `specs/world/validation.md`: M4 covers the new kinds. New rules M15 to M17, and M14, the stadium's parking rule, lets a depot's gates serve its apron.
 - `specs/screens/map-viewer.md`: depots drawn by their tags.
 
 ## Approach
@@ -29,12 +29,12 @@ Out: any change to stops, routes, trips, times, alignments, roads or feeds, apar
 1. Read the network for where blocks start and end, and which roads join. The roads are three networks that do not meet: the ring, the downtown grid and Epsilon Isle. Subway and rail share no point.
 2. Choose sites by the design's rules: near the termini served, on a road of the right network or beside the line with room for a lead, on open land, the right size.
 3. A small committed script, `tools/world/depots.py`, writes each depot in its own frame into `world/map.geojson`, as `tools/world/stadium.py` does for the stadium.
-4. The validator learns the kinds and rules M14 to M16. The viewer draws the depots by their tags.
+4. The validator learns the kinds and rules M15 to M17. The viewer draws the depots by their tags.
 5. Look at each depot in the viewer close up and in the context of the island, and adjust until the garage reads as a bus garage and the yard as a rail yard.
 
 ## Validation
 
-- [x] `null-island validate` passes, and each of M14, M15 and M16 fires on a world broken that way in `tests/test_rules.py`.
+- [x] `null-island validate` passes, and each of M15, M16 and M17 fires on a world broken that way in `tests/test_rules.py`.
 - [x] A test checks each depot's tags, size, capacity, buildings, bays, gates and tracks, that each clears roads, surface alignments, stations, stops, parks, lakes, the stadium and the university, that Waypoint Garage's gates are on Equator Street East within 400 m of the Easting Station stop, that Bearing Yard's lead ends on the Headway Line, and that no provisional box stands on a depot.
 - [x] A test checks that `tools/world/depots.py` reproduces the committed features, twice the same.
 - [x] A test checks that `world/alignments.geojson` and the schedule's `shapes.txt` are byte-identical to `main`'s, and that the street model's counts are unchanged.
@@ -51,7 +51,7 @@ Out: any change to stops, routes, trips, times, alignments, roads or feeds, apar
 
 ## Notes
 
-- The roads are three networks that do not meet: the ring (routes 1 to 6), the downtown grid (route 7, and 9 to 11 coming) and Epsilon Isle (route 8). So no one garage reaches every route by road, and route 7's depot waits for decision 2. Subway and rail share no point, so the subway yard waits for decision 3.
+- The roads are three networks that do not meet: the ring (routes 1 to 6), the downtown grid (routes 7, 9, 10 and 11) and Epsilon Isle (route 8). So no one garage reaches every route by road, and the downtown routes' depot waits for decision 2. Their weekday peak is 15 blocks, a fleet of 18. With the road recommended in decision 2, Waypoint Garage serves them too: peak 59, fleet 71, pull-outs downtown 1,174 m to 4,374 m. Subway and rail share no point, so the subway yard waits for decision 3.
 - Waypoint Garage is 200 m by 150 m (3.0 ha) with 92 bays in four rows, a 100 m maintenance building, a bus wash and a fuel canopy. Its gates are 224 m and 357 m by road from the Easting Station stop. Weekday peak 44 blocks, fleet 53.
 - Epsilon Outstation is 78 m by 49 m with a shed and 4 bays, 405 m from Epsilon Landing. Peak 2, fleet 3.
 - Bearing Yard is 517 m by 63 m: a 94 m lead off the Headway Line, a ladder, six storage tracks of 345 to 456 m and two tracks into a 133 m by 16 m shop. The lead is 1,113 m along the line from Origin Terminal. Peak 8, fleet 10.
