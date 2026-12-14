@@ -4,15 +4,13 @@ depends: [depot-records]
 specs:
   - specs/behaviors/non-revenue.md
   - specs/feeds/gtfs-realtime.md
-awaits:
-  - "the owner's decision 5 in specs/behaviors/non-revenue.md: fleet numbers replace block ids as vehicle.id, or sit in label only"
 ---
 
 # Plan: fleet numbers as vehicle ids
 
 ## Scope
 
-In: `vehicle.id` the unit id and `label` its number in VehiclePositions and TripUpdates, as decision 5 recommends, or the alternative the owner picks.
+In: real fleet numbers, as the owner decided on 2026-12-14 (decision 5 in `specs/behaviors/non-revenue.md`): `vehicle.id` the unit id and `label` its number in VehiclePositions and TripUpdates, for vehicles in service and, with the non-revenue flag, for deadheading ones.
 
 Out: the ops export ([tods-export](tods-export.md)).
 
@@ -24,7 +22,7 @@ Out: the ops export ([tods-export](tods-export.md)).
 ## Approach
 
 1. Read each block's unit for its date from `null_island.fleet`.
-2. Update every pin it moves, named in the pull request, under the world-building phase.
+2. Move every realtime pin once, deliberately, in this plan's pull request, named there with its reason, under the world-building phase. No earlier plan moves them.
 
 ## Validation
 

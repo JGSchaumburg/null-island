@@ -4,7 +4,7 @@
 
 `/` on the service, and the same page under a profile prefix at `/p/<profile>/` ([endpoints](../api/endpoints.md#the-profile-prefix)). The page's own files, the pinned libraries and glyphs, and the provisional buildings are served under `/viewer/` only, without a prefix ([Assets](#assets)).
 
-The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It sends no other feed parameter. The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
+The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It sends no other feed parameter. Planned with `viewer-deadheads`: it also sends `non_revenue=1`, unless the reader hides deadheads ([the viewer](../behaviors/non-revenue.md#the-viewer)). The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
 
 The page also reads `resume`, a speed in the same form as `speed`, which the feeds never see. It names the speed that **Resume** plays at on a page that shows a fixed moment ([Time controls](#time-controls)). It counts only when `speed` is absent or `0`, and a value that is not a speed above 0 and at most 1000 is ignored. Without it, a fixed moment resumes at 1 time.
 
@@ -79,7 +79,7 @@ It makes no request to any other host: no third-party basemap, tile server, font
   - Each `barrier=gate` is a small dark disc with a white ring from zoom 15, as an entrance is.
   - Depot buildings are extruded like any building, in their `building:colour`.
   - A named `depot` site takes its `name` as a label from zoom 13, as a stadium does, beside the site when its centre has no room.
-- Planned with `viewer-empty-runs`: a toggle, **Empty runs**, off by default, that shows vehicles not in service ([the viewer](../behaviors/non-revenue.md#the-viewer)).
+- Planned with `viewer-deadheads`: deadheading vehicles drawn ghosted, a lighter translucent marker in their mode's grey, read from VehiclePositions with the non-revenue flag. They are shown by default, and a control in the legend, **Deadheads**, hides them, kept in the URL as `deadheads=0` ([the viewer](../behaviors/non-revenue.md#the-viewer)).
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
 - Labels come from `name`: islands, districts, water, stations, then parks, stadiums, parking, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it. A stadium is labelled by its site, not its building.

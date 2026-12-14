@@ -180,8 +180,6 @@ def test_renaming_is_one_line(tool):
 # The stadium's parking (specs/world/base-map.md#parking).
 SEATS_PER_SPACE = 4
 M2_PER_SPACE = 30
-# The street model as it stood on main when the lots were added. Adding them changed none of it.
-STREETS = {"roads": 42, "intersections": 299, "segments": 560}
 
 
 @pytest.fixture(scope="module")
@@ -256,8 +254,13 @@ def test_each_lot_has_an_entrance_on_a_road_that_carries_buses(w, lots, by_id):
 
 
 def test_the_lots_add_nothing_to_the_street_model(w):
+    """Measured against the same map with the lots and their entrances taken off, so it holds whatever road is added."""
     st = streets.build(w)
-    assert {"roads": len(st.roads), "intersections": len(st.intersections), "segments": len(st.segments)} == STREETS
+    bare = world.load(REPO)
+    bare.geo[world.MAP].features = [f for f in bare.map if not f["id"].startswith(("parking/eastport-lot",
+                                                                                   "entrance/eastport-lot"))]
+    without = streets.build(bare)
+    assert (list(st.intersections), list(st.segments)) == (list(without.intersections), list(without.segments))
     assert not any(f["id"].startswith("road/") and "lot" in f["id"] for f in w.map)
 
 

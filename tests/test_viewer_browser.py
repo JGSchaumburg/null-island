@@ -388,6 +388,44 @@ def test_a_depot_is_drawn_by_its_tags_with_its_apron_bays_and_no_worked_out_stal
         p.close()
 
 
+def drawn_at(p, layer, lon, lat):
+    """The ids of a layer's features drawn within 3 px of a point on the map."""
+    return sorted(set(p.page.evaluate("""([layer, lon, lat]) => {
+        const map = window.__viewer.state.map;
+        const q = map.project([lon, lat]);
+        return map.queryRenderedFeatures([[q.x - 3, q.y - 3], [q.x + 3, q.y + 3]], { layers: [layer] })
+            .map((f) => f.properties.id);
+    }""", [layer, lon, lat])))
+
+
+def test_the_roads_out_of_downtown_and_antipode_yard_are_drawn_by_their_tags(base, browser):
+    """The five roads out of downtown are drawn as primary roads where they cross the gap to the ring, and the subway
+    yard as a yard, with its surface tracks and its name but not its lead, which runs in a tunnel
+    (specs/world/streets.md#roads-out-of-downtown, specs/screens/map-viewer.md#map)."""
+    middles = {"equator-street-east": (0.0182, 0), "equator-street-west": (-0.0182, 0),
+               "meridian-avenue-north": (0, 0.0182), "meridian-avenue-south": (0, -0.0182),
+               "northeast-boulevard": (0.01497, 0.01497)}
+    world = served_world(base)
+    yard = next(f for f in world["features"] if f["id"] == "depot/antipode-yard")
+    ring = yard["geometry"]["coordinates"][0]
+    centre = (sum(c[0] for c in ring[:-1]) / (len(ring) - 1), sum(c[1] for c in ring[:-1]) / (len(ring) - 1))
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        for slug, at in middles.items():
+            jump(p, 15, at=at)
+            assert drawn_at(p, "road", *at) == [f"road/{slug}"], slug
+        jump(p, 15.5, at=centre)
+        assert "depot/antipode-yard" in rendered(p, "depot-site")
+        tracks = rendered(p, "depot-tracks")
+        assert sum(1 for t in tracks if t.startswith("track/antipode-yard-")) >= 14
+        assert "track/antipode-yard-lead" not in tracks, "a track in a tunnel is not drawn"
+        assert "Antipode Yard" in rendered(p, "label-depot", "name")
+        p.clean(base)
+    finally:
+        p.close()
+
+
 def test_parking_is_drawn_by_its_tags_with_stall_rows_close_in(base, browser):
     world, parking = served_world(base), lots(base)
     assert len(parking) >= 2, "the stadium's lots are served"

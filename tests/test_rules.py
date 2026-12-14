@@ -367,6 +367,35 @@ def lead_joins_a_subway_line(w):
 
 
 @breaks("M17")
+def yard_track_in_a_tunnel(w):
+    """A storage track of Antipode Yard tagged as in a tunnel: only a subway lead runs underground to its portal."""
+    w.edit_feature(MAP, "track/antipode-yard-3", lambda f: f["properties"].update(tunnel="yes", layer="-1"))
+
+
+@breaks("M17")
+def rail_lead_in_a_tunnel(w):
+    w.edit_feature(MAP, "track/bearing-yard-lead", lambda f: f["properties"].update(tunnel="yes", layer="-1"))
+
+
+@breaks("M17")
+def tunnel_lead_without_its_layer(w):
+    w.edit_feature(MAP, "track/antipode-yard-lead", lambda f: f["properties"].update(layer="1"))
+
+
+@breaks("M17")
+def layer_without_a_tunnel(w):
+    w.edit_feature(MAP, "track/bearing-yard-6", lambda f: f["properties"].update(layer="-1"))
+
+
+@breaks("M17")
+def subway_lead_above_ground_under_the_street(w):
+    """Antipode Yard's lead without its tunnel: it runs along Equator Street East and crosses Radius Road."""
+    def surface(f):
+        del f["properties"]["tunnel"], f["properties"]["layer"]
+    w.edit_feature(MAP, "track/antipode-yard-lead", surface)
+
+
+@breaks("M17")
 def yard_track_outside_its_yard(w):
     w.edit_feature(MAP, "track/bearing-yard-1", lambda f: f["geometry"]["coordinates"].append([0.0205, 0.008]))
 
@@ -611,6 +640,25 @@ def signal_red_not_whole_seconds(w):
     signal(w, "fractional-red", frequency=0.33, cycle_s=10, intersections=["grid-x+3--grid-y+4"])
 
 
+@breaks("T8")
+def a_road_joined_to_no_other(w):
+    """A short lane on open land in Southing, between Radius Road and Shore Road, that meets no road."""
+    w.add_feature(MAP, {"type": "Feature", "id": "road/lone-lane", "properties": {
+        "highway": "residential", "id": "road/lone-lane", "name": "Lone Lane"},
+        "geometry": {"type": "LineString", "coordinates": [[0.008, -0.0235], [0.0095, -0.0235]]}})
+
+
+@breaks("T8")
+def downtown_cut_off_again(w):
+    """The five roads out of downtown taken back to Radius Road: the grid is a network of its own again."""
+    ends = {"equator-street-east": [0.02201, 0], "equator-street-west": [-0.02201, 0],
+            "meridian-avenue-north": [0, 0.02201], "meridian-avenue-south": [0, -0.02201],
+            "northeast-boulevard": [0.01556, 0.01556]}
+    for slug, ring in ends.items():
+        w.edit_feature(MAP, f"road/{slug}", lambda f, ring=ring: f["geometry"].update(
+            coordinates=f["geometry"]["coordinates"][f["geometry"]["coordinates"].index(ring):]))
+
+
 # ---------------------------------------------------------------- Service
 
 
@@ -799,4 +847,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 70
+    assert len(validate.RULES) == 71

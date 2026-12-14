@@ -8,7 +8,7 @@ The street model is what [traffic](../behaviors/traffic.md) attaches speeds and 
 
 ## Applies To
 
-The `road` features of `world/map.geojson`, the bus alignments in `world/alignments.geojson`, the paths of `detours` records, the validator (rules [T1 to T4 and D16](validation.md#streets)), the `null_island.streets` module, the `null-island streets` command, and `/world/streets.geojson` ([endpoints](../api/endpoints.md#endpoint)).
+The `road` features of `world/map.geojson`, the bus alignments in `world/alignments.geojson`, the paths of `detours` records, the validator (rules [T1 to T4, T8 and D16](validation.md#streets)), the road script [`tools/world/roads.py`](../../tools/world/roads.py), the `null_island.streets` module, the `null-island streets` command, and `/world/streets.geojson` ([endpoints](../api/endpoints.md#endpoint)).
 
 ## Details
 
@@ -65,20 +65,41 @@ These ids name derived things. They are not world ids and appear in no world fil
 
 The `null-island streets` command prints the counts, and with `--route` a route's runs and crossings in each direction.
 
+### Roads out of downtown
+
+Until 2026-12-14 no road joined the downtown grid to the rest of the island. The grid's streets ended 850 m short of Radius Road on each axis, and 187 m short of Northeast Boulevard at the grid's north-east corner. The owner decided that day that downtown is served from Waypoint Garage, over more roads ([decision 2](../behaviors/non-revenue.md#decisions)). Five roads now join the grid to the ring. Each is an existing road carried on from Radius Road to the grid's edge, as one feature from end to end with its own name and class, so no road is added. [`tools/world/roads.py`](../../tools/world/roads.py) writes them, and a second run writes the same bytes.
+
+| Road | Carried from Radius Road to | Class | New stretch | Its segment |
+|---|---|---|---|---|
+| Equator Street East | East 8th Avenue, where Equator Street ends | `primary` | 850.5 m | `equator-street-east/grid-x+8--grid-y+0/radius-road` |
+| Equator Street West | West 8th Avenue, where Equator Street ends | `primary` | 850.5 m | `equator-street-west/grid-x-8--grid-y+0/radius-road` |
+| Meridian Avenue North | North 8th Street, where Meridian Avenue ends | `primary` | 850.5 m | `meridian-avenue-north/grid-x+0--grid-y+8/radius-road` |
+| Meridian Avenue South | South 8th Street, where Meridian Avenue ends | `primary` | 850.5 m | `meridian-avenue-south/grid-x+0--grid-y-8/radius-road` |
+| Northeast Boulevard | The grid's north-east corner, East 8th Avenue at North 8th Street | `primary` | 187.3 m | `northeast-boulevard/grid-x+8--grid-y+8/radius-road` |
+
+- **Class.** Each stretch takes its road's class, `primary`, since a street is one class end to end. The grid streets they meet keep theirs: Equator Street and Meridian Avenue stay `residential` inside the grid. Typical speeds for the new segments come from the `primary` class records of the typical day ([T5](validation.md#streets)).
+- **Where they meet.** Each stretch meets the grid at an intersection that was already there, on the grid's edge, and the ring at its intersection with Radius Road, also already there. No intersection is added. The five on the grid's edge gain a road, so their ids change: `grid-x+8--grid-y+0` is now `equator-street-east--grid-x+8--grid-y+0`, and so for the others. The 14 grid segments that end at them change id with them, by the [rule for ids](#ids-are-derived). Two of them carry buses. `grid-x-8/grid-y+0/grid-y+1`, the first block of West 8th Avenue north of Equator Street, which routes 9 and 11 run half of, is now `grid-x-8/equator-street-west--grid-y+0/grid-y+1`. `grid-y+8/grid-x+0/grid-x+1`, the first block of North 8th Street east of Meridian Avenue, which route 10 runs half of, is now `grid-y+8/grid-x+0--meridian-avenue-north/grid-x+1`. No record named any of the old ids.
+- **What they keep clear of.** The new stretches cross no building, park, lake, venue site, parking lot or depot. Nil-Nil Stadium's site is 19 m south of Equator Street East's new stretch, at its east end. None crosses the R1 or R2 surface lines, so no level crossing is added. The subway runs under Equator Street and Meridian Avenue, and eight of its stations lie under the four straight stretches, at their ends or along them. Subway alignments are underground, so a road over one is not a crossing. Antipode Yard's lead runs in a tunnel under Equator Street East beyond the ring, which is not a crossing either ([M17](validation.md#map)).
+- **Buses.** No route was moved: every bus alignment is byte for byte as before, and so is every route's list of runs except for the two renamed segments above. No bus route runs on a new stretch yet. They carry the downtown routes' pull-outs and pull-ins from Waypoint Garage ([deadheads](../behaviors/non-revenue.md#the-vehicle-day)).
+
+### One network per island
+
+The roads on one island form one network: from any of them a bus can reach any other over segments and intersections ([T8](validation.md#streets)). A road is on an island when any of it lies within 2 m of that island. Today that is two networks, the main island and Epsilon Isle, where Epsilon Loop Road is alone and Epsilon Bridge carries rail only.
+
 ### The streets today
 
-After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, and the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)):
+After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), and the roads out of downtown of 2026-12-14:
 
 | Thing | Downtown grid | Outside the grid | Total |
 |---|---|---|---|
 | Road features | 34 grid streets: 30 `residential` and the four 4th streets, `secondary` end to end | 8: 7 `primary`, and Epsilon Loop Road, `secondary` | 42 |
-| Intersections | 289: 225 four-way, 60 where a street ends on the edge, 4 corners | 10, all where a road meets Radius Road or Shore Road | 299 |
-| Segments | 544 blocks of about 200 m | 16, from 173 m to about 6.2 km | 560 |
+| Intersections | 284 of grid streets alone: 225 four-way, 56 where a street ends on the edge, 3 corners. And 5 on the edge where a road out of downtown joins: 4 four-way and the north-east corner | 10, all where a road meets Radius Road or Shore Road | 299 |
+| Segments | 544 blocks of about 200 m | 21, from 173 m to about 6.2 km, five of them the roads out of downtown | 565 |
 | Segments with a scheduled bus on them | 75: 32 of route 7 and 43 of routes 9, 10 and 11 | 16 | 91 |
 | Segments with two or more bus routes | 8: six blocks of South 4th Street (routes 7 and 11), West 8th Avenue from Equator Street to the first street north (9 and 11), East 2nd Avenue from South 4th to South 5th Street (10 and 11) | 4 | 12 |
 | Segments on a detour path | 22, 15 of them with no scheduled bus | none | 22 |
 
-The intersections by class: 225 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), and 10 of two `primary` roads.
+The intersections by class: 220 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), 10 of two `primary` roads, and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the grid. Of the 565 segments, 20 are `primary`, 65 `secondary` and 480 `residential`.
 
 | Route | Length | Segments | Intersections crossed mid-trip | Stops at an intersection |
 |---|---|---|---|---|
@@ -88,9 +109,9 @@ The intersections by class: 225 of two `residential` streets, 60 of a `residenti
 | 11 Zero Market Connector | 3,049 m | 16: 5 of West 8th Avenue, the first half of one of them, 10 of South 4th Street and 149 m of one of East 2nd Avenue | 15 | 4, two of them route 7's ring corner and the crossing with route 10 |
 | 2 North Shore | 8,208 m | 3: Meridian Avenue North 1,875 m, Shore Road 6,161 m, Equator Street West 173 m | 2, plus one at each terminal | 4, both mid-trip intersections among them |
 
-Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. Outside downtown a segment is kilometres long, so routes 7, 9, 10 and 11 are the routes whose traffic a tool can see block by block. The downtown grid does not reach Radius Road: no road joins them, and Epsilon Loop Road is alone on Epsilon Isle. The gaps are 850 m on each axis, from the grid's edge to where Meridian Avenue North and South and Equator Street East and West begin at Radius Road, and 187 m from the grid's northeast corner to Northeast Boulevard.
+Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. Outside downtown a segment is kilometres long, so routes 7, 9, 10 and 11 are the routes whose traffic a tool can see block by block. Five roads join the grid to Radius Road ([roads out of downtown](#roads-out-of-downtown)), and Epsilon Loop Road is alone on Epsilon Isle.
 
-The stadium and the depots changed none of this. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`. A depot's gate is not an intersection and its yard is not a street ([depots](base-map.md#depots)): a bus deadhead joins the streets at the point on its road nearest the gate.
+The stadium and the depots changed none of this, Antipode Yard included: its lead runs in a tunnel and its tracks are not streets. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`. A depot's gate is not an intersection and its yard is not a street ([depots](base-map.md#depots)): a bus deadhead joins the streets at the point on its road nearest the gate.
 
 The university changed none of it either. Its site keeps off every road ([M9](validation.md#map)), and its footways are not streets ([M12](validation.md#map)): none is a segment, none meets a road at an intersection, and the counts above hold.
 
@@ -103,6 +124,7 @@ The university changed none of it either. Its site keeps off every road ([M9](va
 
 ## Open questions
 
-1. Whether the downtown grid should join Radius Road, so that a route can run from downtown to the rest of the island. More routes on the grid came first, on 2026-12-13.
+1. Settled 2026-12-14 by the project owner: the downtown grid joins Radius Road by five roads ([roads out of downtown](#roads-out-of-downtown)). Whether a bus route runs on them is a later question.
 2. Whether roads should share junction nodes in the map itself, which an OSM export would need ([base-map.md open question 2](base-map.md#open-questions)). The derived intersections give every junction's place, so an export could add the nodes.
 3. The tolerances (1 m for roads to meet, 2 m for a path along a road, 5 m for a stop from a road) are first guesses from the seed.
+4. Whether the R1 and R2 surface lines' crossings of the downtown grid's streets should be mapped as level crossings, nodes tagged `railway=level_crossing` as OpenStreetMap tags them. The lines cross grid streets at grade inside downtown today, untagged. The roads out of downtown cross neither line.
