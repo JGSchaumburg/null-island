@@ -79,7 +79,7 @@ It makes no request to any other host: no third-party basemap, tile server, font
   - Each `barrier=gate` is a small dark disc with a white ring from zoom 15, as an entrance is.
   - Depot buildings are extruded like any building, in their `building:colour`.
   - A named `depot` site takes its `name` as a label from zoom 13, as a stadium does, beside the site when its centre has no room.
-- Planned with `viewer-empty-runs`: a toggle, **Empty runs**, off by default, that shows vehicles not in service ([the viewer](../behaviors/non-revenue.md#the-viewer)).
+- Planned with `viewer-deadheads`: deadheading vehicles drawn ghosted, a lighter translucent marker in their mode's grey, read from VehiclePositions with the non-revenue flag. They are shown by default, and a control in the legend, **Deadheads**, hides them, kept in the URL as `deadheads=0` ([the viewer](../behaviors/non-revenue.md#the-viewer)).
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
 - Labels come from `name`: islands, districts, water, stations, then parks, stadiums, parking, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it. A stadium is labelled by its site, not its building.

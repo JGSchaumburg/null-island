@@ -27,6 +27,7 @@ The realtime service, the viewer (through the feeds), tests, and every disruptio
 - It keeps no state between calls, and the order of calls has no effect.
 - Computing the state at `t` must not require computing the state at any earlier time beyond the start of the service dates that are active at `t`. Any moment can be asked for directly.
 - Identical inputs give identical outputs, byte for byte once encoded, on any machine and any replica.
+- A request chooses only how the state is shown, never what it is: `format`, and the planned non-revenue flag, which adds to VehiclePositions vehicles the state already holds ([the non-revenue flag](non-revenue.md#the-non-revenue-flag)).
 
 ### Profiles
 
@@ -109,7 +110,7 @@ A profile string is either the name of a named profile or a factor list:
 - Every factor accepts the setting `seed`, an integer from 0 to 4294967295: the [factor seed override](#factor-seed-override). Any other setting must be one the factor declares, with a value of its type and range.
 - An empty string is an error.
 
-Planned: the rule factor `non-revenue`, which changes no time and makes no draws, may follow a named profile, as in `realistic,non-revenue` ([inclusion by profile](non-revenue.md#inclusion-by-profile)). Every other named profile still stands alone.
+Deadheads are not a factor and take no place in a profile string: a request adds them to VehiclePositions with the non-revenue flag ([the non-revenue flag](non-revenue.md#the-non-revenue-flag)). Every named profile stands alone. Planned with `vehicle-day`: a factor that acts on a deadhead keys its draws by the deadhead (its block, service date and kind) where it keys a trip's by the trip ([the vehicle day](non-revenue.md#the-vehicle-day)).
 
 Examples: `baseline`; `dwell-scatter`; `signal-delays,dwell-scatter:scale=1.5`; `breakdowns:seed=7,dwell-scatter`.
 

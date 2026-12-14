@@ -2,33 +2,33 @@
 
 ## Rule
 
-Every vehicle has a working day. It starts at a **depot**, drives empty to the first stop of its block, runs its trips, and drives empty back. Between trips it may lay over at a terminal, drive empty to the next trip's first stop, or go back to the depot for a while. Each empty drive is a **deadhead**: a pull-out from the depot, a pull-in to it, or a reposition between trips. A deadhead has a path on the network, a running time and a time to leave. A depot is a bus garage or a rail yard on the map, with a gate or a lead where its vehicles join the network.
+Every vehicle has a working day. It starts at a **depot**, makes a **pull-out** to the first stop of its block, runs its trips, and makes a **pull-in** back. Between trips it may lay over at a terminal, drive to the next trip's first stop, or go back to the depot for a while. Each drive outside scheduled service is a **deadhead**: a pull-out from the depot, a pull-in to it, or a reposition between trips. A deadhead is **non-revenue** movement: no rider may board. A vehicle on a trip is in service even when nobody happens to be on board. A deadhead has a path on the network, a running time and a time to leave. A depot is a bus garage or a rail yard on the map, with a gate or a lead where its vehicles join the network.
 
-The vehicle day is world data. It follows from the blocks, the depots and the network by the rules below, with no hand-written run. It changes nothing in the public feeds by default: vehicles not in service are excluded from the realtime feed, as they are today. The day is there for the operations feeds that will carry it ([TODS](#the-operations-feeds)), for the map viewer when asked ([the viewer](#the-viewer)), and for a profile that asks to see empty runs ([inclusion](#inclusion-by-profile)).
+The vehicle day is world data. It follows from the blocks, the depots and the network by the rules below, with no hand-written run. It changes nothing in the public feeds by default: vehicles not in service are excluded from the realtime feed, as they are today. The day is there for the operations feeds that will carry it ([TODS](#the-operations-feeds)), for the map viewer, which shows deadheading vehicles ghosted ([the viewer](#the-viewer)), and for anyone who asks the realtime feed for them with the non-revenue flag ([the flag](#the-non-revenue-flag)).
 
-The project owner agreed to the item on 2026-12-13: "A bus garage and a rail yard. Today vehicles appear at their first stop and vanish at their last. Real feeds have pull-outs, pull-ins and deadheads, and the operations standards we work with are built around them." His standing rule, kept here: vehicles not in service are excluded from the realtime feed.
+The project owner agreed to the item on 2026-12-13: "A bus garage and a rail yard. Today vehicles appear at their first stop and vanish at their last. Real feeds have pull-outs, pull-ins and deadheads, and the operations standards we work with are built around them." His standing rule, kept here: vehicles not in service are excluded from the realtime feed. He decided the design's five open questions on 2026-12-14 ([decisions](#decisions)).
 
 ## Applies To
 
-The base map (depot features, [base-map.md](../world/base-map.md#depots)), the validator (rules [M15 to M17](../world/validation.md#map)), a planned `depots` sheet, the realtime state, VehiclePositions under a profile that includes empty runs, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
+The base map (depot features, [base-map.md](../world/base-map.md#depots)), the validator (rules [M15 to M17](../world/validation.md#map)), a planned `depots` sheet, the realtime state, VehiclePositions with the non-revenue flag, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
 
 ## Details
 
 ### What is built
 
-The design was written on 2026-12-13 and waits for the owner's [decisions](#open-decisions-for-the-owner). Each part is built by one plan, in this order:
+The design was written on 2026-12-13 and the owner decided its open questions on 2026-12-14 ([decisions](#decisions)). Each part is built by one plan, in this order:
 
 | Part | Plan | Built |
 |---|---|---|
 | This design, the depot kinds and rules M15 to M17, and three depots on the map: Waypoint Garage, Epsilon Outstation and Bearing Yard | `garage-and-yard` | Yes |
-| The downtown answer ([decision 2](#open-decisions-for-the-owner)) and a subway yard ([decision 3](#open-decisions-for-the-owner)), so every route and line has a depot | `more-depots` | No |
+| The roads that join the downtown grid to the ring ([decision 2](#decisions)) and Antipode Yard, the subway yard ([decision 3](#decisions)), so every route and line has a depot | `more-depots` | Yes |
 | The `depots` sheet, fleet sizes, numbered units and their daily assignment | `depot-records` | No |
-| Bus deadhead paths over the street model, at typical speeds | `bus-deadhead-paths` | No |
+| Bus deadhead paths over the street model, at typical speeds ([decision 4](#decisions)) | `bus-deadhead-paths` | No |
 | Rail and subway deadhead paths over the alignments and the leads | `rail-yard-leads` | No |
-| The vehicle day in the realtime state: report, pull-out, pull-in, mid-day pull-ins, repositions | `vehicle-day` | No |
-| The realtime rule checked, and the `non-revenue` factor that includes empty runs | `non-revenue-realtime` | No |
-| Fleet numbers as vehicle ids in the realtime feeds ([decision 5](#open-decisions-for-the-owner)) | `fleet-numbers-in-realtime` | No |
-| The viewer's empty runs toggle | `viewer-empty-runs` | No |
+| The vehicle day in the realtime state: report, pull-out, pull-in, mid-day pull-ins, repositions, and the factors a deadhead takes ([decision 4](#decisions)) | `vehicle-day` | No |
+| The realtime rule checked, and the non-revenue flag that adds deadheading vehicles to VehiclePositions ([decision 1](#decisions)) | `non-revenue-realtime` | No |
+| Fleet numbers as vehicle ids in the realtime feeds ([decision 5](#decisions)) | `fleet-numbers-in-realtime` | No |
+| The viewer's ghosted deadheads and the control that hides them ([decision 1](#decisions)) | `viewer-deadheads` | No |
 | A TODS export | `tods-export` | No |
 
 Until a part is built, the rules below for it describe what it will do, and the code does what the other specs say today. The GTFS Schedule feed already has `block_id` on every trip ([trips.txt](../feeds/gtfs-schedule.md#tripstxt)), so no plan adds it.
@@ -42,31 +42,32 @@ A depot is where vehicles are kept, cleaned, fuelled and repaired, and where ope
 
 **The site rules.** A depot serves routes or lines of one mode. A bus garage's gates open onto a road of the same road network as the termini of every route it serves, since a bus deadhead runs on roads. A rail yard's lead joins an alignment of its mode, and every line it serves is reachable from there over the mode's alignments. The site lies close to the termini it serves, so deadheads are short, and on open land: not on a park, a lake, a station, a venue site (the stadium or the university) or another depot.
 
-**The road networks today.** The roads of the base map form three networks that do not meet ([streets](../world/streets.md#the-streets-today)):
+**The road networks today.** The roads of the base map form two networks that do not meet, one on each island ([streets](../world/streets.md#roads-out-of-downtown)):
 
 | Network | Roads | Bus routes |
 |---|---|---|
-| The ring | Radius Road, Shore Road, Equator Street East and West, Meridian Avenue North and South, Northeast Boulevard | 1 to 6 |
-| The downtown grid | the 34 grid streets | 7, 9, 10 and 11 |
+| The main island | Radius Road, Shore Road, Equator Street East and West, Meridian Avenue North and South, Northeast Boulevard and the 34 grid streets | 1 to 7, 9, 10 and 11 |
 | Epsilon Isle | Epsilon Loop Road | 8 |
 
-So no one garage can reach every bus route by road today. Epsilon Isle has no road link at all: Epsilon Bridge carries rail only.
+Until 2026-12-14 the downtown grid was a third network: no road joined it to the ring. Since [decision 2](#decisions) five roads do: Equator Street East and West and Meridian Avenue North and South run on from Radius Road to the grid's edge, and Northeast Boulevard runs on to the grid's north-east corner. So Waypoint Garage reaches every bus route on the main island. Epsilon Isle has no road link at all: Epsilon Bridge carries rail only.
 
 **Rail and subway.** The subway runs underground and its alignments share no point with the rail alignments, so subway and rail cannot share a yard without a new connecting track. The rail lines share Origin Terminal, and the two subway lines share City Hall, so one yard per mode can serve both of its lines.
 
-**The depots today.** Built by `garage-and-yard`:
+**The depots today.** Built by `garage-and-yard`, and Antipode Yard by `more-depots`:
 
 | Depot | Id | Mode | Serves | Where | Size | Capacity |
 |---|---|---|---|---|---|---|
-| Waypoint Garage | `depot/waypoint-garage` | bus | routes 1 to 6 | Eastport, north side of Equator Street East, 180 m east of Radius Road. Two gates onto Equator Street East, 224 m and 357 m from the Easting Station bus stop where routes 1, 4 and 5 start | 200 m by 150 m, 3.0 ha | 92 bays |
+| Waypoint Garage | `depot/waypoint-garage` | bus | routes 1 to 7 and 9 to 11 | Eastport, north side of Equator Street East, 180 m east of Radius Road. Two gates onto Equator Street East, 224 m and 357 m from the Easting Station bus stop where routes 1, 4 and 5 start | 200 m by 150 m, 3.0 ha | 92 bays |
 | Epsilon Outstation | `depot/epsilon-outstation` | bus | route 8 | Epsilon Isle, inside the loop of Epsilon Loop Road, one gate 405 m from Epsilon Landing | 78 m by 49 m, 0.4 ha | 4 bays |
 | Bearing Yard | `depot/bearing-yard` | rail | R1 and R2 | Beside the Headway Line between East 8th Avenue and Farebox Lane. The lead leaves the line 1.1 km from Origin Terminal, where both lines start | 517 m by 63 m, 3.3 ha, six storage tracks and a two-track shop | 12 trains |
+| Antipode Yard | `depot/antipode-yard` | subway | C and V | Eastport, north side of Equator Street East, 44 m east of Waypoint Garage. Its lead carries the Cerulean Line's tunnel on from Easting, the line's eastern end, under Equator Street East to a portal at the yard's west fence, 497 m long | 490 m by 122 m, 6.0 ha, fourteen storage tracks of 274 to 454 m and a two-track shop | 28 trains |
 
 Why each site:
 
-- **Waypoint Garage.** Easting is the busiest bus terminal: 16 of the 44 weekday blocks of routes 1 to 6 start there, and 16 of 59 if the downtown routes join them ([decision 2](#open-decisions-for-the-owner)). Eastport is the industrial district, and the open land across Equator Street East from Nil-Nil Stadium is on the ring's network, 180 m from Radius Road. It is not on the stadium site, a park or a station, and it keeps clear of the stadium's three lots: Equator Street East lies between the garage and Lot A, 36 m away at the nearest, and Lot A's entrance is 145 m east of the garage's east gate. It leaves Equator Street East between the downtown grid and Radius Road clear for [decision 2](#open-decisions-for-the-owner).
+- **Waypoint Garage.** Easting is the busiest bus terminal: 16 of the 44 weekday blocks of routes 1 to 6 start there, and 16 of 59 with the downtown routes, which the garage serves since [decision 2](#decisions). Eastport is the industrial district, and the open land across Equator Street East from Nil-Nil Stadium is on the ring's network, 180 m from Radius Road. It is not on the stadium site, a park or a station, and it keeps clear of the stadium's three lots: Equator Street East lies between the garage and Lot A, 36 m away at the nearest, and Lot A's entrance is 145 m east of the garage's east gate. It left Equator Street East between the downtown grid and Radius Road clear for the road of [decision 2](#decisions), now built.
 - **Epsilon Outstation.** Route 8's buses cannot reach the main island by road, so they are kept on the isle, beside the road their route runs on, next to Epsilon Landing where every route 8 block starts and ends.
 - **Bearing Yard.** Both rail lines start at Origin Terminal, so a yard near it serves both with short pull-outs. Downtown has no room for a yard 500 m long, so it lies beside the Headway Line just past the grid's east edge, on open land between the line and Equator Street, 140 m from the grid's last avenue and 110 m from Radius Road, with room for its lead to leave the line before the yard.
+- **Antipode Yard.** Its site follows from the subway's ends. Easting, the Cerulean Line's eastern end, is the only subway terminus with open industrial land beside it: Westing lies 214 m from Shore Road in a residential district, Northing faces the university, and Southing is residential too. The yard stands east of Waypoint Garage on the north side of Equator Street East, clear of the stadium's lots across the street, of the garage by 44 m, of Bearing Yard and of every road. Its fence keeps 33 m from the street's centre line, so the Equator Street East at Eastport stop is more than 20 m away. The lead runs on from the end of the line, the tail track a terminus already has, under the street for about 350 m and then up a ramp to a portal inside the fence: room for the climb from the tunnel, and short enough that a train reaches Easting in about two minutes at yard speed. Trains of the Vermilion Line reach it through City Hall and the Cerulean Line.
 
 ### The vehicle day
 
@@ -89,7 +90,7 @@ A vehicle's day is its block's trips in order, framed by deadheads. Times are se
 1. When the next trip starts where the vehicle is and `g` is at most `max_turnaround_s` (1,200 s), it turns around at the terminal, as today.
 2. When `g` is at least `D_in + D_out + pull_out_s + min_layup_s`, it **pulls in** at once and **pulls out** again to reach the next trip's first stop at `d - pull_out_s`. `min_layup_s` is **1,800 s**: a shorter stay at the depot is not worth the drive.
 3. Otherwise, when the next trip starts where the vehicle is, it **lays over** at the terminal, parked and out of the public feed, as today.
-4. Otherwise it **repositions**: it leaves at once and drives empty to the next trip's first stop, and waits there.
+4. Otherwise it **repositions**: it leaves at once and deadheads to the next trip's first stop, and waits there.
 
 Under today's block rule ([service.md](../world/service.md#vehicle-blocks)) every trip of a block starts where the one before it ended, so case 4 arises only when trips are taken out by a [cancellation](#disruptions-detours-and-traffic). A later block rule that strings trips of different routes or termini together gets repositions from case 4 with no other change.
 
@@ -106,7 +107,14 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
 - A bus deadhead runs each piece at its segment's typical speed for the period that holds the deadhead's departure, plus the expected wait at each signal it crosses mid-path, as a timetabled trip does ([traffic](traffic.md#which-times-are-the-truth)). The typical day built by `traffic-records` is neutral: every segment at 20 km/h, the bus mode's `speed_kmh`, with no signals. When `downtown-traffic` lands the first typical day that differs, deadhead times change with it. A deadhead does not stop.
 - A rail or subway deadhead runs on the line at its mode's `speed_kmh` and on depot track (the lead) at **15 km/h**, a yard speed.
 
-**Deadheads today**, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line and 15 km/h on the lead. No depot reaches the downtown routes 7, 9, 10 and 11 by road today; the rows marked *decision 2* are Waypoint Garage's pull-outs to them if Equator Street East is carried 850 m west to the grid, as recommended:
+These are the **planned** times: what the vehicle day is timed from. Under a profile, a deadhead is then subject to the same factors as a trip in service on the same street or track at the same moment ([decision 4](#decisions)):
+
+- A record that slows a place slows a deadhead that passes that place in its window, as it slows a trip: a `slowdowns` record on a segment, a `waits` record at an intersection, a signal's draw, and a running-time delay on a stretch of line or street the deadhead runs end to end. Its draws are keyed by the deadhead (its block, service date and kind, and the place) where a trip's are keyed by the trip, so a deadhead's lateness replays like a trip's.
+- Factors about stops, riders or a trip's own timetable have nothing to act on, since a deadhead has no stops and carries no riders: dwell scatter, skipped stops, cancellations and alerts. A cancellation still changes the vehicle day, by the rules for [a cancelled trip's vehicle](#disruptions-detours-and-traffic).
+- The `vehicle-day` plan lists each factor's rule. A factor added later says in its own spec whether and how it acts on a deadhead, by this rule.
+- Under `baseline` every deadhead runs on its planned time.
+
+**Deadheads today**, planned, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line, 32 km/h on the subway and 15 km/h on a lead. Waypoint Garage reaches the downtown routes 7, 9, 10 and 11 over the roads of [decision 2](#decisions). Their rows were measured on 2026-12-14 by a shortest-path run over the street model, from the point on Equator Street East nearest the garage's west gate, the nearer by road, to the point on its road nearest the first stop of each block's first trip. Before the roads were built the design estimated 1,174 m to 4,374 m for them, with Equator Street East alone; Eichler Station is now 365 m nearer by Northeast Boulevard:
 
 | Depot | To | Path | Time |
 |---|---|---|---|
@@ -115,15 +123,18 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
 | Waypoint Garage | Almanac Station and Southing Station (routes 2 to 5) | 4,047 m each | 12.1 min |
 | Waypoint Garage | Headway Heights Station (route 6) | 6,416 m | 19.2 min |
 | Waypoint Garage | Westing Station (routes 2 and 3), the longest | 7,869 m | 23.6 min |
-| Waypoint Garage, *decision 2* | Compass Row Station (route 9) | 1,174 m | 3.5 min |
-| Waypoint Garage, *decision 2* | East 4th Avenue & North 4th Street (route 7) | 2,674 m | 8.0 min |
-| Waypoint Garage, *decision 2* | Zero Market Station (routes 10 and 11) | 3,224 m | 9.7 min |
-| Waypoint Garage, *decision 2* | Eichler Station (route 10) | 4,173 m | 12.5 min |
-| Waypoint Garage, *decision 2* | Longitude Station (routes 9 and 11), the longest downtown | 4,374 m | 13.1 min |
+| Waypoint Garage | Compass Row Station (route 9, 3 blocks) | 1,161 m | 3.5 min |
+| Waypoint Garage | East 4th Avenue & North 4th Street (route 7, 5 blocks) | 2,661 m | 8.0 min |
+| Waypoint Garage | Zero Market Station (routes 10 and 11, a block each) | 3,210 m | 9.6 min |
+| Waypoint Garage | Eichler Station (route 10, a block), by Northeast Boulevard and North 8th Street | 3,808 m | 11.4 min |
+| Waypoint Garage | Longitude Station (route 9, 3 blocks, and route 11, a block), the longest downtown | 4,360 m | 13.1 min |
 | Epsilon Outstation | Epsilon Landing Station (route 8) | 405 m | 1.2 min |
 | Bearing Yard | Origin Terminal (R1 and R2) | 1,207 m, 94 m of it on the lead | 1.7 min |
 | Bearing Yard | Headway Heights (R1) | 5,171 m | 6.5 min |
 | Bearing Yard | Epsilon Point (R2), the longest | 8,878 m | 10.9 min |
+| Antipode Yard | Easting (C) | 497 m, all of it on the lead | 2.0 min |
+| Antipode Yard | Westing (C), and Southing (V) through City Hall | 5,297 m each | 11.0 min |
+| Antipode Yard | Northing (V) through City Hall, the longest | 6,098 m | 12.5 min |
 
 ### The fleet
 
@@ -134,39 +145,42 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
 
 | Depot | Peak (weekday blocks) | Fleet | Capacity |
 |---|---|---|---|
-| Waypoint Garage | 44: route 1 6, route 2 8, route 3 6, route 4 8, route 5 12, route 6 4 | 53 | 92 |
+| Waypoint Garage | 59: route 1 6, route 2 8, route 3 6, route 4 8, route 5 12, route 6 4, and downtown route 7 5, route 9 6, route 10 2, route 11 2 | 71 | 92 |
 | Epsilon Outstation | 2 | 3 | 4 |
 | Bearing Yard | 8: R1 4, R2 4 | 10 | 12 |
-| Downtown (decision 2) | 15: route 7 5, route 9 6, route 10 2, route 11 2 | 18 | |
-| Waypoint Garage with downtown, if decision 2 goes as recommended | 59: the 44 above and the 15 downtown | 71 | 92 |
-| Subway yard (decision 3) | 20: V 10, C 10 | 24 | |
+| Antipode Yard | 20: C 10, V 10 | 24 | 28 |
 
-**Vehicle ids in the realtime feed.** Today a vehicle's `vehicle.id` is its block id, `route/bus-7/weekday/3`, and its `label` is `7 #3` ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). A block is a day's work, not a vehicle. The reference says a vehicle `id` is the "Internal system identification of the vehicle. Should be unique per vehicle, and is used for tracking the vehicle as it proceeds through the system", and the best practices ask that it "uniquely and stably identify a vehicle over the entire trip duration". After [decision 5](#open-decisions-for-the-owner), as recommended, `vehicle.id` is the unit id and `label` its number, `1042`. The block stays in the schedule feed, joined through `trip_id`.
+The subway's peak was counted again from the schedule on 2026-12-14: 10 weekday blocks on each line, 6 on each at weekends. Antipode Yard's 28 is fourteen storage tracks of two trains each. A storage track is at least 274 m, room for two trains of up to 120 m with clearance. The shop's two tracks are not counted.
+
+**Vehicle ids in the realtime feed.** Today a vehicle's `vehicle.id` is its block id, `route/bus-7/weekday/3`, and its `label` is `7 #3` ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). A block is a day's work, not a vehicle. The reference says a vehicle `id` is the "Internal system identification of the vehicle. Should be unique per vehicle, and is used for tracking the vehicle as it proceeds through the system", and the best practices ask that it "uniquely and stably identify a vehicle over the entire trip duration". By [decision 5](#decisions), real fleet numbers replace block ids: `vehicle.id` is the unit id, `bus/1042`, and `label` its number, `1042`. The block stays in the schedule feed, joined through `trip_id`. Every realtime pin moves once, deliberately, in the pull request of `fleet-numbers-in-realtime`, under the [world-building phase](determinism.md#the-world-building-phase), which names the pins it moves. Until then `vehicle.id` stays the block id.
 
 ### What each public feed shows
 
 **GTFS Schedule.** No change. `trips.txt` keeps `block_id`, which GTFS defines as identifying "the block to which the trip belongs. A block consists of a single trip or many sequential trips made using the same vehicle". No depot, deadhead or unit is in it: GTFS has no place for a location riders never use.
 
-**GTFS Realtime, by default.** No change to any byte. Vehicles not in service are excluded from the realtime feed: a vehicle is in VehiclePositions exactly when the [in-service rule](../feeds/gtfs-realtime.md#vehicles-in-service) holds, as today.
+**GTFS Realtime, by default.** Vehicles not in service are excluded from the public realtime feeds, always, unless a request sets the [non-revenue flag](#the-non-revenue-flag). The vehicle day changes no byte of them under `baseline`: a vehicle is in VehiclePositions exactly when the [in-service rule](../feeds/gtfs-realtime.md#vehicles-in-service) holds, as today.
 
-- **Around a pull-out**, the vehicle leaves the gate at `d_1 - pull_out_s - D_out`, out of the feed. It enters the feed when it reaches its first stop, at `d_1 - pull_out_s`, which is the moment the 300 s rule puts it there today. The pull-out is planned to end then, so the rule and the drive agree by construction.
+- **Around a pull-out**, the vehicle leaves the gate at `d_1 - pull_out_s - D_out`, out of the feed. It enters the feed when it reaches its first stop, at `d_1 - pull_out_s`, which is the moment the 300 s rule puts it there today. The pull-out is planned to end then, so the rule and the drive agree by construction. Under a profile whose factors make the pull-out late ([decision 4](#decisions)), it reaches the stop after `d_1 - pull_out_s`, and the vehicle enters the feed when it gets there. The wait at the first stop absorbs the delay, and the first trip leaves late only by what the pull-out lost beyond `pull_out_s`.
 - **Around a pull-in**, the vehicle leaves the feed at its last arrival `a_n`, as today, the moment its pull-in starts.
 - **A mid-day pull-in** leaves the feed at the trip's last arrival and comes back `pull_out_s` before the next trip, as a long gap does today.
-- **After a cancelled trip** the vehicle is out of the feed from the last arrival of the trip before it that ran until `pull_out_s` before the next trip that runs, as the [cancellation rule](disruption.md#cancellations) says. It now repositions in that gap, and always arrives in time: the gap holds the cancelled trip's scheduled running time and at least two layovers, the reposition's path is no longer than the cancelled trip's path and runs no slower and with no stops, and two layovers are at least `pull_out_s` for every mode (bus 360 s, subway 480 s, rail 600 s against 300 s).
+- **After a cancelled trip** the vehicle is out of the feed from the last arrival of the trip before it that ran until `pull_out_s` before the next trip that runs, as the [cancellation rule](disruption.md#cancellations) says. It now repositions in that gap, and always arrives in time: the gap holds the cancelled trip's scheduled running time and at least two layovers, the reposition's path is no longer than the cancelled trip's path and runs with no stops under the same factors as the trip would have, and two layovers are at least `pull_out_s` for every mode (bus 360 s, subway 480 s, rail 600 s against 300 s).
 
 The model keeps every state, and only the realtime feeds filter it ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). The states a vehicle can be in become: in its depot, on a deadhead (pull-out, pull-in or reposition), waiting at a trip's first stop, on a trip, turning around, laid over at a terminal, and done for the day.
 
-#### Inclusion by profile
+#### The non-revenue flag
 
-Inclusion is a profile choice that costs little. A rule factor, **`non-revenue`**, puts empty runs in VehiclePositions. It makes no draws, changes no time and no other factor's output, and takes no setting but `seed`. Planned with `non-revenue-realtime`.
+The owner decided on 2026-12-14 that deadheads stay out of the public feeds and that a person can still ask to see them ([decision 1](#decisions)). It is the same feed, with one request flag. Planned with `non-revenue-realtime`.
 
-- Under it, VehiclePositions also holds every vehicle that is outside its depot and not in service: on a deadhead or laid over at a terminal. A vehicle in its depot is not in the feed.
+- **The flag** is the query parameter `non_revenue=1`, on the same realtime paths, with or without the [profile prefix](../api/endpoints.md#the-profile-prefix): `/gtfs-rt/vehicle-positions?non_revenue=1`. `non_revenue=0`, or no `non_revenue`, is the public feed, byte for byte what it is without the parameter. Any other value is a `400` ([endpoints](../api/endpoints.md#the-non-revenue-flag)).
+- **VehiclePositions** with the flag also holds every vehicle that is outside its depot and not in service: on a deadhead (a pull-out, a pull-in or a reposition) or laid over at a terminal. A vehicle in its depot is not in the feed. Every other entity is exactly as without the flag.
 - Such an entity has `vehicle` (`id`, `label`), `position` (`latitude`, `longitude`, `bearing`, `speed`) and `timestamp`, and **no `trip`**, no `stop_id`, no `current_stop_sequence` and no `current_status`. Its entity id is the vehicle id.
-- The specification allows it. In VehiclePosition, `trip` is optional: "The Trip that this vehicle is serving. Can be empty or partial if the vehicle can not be identified with a given trip instance." A partial descriptor would be wrong here: "If the TripDescriptor does not resolve to a single trip instance (i.e., it resolves to zero or multiple trip instances), it is considered an error and the entity containing the erroneous TripDescriptor may be discarded by consumers." No `schedule_relationship` fits a deadhead: `NEW` is "An extra trip unrelated to any existing trips, for example, to respond to sudden passenger load", whose stops and times "must be specified via `StopTimeUpdate`s", and `UNSCHEDULED` "should not be used to describe trips not defined in GTFS frequencies.txt". So a deadheading vehicle carries no trip descriptor at all.
-- Neither the reference nor the best practices say whether a vehicle out of service belongs in the feed. The best practices say "Feeds should cover the vast majority of trips included in the companion static GTFS dataset", which a feed meets either way. Every realtime id still exists in the schedule, because the entity names no trip, route or stop.
-- TripUpdates and Alerts do not change. A TripUpdate names its vehicle only while that vehicle is in VehiclePositions on its trip, as today, so a deadheading vehicle is never named on one.
-- With [decision 5](#open-decisions-for-the-owner) a vehicle keeps one id across the deadhead and the trips, so a consumer tracks it out of the depot and onto its first trip.
-- A custom profile can name it today (`non-revenue`, or `dwell-scatter,non-revenue`). To see a named profile with empty runs, `realistic,non-revenue` would need a named profile to combine with a factor, which [determinism open question 2](determinism.md#open-questions) leaves open. The `non-revenue-realtime` plan answers it for this factor alone: since the factor changes no time, it may follow a named profile. If the owner wants empty runs in the default feed, `non-revenue` joins `realistic` by a dated entry from the day its pull request merges, so no past moment changes ([decision 1](#open-decisions-for-the-owner)).
+- **TripUpdates and Alerts** take the flag and ignore it: they are the same bytes with it or without it. A deadhead has no trip, so it has no TripUpdate, and a TripUpdate names its vehicle only while that vehicle is on its trip. The three feeds therefore share one query string, which is how the map reads them.
+- The flag works under every profile and seed, `baseline` included. It changes no time and no draw: a deadhead's position is the vehicle day's, the same with the flag or without it. It is part of the request, like `format`, so the output stays a function of the time, the profile, the seed and the request ([purity](determinism.md#what-purity-means-here)), and the `ETag` names it.
+- **Published links show the feed without the flag.** The README, the endpoint list, the GTFS Schedule feed's `feed_info.txt` and any consumer documentation point at the public feed. The flag is documented where the map viewer and operations tooling are, as a view for people who choose to see non-revenue movement, not as a feed for riders' apps.
+- The specification allows such an entity. In VehiclePosition, `trip` is optional: "The Trip that this vehicle is serving. Can be empty or partial if the vehicle can not be identified with a given trip instance." A partial descriptor would be wrong here: "If the TripDescriptor does not resolve to a single trip instance (i.e., it resolves to zero or multiple trip instances), it is considered an error and the entity containing the erroneous TripDescriptor may be discarded by consumers." No `schedule_relationship` fits a deadhead: `NEW` is "An extra trip unrelated to any existing trips, for example, to respond to sudden passenger load", whose stops and times "must be specified via `StopTimeUpdate`s", and `UNSCHEDULED` "should not be used to describe trips not defined in GTFS frequencies.txt". So a deadheading vehicle carries no trip descriptor at all.
+- Neither the reference nor the best practices say whether a vehicle out of service belongs in a feed. Every realtime id still exists in the schedule, because the entity names no trip, route or stop.
+- With fleet numbers ([decision 5](#decisions)) a vehicle keeps one id across the deadhead and the trips, so a reader tracks it out of the depot and onto its first trip.
+- It is not a profile factor. The design of 2026-12-13 offered a `non-revenue` factor and a named profile combined with it. The flag replaces both: no profile string changes, and no named profile gains an entry for it.
 
 ### The operations feeds
 
@@ -192,21 +206,21 @@ TIDES, the other standard named in the [future extensions](../principles.md#futu
 
 Built with `garage-and-yard`: the viewer draws the depots by their tags, like the stadium ([map viewer](../screens/map-viewer.md#map)).
 
-Planned with `viewer-empty-runs`: a toggle, **Empty runs**, in the legend, off by default.
+Planned with `viewer-deadheads` ([decision 1](#decisions)): the map shows deadheading vehicles **ghosted**, while they stay out of the public feed.
 
-- When on, the viewer reads VehiclePositions with `non-revenue` added to the profile it shows, and draws each vehicle with no trip as a hollow marker: a white fill with a ring in its mode's grey, the same shape and size as its mode's marker. It has no route colour, because it carries no route.
-- Depot names are labelled from zoom 13 whether the toggle is on or off.
+- The viewer reads VehiclePositions with the [non-revenue flag](#the-non-revenue-flag) by default, and draws each vehicle with no trip ghosted: its mode's marker in its mode's grey, lighter and translucent, so it reads as present but not in service. It has no route colour, because it carries no route.
+- A control in the legend, **Deadheads**, on by default, hides them. Off, the viewer reads the feed without the flag. It is in the URL as `deadheads=0`, so a copied link keeps it off.
+- Depot names are labelled from zoom 13 either way.
 - A deadheading vehicle's card says `Not in service`, its vehicle id and its label, and nothing about a trip.
 - It slides along a straight line between two reported positions, since it has no shape. The rule that a vehicle is never drawn where the feed has not been holds.
-- The toggle is in the URL as `empty=1`, so a copied link keeps it.
 
 ### Disruptions, detours and traffic
 
 - **A cancelled trip's vehicle** repositions when the next trip that runs starts elsewhere, pulls in when the gap is long enough by the rule above, and otherwise lays over where it is. When no later trip of its block runs, it pulls in after the last trip that ran. It never drives the cancelled trip as a trip.
 - **A skipped stop** changes nothing here.
-- **Detours.** A deadhead's path is planned from the world, and a detour is a factor, so in the first build a detour does not move a deadhead. A deadhead that crosses a closed stretch is a known gap ([left out](#what-is-left-out)).
-- **Traffic.** Deadhead times come from the typical day, which is world data. Under the `traffic` factor a deadhead runs its planned times and makes no draws, so a pull-out never makes a first trip late. Slowdown and wait records do not touch it.
-- **Frozen history and the world-building phase.** By default no realtime byte changes, so no pin moves. The vehicle day changes only the state, the planned operations exports and the viewer when asked. A depot added or moved, or a new typical day, changes deadhead times for every date, which only those outputs show. If `non-revenue` joins `realistic`, it starts from a dated entry. If fleet numbers replace block ids in the feeds, every realtime pin moves once, in that plan's pull request, under the [world-building phase](determinism.md#the-world-building-phase), which names the pins.
+- **Detours.** A deadhead's path is planned from the world, and a detour is a factor on a route, so in the first build a detour does not move a deadhead. A deadhead that crosses a closed stretch is a known gap ([left out](#what-is-left-out)).
+- **Traffic.** Deadhead plans come from the typical day, which is world data. Under a profile a deadhead takes the same slowdowns, waits and other factors as a trip on the same street at the same moment ([decision 4](#decisions)), with draws keyed by the deadhead. So a pull-out can make a first trip late, by what it lost beyond `pull_out_s`.
+- **Frozen history and the world-building phase.** The flag adds entities only to requests that set it, so it moves no pin. Under `baseline` the vehicle day changes no realtime byte. Under a profile whose factors slow a pull-out, a vehicle can enter the feed at its first stop later than today, and its first trip can leave later. The `vehicle-day` plan names the pins that moves, under the [world-building phase](determinism.md#the-world-building-phase). Fleet numbers move every realtime pin once, in the pull request of `fleet-numbers-in-realtime`. A depot added or moved, or a new typical day, changes deadhead plans for every date.
 - **Baseline.** The vehicle day under `baseline` is exactly the planned one: every deadhead on its planned time.
 
 ### Validation
@@ -215,7 +229,7 @@ Built with `garage-and-yard`, in [validation.md](../world/validation.md#map):
 
 - **M15.** A depot site has a whole-number `capacity` above 0 and the tags of its `depot` type. It overlaps no road, surface alignment, park, lake, venue site, parking lot outside it or other depot, and no station or bus stop lies within 20 m of it.
 - **M16.** A bus depot holds a parking apron and at least one gate, and its capacity and its apron's are the number of its bays. Every bay, gate and depot building lies in a depot. A gate lies on its depot's outline and within 15 m of a road. The apron is a parking area under [M14](../world/validation.md#map), the stadium's parking rule, whose entrance its depot's gates serve.
-- **M17.** A rail or subway depot has at least one lead, and its tracks are of its mode. A track lies inside its depot, except a lead, which runs from inside its depot to a point within 1 m of the alignment it `joins`, a line of the same mode. No track crosses a road.
+- **M17.** A rail or subway depot has at least one lead, and its tracks are of its mode. A track lies inside its depot, except a lead, which runs from inside its depot to a point within 1 m of the alignment it `joins`, a line of the same mode. No track crosses a road, except one in a tunnel. A track in a tunnel is a subway lead with `tunnel=yes` and `layer=-1`, and its end inside the yard is the portal. Extended with `more-depots`.
 
 Planned with `depot-records`: every route and line is served by exactly one depot, whose gates or lead reach both its terminals over its network, and a unit is never on two blocks at once.
 
@@ -226,30 +240,31 @@ Planned with `depot-records`: every route and line is served by exactly one depo
 | Moves inside a depot | No feed carries them | Yard tracks and bays as places in the state |
 | Operators, runs, breaks and reliefs | The world has no people | A runs model, for `run_events.txt` and `employee_run_dates.txt` |
 | Deadheads around a detour's closed streets | A detour is a factor and a deadhead is planned | A rule that re-plans a deadhead when its path meets a closed stretch, under the profile |
-| Late pull-outs | A pull-out runs its planned time | Draws on the deadhead, carried into the first trip |
 | Interlining routes in one block | Today's block rule keeps a block on one route | A block rule across routes. Repositions handle it |
 | A vehicle breaking down and a spare going out | Spares are counted, not used | A breakdown factor that swaps a unit |
 
-## Open decisions for the owner
+## Decisions
 
-1. **Realtime inclusion or exclusion.** Recommended: keep excluding vehicles not in service from the realtime feed by default, as the owner ruled, and offer `non-revenue` in custom profiles, with `realistic,non-revenue` allowed. If the owner prefers empty runs in the default feed, `non-revenue` joins `realistic` by a dated entry, one line.
-2. **One bus garage or two.** Routes 7, 9, 10 and 11 run on the downtown grid, which no road joins to the ring. Their weekday peak is 15 blocks (route 7 5, route 9 6, routes 10 and 11 2 each), a fleet of 18. Recommended: one garage for the main island, Waypoint Garage, and a road that joins the grid to the ring: Equator Street East carried west 850 m from Radius Road to the grid's east edge, where Equator Street ends today. It is the [streets open question 1](../world/streets.md#open-questions) and gives downtown a road out. The downtown pull-outs are then 1.2 to 4.4 km (3.5 to 13.1 minutes at 20 km/h): route 9's at Compass Row 1,174 m, route 7's 2,674 m, the longest 4,374 m to Longitude Station, all shorter than the ring's longest, 7,869 m to Westing. Waypoint Garage's peak becomes 59 blocks and its fleet 71, inside its 92 bays, and Easting, with 16 of the 59 blocks starting there, stays the busiest terminal. It changes the street model (one new segment and intersection, Equator Street East split at Radius Road), so it is its own pull request after the traffic records. The alternative is a second garage on a downtown block, about 1 ha for a fleet of 18, which keeps the networks apart. Epsilon Outstation stays either way.
-3. **Whether subway and rail share a yard.** Recommended: no. The subway is underground and shares no point with the rail lines, so sharing would need a new connecting track. A subway yard, Antipode Yard, at grade beyond Easting on the north side of Equator Street East east of Waypoint Garage, with a lead carrying the Cerulean Line's tunnel on under the street to a portal, serves both subway lines through City Hall. Its peak is 20 trains, its fleet 24.
-4. **Whether deadheads use the traffic speeds.** Recommended: yes, the typical day's speeds and expected waits, as the timetable does, so a deadhead and a trip on the same street agree. Until the typical day lands that is 20 km/h, and it never uses a profile's draws.
-5. **Whether fleet numbers replace today's vehicle ids in the realtime feed.** Recommended: replace. `vehicle.id` becomes the unit id and `label` the fleet number, which is what the specification means by a vehicle, and what TODS `vehicles.txt` joins to. It is a feed change that moves every realtime pin once, which the world-building phase allows. The alternative is to keep the block id as `vehicle.id`, put the fleet number in `label`, and carry units only in the operations feeds.
+The design of 2026-12-13 left five questions for the project owner. He decided all five on 2026-12-14:
+
+1. **Realtime inclusion or exclusion.** Vehicles outside scheduled service are deadheads, and they are excluded from the public GTFS Realtime feeds, always, by default. A vehicle in service with no riders on board is in service. The map shows deadheads ghosted while they stay out of the public feed. The map draws from the realtime feed, so the same feed takes one request flag, `non_revenue=1`, that adds deadheading vehicles ([the flag](#the-non-revenue-flag)). Published links show the feed without it. The map sets it by default and offers a control to hide them ([the viewer](#the-viewer)). This replaces the recommended `non-revenue` profile factor. Built by `non-revenue-realtime` and `viewer-deadheads`.
+2. **One bus garage or two.** One garage and more roads. Five roads join the downtown grid to the ring ([streets](../world/streets.md#roads-out-of-downtown)), and Waypoint Garage serves the downtown routes 7, 9, 10 and 11 with routes 1 to 6: peak 59, fleet 71, inside its 92 bays. Epsilon Outstation stays for route 8. Built by `more-depots`.
+3. **Whether subway and rail share a yard.** A separate subway yard: Antipode Yard, beside the Cerulean Line's end at Easting, its lead in tunnel to a portal, serving both subway lines through City Hall. Peak 20, fleet 24, capacity 28. Built by `more-depots`.
+4. **Whether deadheads use the traffic speeds.** Yes. A deadhead is planned at typical traffic speeds, and runs subject to the same factors as trips in service: slowdowns, waits and whatever else applies to a vehicle of its mode on those streets or that track ([running times](#the-vehicle-day)). This reverses the design's earlier recommendation that a deadhead never take a profile's draws. Built by `bus-deadhead-paths` and `vehicle-day`.
+5. **Whether fleet numbers replace today's vehicle ids in the realtime feed.** Yes. `vehicle.id` becomes the unit id and `label` the fleet number. Every realtime pin moves once, deliberately, in the plan that builds it, `fleet-numbers-in-realtime`, and no sooner.
 
 ## Principles
 
 **Inherited**
 - [One source of truth](../principles.md#one-source-of-truth): the vehicle day follows from the blocks, the depots and the network. Nobody writes a run by hand.
 - [Deterministic](../principles.md#deterministic): every deadhead and every unit assignment is a function of the world and the date, keyed where it is spread out, never streamed.
-- [Perfect first](../principles.md#perfect-first): `baseline` runs every deadhead on its planned time, and the public feeds do not change.
+- [Perfect first](../principles.md#perfect-first): `baseline` runs every deadhead on its planned time, and the vehicle day changes no byte of its public feeds.
 - [Legible over realistic](../principles.md#legible-over-realistic): shortest paths, one yard speed, one spare ratio and one layup threshold, so a person can work out a vehicle's day by hand.
 - [OpenStreetMap vocabulary](../principles.md#openstreetmap-vocabulary): depots are drawn with OSM's tags for depots, yards, parking, gates and workshops.
 
 **Local**
-- **Riders' feeds stay riders' feeds.** A vehicle that cannot be boarded is not in the public realtime feed unless a profile asks for it. Empty runs are for operations feeds and for people who choose to see them.
-- **Plan, then report.** A deadhead is planned to end exactly when the realtime rules already put the vehicle at its stop, so adding the vehicle day changes no public byte.
+- **Riders' feeds stay riders' feeds.** A vehicle that cannot be boarded is not in the public realtime feed. Deadheads are for the operations feeds, the map, and people who ask with the flag.
+- **Plan, then report.** A deadhead is planned to end exactly when the realtime rules already put the vehicle at its stop, so on its planned time it changes no public byte. When a factor makes it late, it shows as lateness, as it would for a trip.
 
 ## Open questions
 

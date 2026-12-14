@@ -48,6 +48,16 @@ Every path in the table except `/viewer/` and `/healthz` is also served under a 
 
 The three `/gtfs-rt/` paths accept `format=json`. The body is then the same FeedMessage in the protobuf JSON mapping with the original field names, content type `application/json`. It is for people and debugging; clients should use protobuf. `format=pb` or no `format` gives protobuf; any other value is a `400`.
 
+### The non-revenue flag
+
+Planned with `non-revenue-realtime` ([the non-revenue flag](../behaviors/non-revenue.md#the-non-revenue-flag)). The three `/gtfs-rt/` paths accept `non_revenue`, with or without the profile prefix.
+
+- `non_revenue=1` adds to VehiclePositions every vehicle that is out of its depot and not in service, deadheading or laid over, with `vehicle`, `position` and `timestamp` and no `trip`. Every other entity is unchanged.
+- TripUpdates and Alerts accept it and answer the same bytes with it or without it, so the three feeds can share one query string.
+- `non_revenue=0`, or no `non_revenue`, is the public feed. Its bytes are exactly those of a request without the parameter. Any other value is a `400`, checked after `format` once the flag is built.
+- The `ETag` of a request with `non_revenue=1` differs from the one without it.
+- The links this project publishes, in the README, this table and any documentation for feed consumers, show the feeds without the flag. The map viewer sets it ([map viewer](../screens/map-viewer.md#map)).
+
 ### Time parameters
 
 The three `/gtfs-rt/` paths accept these query parameters. They decide the simulated time `t` for the request.
