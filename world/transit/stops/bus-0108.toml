@@ -1,0 +1,10 @@
+id = "bus-0108"
+lat = 0.01078
+lon = 0.00359
+name = "East 2nd Avenue & North 6th Street"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "10"

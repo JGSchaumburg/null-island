@@ -1,0 +1,8 @@
+colour = "#3a9e48"
+id = "bus-10"
+name = "East Second Avenue"
+ref = "10"
+
+[tags]
+route = "bus"
+type = "route"

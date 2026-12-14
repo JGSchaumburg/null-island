@@ -1,0 +1,8 @@
+colour = "#e8a317"
+id = "bus-9"
+name = "Crosstown"
+ref = "9"
+
+[tags]
+route = "bus"
+type = "route"

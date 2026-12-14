@@ -1,0 +1,10 @@
+id = "bus-0102"
+lat = 0.00359
+lon = -0.00539
+name = "North 2nd Street & West 3rd Avenue"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "9"
