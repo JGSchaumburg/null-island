@@ -79,10 +79,19 @@ It makes no request to any other host: no third-party basemap, tile server, font
   - Each `barrier=gate` is a small dark disc with a white ring from zoom 15, as an entrance is.
   - Depot buildings are extruded like any building, in their `building:colour`.
   - A named `depot` site takes its `name` as a label from zoom 13, as a stadium does, beside the site when its centre has no room.
+- An airport is drawn by its tags, so a second airport draws too ([base-map.md](../world/base-map.md#airports)):
+  - Any `aeroway=apron` is a flat fill of pale concrete at street level, cooler and lighter than parking's asphalt and the plaza's warm grey, with a slightly darker edge.
+  - Any `aeroway=taxiway` is asphalt a little lighter than a runway's, its line widened in the browser to its `width`, with a round joint at each bend. From about zoom 15 a thin yellow centreline runs along its line.
+  - Any `aeroway=runway` is dark asphalt, its line widened in the browser to its `width`, square at the ends. Its markings are worked out in the browser from its line, its `width` and its `ref`, the way a pitch's are, and drawn from about zoom 14.5: white threshold bars across each end, 30 m long, as many as ICAO's table gives for its width (12 for 45 m), half each side of the centreline, a dashed centreline (30 m dashes, 20 m gaps), and a pair of aiming point bars 400 m in from each threshold. Each end carries its runway number, painted on the runway beyond the threshold bars and facing an aircraft landing there, from the `ref`: the number whose heading matches the heading along the runway from that end, so `14` at the north-west end of runway 14/32. Below those zooms the markings would run together, so they are not drawn.
+  - The terminal and the tower are its building parts, drawn as any building's parts are.
+  - Each `aeroway=gate` is a small yellow disc with a dark ring from zoom 15, drawn over the buildings as entrances are, since a gate stands on the terminal's outline. From about zoom 16.5 its `ref` is a label 13 m out from the terminal, on the apron, so it never sits on the pier. A yellow stand line runs 50 m out from each gate, the way an aircraft parks, worked out in the browser from the outward side of the outline's edge the gate stands on, and drawn with the taxiway centrelines.
+  - A named `aeroway=aerodrome` site takes a label from zoom 12: its `name` over its `iata` code, at the middle of its site. Hovering over it, or tapping it, shows the name, the code, the passengers a year and a day and the number of gates ([Details on hover or tap](#details-on-hover-or-tap)). The site itself is not filled.
+  - A few parked aircraft are drawn as decoration, so the apron reads as an apron: a generic narrow-body, about 38 m long, extruded a few metres, nose in at each gate whose `ref` ends in 0, 3 or 6, along its stand line. They are the viewer's own drawing, not features of the map, and in no feed. Aircraft are not vehicles of the simulation.
+  - Order: the apron, the taxiways, their centrelines, the runways and their markings lie over the districts and under the parking, the roads, the network, the vehicles and the buildings. None of them overlaps a road ([M9](../world/validation.md#map)), so no road is hidden. The aircraft are extruded with the buildings. The gates and their labels are on top with the entrances.
 - Planned with `viewer-empty-runs`: a toggle, **Empty runs**, off by default, that shows vehicles not in service ([the viewer](../behaviors/non-revenue.md#the-viewer)).
 - Rail lines and the bridge are drawn at street level. Subway lines are drawn as thinner, lighter, dashed lines to show they run underground. Bus routes are drawn as thin solid lines.
 - Lines use `route_color`. Stations are drawn at every zoom; bus stops from about zoom 15.
-- Labels come from `name`: islands, districts, water, stations, then parks, stadiums, parking, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it. A stadium is labelled by its site, not its building.
+- Labels come from `name`: islands, districts, water, stations, then airports, parks, stadiums, parking, streets and bus stops at higher zoom. Buildings take no label: the City Hall station's label already names Null Island City Hall's corner, and a second label beside it would repeat it. A stadium and an airport are labelled by their sites, not their buildings.
 - A fixed note says the city is fictional and the map is not for navigation, says the buildings are provisional while they are, and gives the project's license and a link to the repo.
 - A legend lists every line and route with its colour, ref and name, grouped by mode, and shows the vehicle marker of each mode. On a narrow screen it starts folded.
 
@@ -151,7 +160,7 @@ The viewer shows what the trip updates and alerts feeds say, at the drawn time, 
 
 ### Details on hover or tap
 
-Hovering over a vehicle, station, bus stop or stadium name with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed. Clicking or tapping pins it as a card, at the bottom right, or across the bottom on a narrow screen, clear of the time controls, until its close button (at least 40 pixels square on a touch screen), a tap on empty map, or a tap on something else. A pinned vehicle card follows its vehicle: it is rewritten after each update and each trip updates read, and closes when the vehicle leaves the feed.
+Hovering over a vehicle, station, bus stop, stadium name or airport name with a mouse, or tapping it, shows a read-only label. It changes nothing in the world or the feed. Clicking or tapping pins it as a card, at the bottom right, or across the bottom on a narrow screen, clear of the time controls, until its close button (at least 40 pixels square on a touch screen), a tap on empty map, or a tap on something else. A pinned vehicle card follows its vehicle: it is rewritten after each update and each trip updates read, and closes when the vehicle leaves the feed.
 
 - A vehicle: its label, its line or route (ref and name), its trip's headsign, whether it is stopped at or in transit to which stop (by name, from the feed's `current_status` and `stop_id`), its delay, and its vehicle and trip ids.
   - **The delay** is the trip update's `delay` for the vehicle's trip and `start_date`, from the last trip updates read: `on time` at 0, `40 s late` under a minute, `2 min late` from a minute (rounded to the nearest minute), and `early` the same way. For a detoured trip it is the delay of the `modified_trip` update, against the detour's timetable. Without a trip update for the trip it is left out.
@@ -160,7 +169,8 @@ Hovering over a vehicle, station, bus stop or stadium name with a mouse, or tapp
   - There is no tint or ring for a late vehicle on the map: the marker colour is the route's, and the card carries the delay.
 - A station: its name, its id and the lines that call there (from its platforms in `stops.txt`).
 - A bus stop: its name and its id.
-- A stadium, by its name label: its name and its seated capacity (`Stadium, 32,000 seats`). Nothing else on the map is inspected this way.
+- A stadium, by its name label: its name and its seated capacity (`Stadium, 32,000 seats`).
+- An airport, by its name label: its name, `Airport, code NIL`, its passengers (`About 4,000,000 passengers a year, 11,000 a day`) and its gates (`16 gates`), counted from the `aeroway=gate` points inside its site. Nothing else on the map is inspected this way.
 
 ### Clock
 
