@@ -24,12 +24,14 @@ Out: moving route 7's congestion ([route-7-on-streets](route-7-on-streets.md)).
 
 1. The typical-day records, then the timetable, then the dated entry.
 2. `factor_stats.py` tables against `baseline` and against `main`, and viewer addresses to compare, in the pull request.
+3. Refit the headways of routes 9, 10 and 11 to their new running times by the layover rule ([service.md](../specs/world/service.md#layovers-on-the-downtown-routes)), deferred from [downtown-routes](downtown-routes.md).
 
 ## Validation
 
 - [ ] `factor_stats.py` shows route 7 roughly on time off-peak and in the peak under `realistic`, with the spread of waits.
 - [ ] Every pin that moves is named with its reason: bus times change for every date, `baseline` included, once.
 - [ ] The dated entry starts no earlier than the merge day.
+- [ ] The layovers of routes 9, 10 and 11 stay from 3 to 5 minutes on the new times, or their headways are refitted (deferred from [downtown-routes](downtown-routes.md)).
 
 ## Risks / unknowns
 

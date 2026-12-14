@@ -3,3 +3,8 @@ period = "night"
 rail = 30
 service = "weekday"
 subway = 12
+
+[overrides]
+bus-10 = 15
+bus-11 = 15
+bus-9 = 6

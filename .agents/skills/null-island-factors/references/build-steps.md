@@ -148,7 +148,7 @@ The service smoke test, as CI does it (port 8080 by default; use `--port` if tha
     .venv/bin/null-island serve &
     at=2027-03-01T08:00:00Z
     curl -fs "http://127.0.0.1:8080/p/baseline/gtfs-rt/vehicle-positions?at=$at" | sha256sum
-    #   must be c16d175c0626e0df7631e86927d7bafd157f5dc464a2c11ea35cd5693dcb2feb, the pinned baseline
+    #   must be e68e530c645a61bbcd098da0a38329edfcdb08dbc8318664f4a82cc88f4845f2, the pinned baseline
     curl -fs "http://127.0.0.1:8080/p/realistic/gtfs-rt/vehicle-positions?at=$at" | sha256sum   # must differ
     curl -s "http://127.0.0.1:8080/gtfs-rt/trip-updates?profile=<factor>:<setting>=<out of range>"  # a 400 naming the range
     kill %1

@@ -152,9 +152,18 @@ def test_no_provisional_building_stands_on_the_site(w, site):
     assert not unary_union([shape(f["geometry"]) for f in buildings.features(w)]).intersects(shape(site["geometry"]))
 
 
+# Routes 9, 10 and 11 came after the stadium (specs/world/transit-network.md#downtown-bus-routes). Set aside, the
+# alignments and shapes are the bytes they were when the stadium was placed.
+LATER_ROUTES = ("route/bus-9", "route/bus-10", "route/bus-11")
+
+
 def test_transit_shapes_are_untouched(w):
-    assert hashlib.sha256((REPO / world.ALIGNMENTS).read_bytes()).hexdigest() == ALIGNMENTS_SHA256
-    assert hashlib.sha256(gtfs.files(w)["shapes.txt"].encode()).hexdigest() == SHAPES_TXT_SHA256
+    feats, _ = geojson.read(REPO / world.ALIGNMENTS)
+    earlier = geojson.dumps([f for f in feats if f["id"] not in LATER_ROUTES])
+    assert hashlib.sha256(earlier.encode()).hexdigest() == ALIGNMENTS_SHA256
+    rows = gtfs.files(w)["shapes.txt"].splitlines(keepends=True)
+    earlier = "".join(r for r in rows if not r.startswith(tuple(f"{x}/" for x in LATER_ROUTES)))
+    assert hashlib.sha256(earlier.encode()).hexdigest() == SHAPES_TXT_SHA256
 
 
 def test_the_script_reproduces_the_committed_features(w, tool):

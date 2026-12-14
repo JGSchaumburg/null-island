@@ -12,7 +12,7 @@ Ask two to four questions at a time. Offer a default with each, so a busy analys
 
 ## 2. Where and when
 
-- Which modes: subway, rail, bus? Which lines or routes? The network is small: 2 subway lines (V Vermilion, C Cerulean), 2 rail lines (R1 Headway Line, R2 Epsilon Line, with its 1 km bridge to Epsilon Isle), 8 bus routes (1 Radius Loop through 8 Epsilon Shuttle). Show them the list from `/world/` or the README if they do not know it.
+- Which modes: subway, rail, bus? Which lines or routes? The network is small: 2 subway lines (V Vermilion, C Cerulean), 2 rail lines (R1 Headway Line, R2 Epsilon Line, with its 1 km bridge to Epsilon Isle), 11 bus routes (1 Radius Loop through 11 Zero Market Connector). Show them the list from `/world/` or the README if they do not know it.
 - Which stops or segments? Every stop, timepoints only, busy transfer points, one segment?
 - Which times of day? The service day has periods: `early`, `am-peak` (07:00 to 09:30), `midday`, `pm-peak`, `evening`, `night`. Which days: weekday, weekend, both? There are two services, `weekday` and `weekend`.
 

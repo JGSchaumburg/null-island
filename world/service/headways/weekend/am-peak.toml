@@ -3,3 +3,6 @@ period = "am-peak"
 rail = 20
 service = "weekend"
 subway = 8
+
+[overrides]
+bus-9 = 6

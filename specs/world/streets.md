@@ -67,24 +67,28 @@ The `null-island streets` command prints the counts, and with `--route` a route'
 
 ### The streets today
 
-After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium and the university, which added footways and no road:
+After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, and the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)):
 
 | Thing | Downtown grid | Outside the grid | Total |
 |---|---|---|---|
 | Road features | 34 grid streets: 30 `residential` and the four 4th streets, `secondary` end to end | 8: 7 `primary`, and Epsilon Loop Road, `secondary` | 42 |
 | Intersections | 289: 225 four-way, 60 where a street ends on the edge, 4 corners | 10, all where a road meets Radius Road or Shore Road | 299 |
 | Segments | 544 blocks of about 200 m | 16, from 173 m to about 6.2 km | 560 |
-| Segments with a scheduled bus on them | 32, all route 7 | 16 | 48 |
-| Segments on a detour path | 22, 18 of them with no scheduled bus | none | 22 |
+| Segments with a scheduled bus on them | 75: 32 of route 7 and 43 of routes 9, 10 and 11 | 16 | 91 |
+| Segments with two or more bus routes | 8: six blocks of South 4th Street (routes 7 and 11), West 8th Avenue from Equator Street to the first street north (9 and 11), East 2nd Avenue from South 4th to South 5th Street (10 and 11) | 4 | 12 |
+| Segments on a detour path | 22, 15 of them with no scheduled bus | none | 22 |
 
 The intersections by class: 225 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), and 10 of two `primary` roads.
 
 | Route | Length | Segments | Intersections crossed mid-trip | Stops at an intersection |
 |---|---|---|---|---|
 | 7 Downtown Circulator (loop) | 6,403 m | 32 blocks of about 200 m on the 4th streets | 31, plus the corner where it starts and ends | 4, all at ring corners |
+| 9 Crosstown | 3,798 m | 20: 16 blocks of North 2nd Street and 2 of each 8th Avenue, the first half of one of them | 19 | 5 |
+| 10 East Second Avenue | 2,849 m | 15: 2 of North 8th Street, the first half of one of them, and 13 of East 2nd Avenue, the last 149 m of 199 | 14 | 6 |
+| 11 Zero Market Connector | 3,049 m | 16: 5 of West 8th Avenue, the first half of one of them, 10 of South 4th Street and 149 m of one of East 2nd Avenue | 15 | 4, two of them route 7's ring corner and the crossing with route 10 |
 | 2 North Shore | 8,208 m | 3: Meridian Avenue North 1,875 m, Shore Road 6,161 m, Equator Street West 173 m | 2, plus one at each terminal | 4, both mid-trip intersections among them |
 
-Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. Outside downtown a segment is kilometres long, so route 7 is the only route whose traffic a tool can see block by block. The downtown grid does not reach Radius Road: no road joins them, and Epsilon Loop Road is alone on Epsilon Isle.
+Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. Outside downtown a segment is kilometres long, so routes 7, 9, 10 and 11 are the routes whose traffic a tool can see block by block. The downtown grid does not reach Radius Road: no road joins them, and Epsilon Loop Road is alone on Epsilon Isle. The gaps are 850 m on each axis, from the grid's edge to where Meridian Avenue North and South and Equator Street East and West begin at Radius Road, and 187 m from the grid's northeast corner to Northeast Boulevard.
 
 The stadium changed none of this. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`.
 
@@ -99,6 +103,6 @@ The university changed none of it either. Its site keeps off every road ([M9](va
 
 ## Open questions
 
-1. Whether the downtown grid should join Radius Road, or carry more bus routes, so that a tool has more than one downtown route to study. Either is a world change by pull request.
+1. Whether the downtown grid should join Radius Road, so that a route can run from downtown to the rest of the island. More routes on the grid came first, on 2026-12-13.
 2. Whether roads should share junction nodes in the map itself, which an OSM export would need ([base-map.md open question 2](base-map.md#open-questions)). The derived intersections give every junction's place, so an export could add the nodes.
 3. The tolerances (1 m for roads to meet, 2 m for a path along a road, 5 m for a stop from a road) are first guesses from the seed.

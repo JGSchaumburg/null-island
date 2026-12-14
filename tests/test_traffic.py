@@ -121,7 +121,7 @@ def test_the_neutral_day_resolves_to_20_kmh_and_no_waits_everywhere_a_bus_runs(c
     paths = [*st.patterns.values(), *st.detours.values()]
     segs = {s for p in paths for s in p.segments}
     ints = {c.intersection for p in paths for c in p.crossings}
-    assert len(segs) == 48 + 18 and len(ints) > 31
+    assert len(segs) == 91 + 15 and len(ints) > 31   # with a scheduled bus, and on a detour path only
     picked = frozenset(schedule.build(w).disruptions.picked(profiles.REALISTIC, profiles.NAMED))
     for ymd in (MONDAY, SATURDAY):
         for period in sorted(p["id"] for p in w.records("periods")):

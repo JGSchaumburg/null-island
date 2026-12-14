@@ -1,0 +1,10 @@
+id = "bus-0112"
+lat = -0.00719
+lon = 0.00359
+name = "East 2nd Avenue & South 4th Street"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "10;11"

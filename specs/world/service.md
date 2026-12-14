@@ -131,7 +131,28 @@ Headways in minutes, subway / rail / bus:
 | `evening` | 8 / 20 / 20 | 10 / 30 / 20 |
 | `night` | 12 / 30 / 30 | 15 / 30 / 30 |
 
+The downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)) have overrides in every period they run. Route 9 runs every 6 minutes in every period of both services. Routes 10 and 11 run every 15 minutes in every period, so they need an override wherever the bus value is not 15.
+
 So weekday service runs from 05:00 to the last departure before 01:00, and weekend service from 07:00. No segment has a `run_time_s` yet.
+
+#### Layovers on the downtown routes
+
+A layover is the time a bus waits at a terminal between arriving and starting its next trip. The rule for routes 9, 10 and 11: **every layover is from 3 to 5 minutes**, at least the bus mode's 180 s and at most 300 s, in every period. Three minutes is more than the 95th percentile of bus lateness under `realistic` on a weekday (113 s, `tools/factor_stats.py` on 2027-03-01), so a late bus still leaves on time. Five minutes keeps a bus from waiting as long as a headway.
+
+The block rule sets the layover. Both directions leave at the same times, so a bus that arrives at a terminal takes the first departure there at least `layover_s` later. Its layover is that departure minus its arrival. So a route's headway is chosen to fit its running time: one-way running time plus layover is a whole number of headways.
+
+| Route | One-way running time | Headway | Layover | Buses |
+|---|---|---|---|---|
+| 9 Crosstown | 784 s (13 min 4 s) | 6 min | 296 s | 6 |
+| 10 East Second Avenue | 633 s (10 min 33 s) | 15 min | 267 s | 2 |
+| 11 Zero Market Connector | 649 s (10 min 49 s) | 15 min | 251 s | 2 |
+
+Each route keeps one headway all day, for two reasons:
+
+- **The block rule keeps every bus in use.** It takes the bus that arrived first, so when a route's headway grows after a peak, the buses the peak needed stay in rotation and each waits longer. Route 9 at 6 minutes in the peaks and 9 at midday would lay over 14 minutes at midday, more than its headway. Route 7 shows both effects: its 1,312 s loop plus 180 s just misses 24 minutes, so it waits 488 s against its 6-minute peak headway, and after the peaks its buses wait up to 53 minutes.
+- **A longer headway saves no bus.** At 30 minutes, route 10's buses would wait 19 minutes at each end, and it would still need 2 buses. At 15 minutes the same 2 buses run twice the trips.
+
+Every headway used divides every period's length (120, 150, 180, 210 and 360 minutes), so departures keep their rhythm across period boundaries.
 
 ## Principles
 

@@ -135,9 +135,30 @@ Two stations of different modes that serve as one interchange are separate recor
 |---|---|---|---|
 | Subway | 2: V Vermilion (north to south), C Cerulean (west to east) | 14 stations | A plus sign crossing at City Hall, the interchange |
 | Rail | 2: R1 Headway Line, R2 Epsilon Line | 9 stations, 5 per line counting the shared terminal | Both start at Origin Terminal, a transfer to the subway. R2 crosses Epsilon Bridge (about 1.2 km, 1 km over water) to Epsilon Isle. |
-| Bus | 8: 1 Radius Loop, 2 North Shore, 3 South Shore, 4 Eastport, 5 Heights Shore, 6 Northeast Boulevard, 7 Downtown Circulator, 8 Epsilon Shuttle | 99 stops | Routes 1, 7 and 8 are loops. Route 8 runs on Epsilon Isle. |
+| Bus | 11: 1 Radius Loop, 2 North Shore, 3 South Shore, 4 Eastport, 5 Heights Shore, 6 Northeast Boulevard, 7 Downtown Circulator, 8 Epsilon Shuttle, 9 Crosstown, 10 East Second Avenue, 11 Zero Market Connector | 115 stops | Routes 1, 7 and 8 are loops. Route 8 runs on Epsilon Isle. Routes 7, 9, 10 and 11 run on the downtown grid ([below](#downtown-bus-routes)). |
 
-Route length is about 90 km: subway 10.4, rail 13.9, bus 65.8. These counts describe the seed. They are not rules, and they change when the network grows by pull request.
+Route length is about 100 km: subway 10.4, rail 13.9, bus 75.4. These counts describe the network today. They are not rules, and they change when the network grows by pull request.
+
+### Downtown bus routes
+
+Four bus routes run on the downtown grid. Route 7 circles the ring of the 4th streets. Routes 9, 10 and 11, added on 2026-12-13, cross it, so that traffic on the streets has more than one route to compare ([traffic](../behaviors/traffic.md#the-test-it-enables)).
+
+| Route | Colour | Streets | Termini | Stops | Length |
+|---|---|---|---|---|---|
+| 9 Crosstown | `#e8a317` amber | West 8th Avenue, North 2nd Street, East 8th Avenue | Longitude Station on West 8th Avenue and Compass Row Station on East 8th Avenue, each half a block north of Equator Street | 7 | 3,798 m |
+| 10 East Second Avenue | `#3a9e48` green | North 8th Street, East 2nd Avenue | Eichler Station on North 8th Street, half a block east of Meridian Avenue, and Zero Market Station on East 2nd Avenue, 50 m from the rail station | 8 | 2,849 m |
+| 11 Zero Market Connector | `#00acc1` cyan | West 8th Avenue, South 4th Street, East 2nd Avenue | Longitude Station and Zero Market Station, shared with routes 9 and 10 | 7 | 3,049 m |
+
+- **East to west and north to south.** Route 9 crosses the grid east to west on North 2nd Street, two blocks north of Equator Street. Route 10 runs north to south on East 2nd Avenue, two blocks east of Meridian Avenue. Both are streets route 7 does not use, and both stay off Meridian Avenue and Equator Street, where the subway already runs.
+- **A shared corridor.** Route 11 runs on South 4th Street from West 4th Avenue to East 2nd Avenue, six blocks, eastbound in its direction 0 as route 7 is, and serves route 7's stops `bus-0087` and `bus-0088` (South Meridian Station). Two routes on one street make segment speeds comparable across routes, and make bunching between them possible.
+- **Crossings for transfers.** Routes 9 and 10 cross at right angles at the stop East 2nd Avenue & North 2nd Street (`bus-0104`). Routes 10 and 11 meet at right angles at East 2nd Avenue & South 4th Street (`bus-0112`), one block from Zero Market rail station, and both end at Zero Market Station (`bus-0113`). Routes 9 and 11 both end at Longitude Station (`bus-0100`), beside the subway station.
+- **Termini.** Every terminus is a stop along a block, at least 50 m from an intersection, so a bus can lay over at the kerb. Each is beside a subway or rail station.
+- **Stops** are two to three blocks apart. Route 9 has none between East 2nd and East 7th Avenue, because North 2nd Street there is the path of route 7's East 4th Avenue detour, and a stop on it would be a stop the detoured route 7 passes without serving. No new stop lies on a detour path, and none is near the West 4th Avenue detour's temporary stop.
+- **No road joins the grid to the rest of the island.** The grid's streets end 850 m short of Radius Road on all four sides, where Meridian Avenue North and South and Equator Street East and West begin, and 187 m short of Northeast Boulevard at the grid's northeast corner. So every downtown route stays on the grid ([streets](streets.md#the-streets-today)).
+
+Their service is in [service.md](service.md#the-seed-service).
+
+Adding them added trips to every service date, past ones included, so it changed the bytes of past realtime feeds under every profile, `baseline` too. That is a deliberate change under the [world-building phase](../behaviors/determinism.md#the-world-building-phase). It is only additive: every schedule row and every realtime entity of the routes that were there before is unchanged.
 
 ## Principles
 

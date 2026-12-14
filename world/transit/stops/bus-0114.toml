@@ -1,0 +1,10 @@
+id = "bus-0114"
+lat = -0.00359
+lon = -0.01437
+name = "West 8th Avenue & South 2nd Street"
+
+[tags]
+bus = "yes"
+highway = "bus_stop"
+public_transport = "platform"
+route_ref = "11"

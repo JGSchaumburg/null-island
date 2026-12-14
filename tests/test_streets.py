@@ -98,10 +98,10 @@ def test_classes(st):
 
 def test_bus_segments(st):
     used = {s for p in st.patterns.values() for s in p.segments}
-    assert len(used) == 48
-    assert sum(1 for s in used if s.startswith("grid-")) == 32
+    assert len(used) == 91
+    assert sum(1 for s in used if s.startswith("grid-")) == 75   # route 7's 32 and 43 of routes 9, 10 and 11
     detour = {s for p in st.detours.values() for s in p.segments}
-    assert len(detour) == 22 and len(detour - used) == 18
+    assert len(detour) == 22 and len(detour - used) == 15
     assert st.unmatched == {}
 
 
@@ -240,7 +240,7 @@ def test_the_command():
                          capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines()[0] == ("streets: 42 roads; 299 intersections, 289 on the downtown grid; "
-                                          "560 segments; 48 with a scheduled bus, 18 more on detour paths")
+                                          "560 segments; 91 with a scheduled bus, 15 more on detour paths")
     assert "  route/bus-7/0: 32 segments, 31 intersections mid-trip, 6403 m" in out.stdout
     assert "     200.4 m  segment grid-y+4/grid-x+2/grid-x+3 (against its coordinates)" in out.stdout
 
@@ -265,7 +265,7 @@ def test_no_route_lost_its_street(w, st):
     put_the_ring_back(w)
     old = world.load(w.root)
     before = edges(old, streets.build(old))
-    assert after.keys() == before.keys() and len(after) == 65
+    assert after.keys() == before.keys() and len(after) == 73   # 65, and 8 edges of routes 9, 10 and 11
     for key in after:
         assert len(after[key]) == 1, key                               # one road under every edge now
         assert {n for n, _ in after[key]} <= {n for n, _ in before[key]}, key   # a road of the same name as before
@@ -311,6 +311,9 @@ def test_streets_never_include_the_stadium(st):
 
 
 def test_alignments_unchanged_shape(st):
-    # The cleanup changed the map only: the bus alignments are the same file as when the stadium was placed.
-    assert hashlib.sha256((REPO / ALIGNMENTS).read_bytes()).hexdigest() == \
+    # The cleanup changed the map only: the bus alignments are the same file as when the stadium was placed, with
+    # routes 9, 10 and 11, which came later, set aside.
+    feats, _ = geojson.read(REPO / ALIGNMENTS)
+    earlier = geojson.dumps([f for f in feats if f["id"] not in ("route/bus-9", "route/bus-10", "route/bus-11")])
+    assert hashlib.sha256(earlier.encode()).hexdigest() == \
         "6124ec350f97a6f9b016a11dff3b08c664e2c5ce29b64b817217a62eaa7b00af"

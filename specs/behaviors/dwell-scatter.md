@@ -164,7 +164,9 @@ A full weekday (2027-03-01) under `dwell-scatter` at seed 0 (on that day `realis
 |---|---|---|---|---|---|
 | subway | 5,910 | 11 s | 30 s | 48 s | 100% |
 | rail | 1,600 | 10 s | 30 s | 50 s | 100% |
-| bus | 15,820 | 44 s | 119 s | 215 s | 72% |
+| bus | 21,020 | 37 s | 110 s | 215 s | 79% |
+
+The bus row counts routes 9, 10 and 11, added on 2026-12-13 ([downtown bus routes](../world/transit-network.md#downtown-bus-routes)). Their short trips run less late, so the bus mean fell from 44 s over 15,820 stop events, with a 95th percentile of 119 s and 72% on time.
 
 The tests assert, for seeds 0, 1 and 2: subway and rail mean from 7 to 15 s, 95th percentile from 22 to 40 s, max at most 90 s, at least 99% on time; bus mean from 35 to 55 s, 95th percentile from 95 to 145 s, max at most 330 s, on time from 64% to 80%. No dwell is negative, no departure is before its schedule, and every trip's lateness stays within its carry plus its bound.
 
