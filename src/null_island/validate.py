@@ -1049,6 +1049,13 @@ def m17_yards(ctx):
             want = mode.get((s.get("properties") or {}).get("depot"))
             if want != props.get("railway"):
                 yield f["id"], f"a railway={props.get('railway')} track lies in {s['id']}, a depot for {want or 'buses'}"
+        # A subway lead may run underground to a portal inside its yard (specs/world/base-map.md#depots).
+        tunnel, layer = props.get("tunnel"), props.get("layer")
+        if tunnel is not None and (tunnel != "yes" or layer != "-1" or props.get("railway") != "subway"
+                                   or joins is None):
+            yield f["id"], "a track in a tunnel is a subway lead with tunnel=yes and layer=-1"
+        elif layer is not None and tunnel is None:
+            yield f["id"], "a track has layer only with tunnel=yes"
         if props.get("tunnel") != "yes":
             for r, rg in roads:
                 if g.intersects(rg):
@@ -1409,6 +1416,39 @@ def t7_typical_records(ctx):
             if red != red.to_integral_value():
                 yield path, (f"frequency {freq} times cycle_s {cycle} is {red.normalize()} s, "
                              f"not a whole number of seconds")
+
+
+@rule("T8")
+def t8_one_network_per_island(ctx):
+    """The roads on an island form one network: a bus can drive from any of them to any other (specs/world/streets.md
+    #one-network-per-island)."""
+    if ctx.places is None or not ctx.roads:
+        return
+    parent = {slug: slug for slug in ctx.roads}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for i in ctx.places.st.intersections.values():
+        for r in i.roads[1:]:
+            parent[find(r)] = find(i.roads[0])
+    for island, ig in ctx.islands:
+        near = ig.buffer(OFF_LAND_M)
+        on = [slug for slug, f in ((f["id"].partition("/")[2], f) for f in ctx.of_kind("road"))
+              if slug in parent and (g := ctx.geom(f)) is not None and g.intersects(near)]
+        groups = {}
+        for slug in on:
+            groups.setdefault(find(slug), []).append(slug)
+        if len(groups) > 1:
+            main = max(groups.values(), key=lambda g: (len(g), [s.encode() for s in g]))
+            for g in groups.values():
+                if g is not main:
+                    yield f"road/{sorted(g, key=str.encode)[0]}", (
+                        f"is not joined to the rest of the roads on {island['id']}: {len(g)} road(s) apart from "
+                        f"{len(main)}")
 
 
 # ---------------------------------------------------------------- Service
