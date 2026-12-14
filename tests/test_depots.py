@@ -15,9 +15,10 @@ from null_island.viewer import buildings
 M_PER_DEG = 111_320
 GARAGE, OUTSTATION, YARD = "waypoint-garage", "epsilon-outstation", "bearing-yard"
 
-# The transit shapes as they stood on main when the depots were placed. Placing them moved none of them.
-ALIGNMENTS_SHA256 = "6124ec350f97a6f9b016a11dff3b08c664e2c5ce29b64b817217a62eaa7b00af"
-SHAPES_TXT_SHA256 = "eeff02b10e7689ce08b57a34d01022fbe5ca93104caee55f3efc05e27846a6e5"
+# The transit shapes as they stand on main at 16ccd7e, with routes 9, 10 and 11, the base the depots were last
+# placed on. Placing them moved none of them.
+ALIGNMENTS_SHA256 = "f10a8c9a0c610265c79b713fb01b008e7c370fc51276d748d517afad6582efc7"
+SHAPES_TXT_SHA256 = "21954904bc4253d76cd225a89289477032be6b2ac21c62a8d10dffcd947e1f78"
 
 
 @pytest.fixture(scope="module")
@@ -146,7 +147,7 @@ def test_the_yard_has_a_lead_a_fan_of_storage_tracks_and_a_shop(w, by_id):
 
 
 @pytest.mark.parametrize("slug", [GARAGE, OUTSTATION, YARD])
-def test_each_site_clears_roads_alignments_stations_stops_parks_lakes_and_venues(w, by_id, slug):
+def test_each_site_clears_roads_alignments_stations_stops_parks_lakes_venues_and_lots(w, by_id, slug):
     g = site(by_id, slug)
     for f in w.map:
         kind = f["id"].partition("/")[0]
@@ -154,6 +155,8 @@ def test_each_site_clears_roads_alignments_stations_stops_parks_lakes_and_venues
             assert m(g, shape(f["geometry"])) >= 10, f["id"]
         if kind in ("park", "water", "stadium", "university") or (kind == "depot" and not f["id"].endswith(slug)):
             assert not g.intersects(shape(f["geometry"])), f["id"]
+        if kind == "parking" and not f["id"].startswith(f"parking/{slug}-"):
+            assert m(g, shape(f["geometry"])) >= 10, f["id"]      # the stadium's lots lie across the street
     for f in w.alignments:
         if not f["id"].startswith("line/subway"):
             assert m(g, shape(f["geometry"])) >= 10, f["id"]
