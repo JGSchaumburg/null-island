@@ -55,4 +55,4 @@ Out: any change to stops, routes, trips, times, roads or alignments, any demand 
 - After rebasing on `main` at `c1d20d5`, the schedule zip differs only in `feed_info.txt`'s `feed_version`, `3286383910bd` to `04604a1deee8`. No realtime pin moved.
 - `viewer-stadium-grounds` merged first. It draws any pitch and any entrance by tag, so the campus's pitch and gate discs draw with no viewer change. `viewer-campus-grounds` was narrowed to the rest.
 - `docs/images/viewer-island.png` is redrawn: the campus shows at Northing. `viewer-downtown.png` does not reach it and is unchanged.
-- The viewer's browser tests that time real playback (pause and resume, the copied link, a train leaving Farebox Lane) failed locally on a heavily loaded machine and pass in CI.
+- The stadium grounds' browser test took every pitch and entrance in the world to be the stadium's. It now takes the stadium's own by its slug, since the camera at the stadium does not reach the campus.
