@@ -1483,7 +1483,10 @@ def _bus_deadhead_times(ctx, wid, mode):
     if mode == "bus":
         d = _bus_deadheads(ctx)
         if d is not None:
-            return d.longest(wid)
+            try:
+                return d.longest(wid)
+            except ValueError:
+                return 0, 0   # a segment with no typical speed: T5 reports it
     return 0, 0
 
 
