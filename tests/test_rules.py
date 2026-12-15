@@ -1,10 +1,19 @@
 """Each rule in specs/world/validation.md fires on a world broken in exactly that way, and only it fires."""
+import importlib.util
+
 import pytest
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-from conftest import ALIGNMENTS, MAP
+from conftest import ALIGNMENTS, MAP, REPO
 from null_island import validate
+
+def _script(name):
+    spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "world" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 BREAKS = {}
 # Rules a break also fires because one rule implies another (specs/world/validation.md): a stop off every road is
@@ -702,7 +711,7 @@ def signal_names_a_corner_twice(w):
 def slowdown_on_a_segment_that_does_not_exist(w):
     w.write_record("world/disruptions/slowdowns/nowhere.toml", {
         "added": "2026-12-13", "high_kmh": 14, "id": "nowhere", "low_kmh": 11, "name": "Nowhere",
-        "profiles": [], "segments": ["grid-x-4/grid-y-9/grid-y-8"]})
+        "profiles": [], "segments": ["grid-x-4/grid-y-13/grid-y-12"]})   # the grid stops at the 11th streets
 
 
 @breaks("T6")
@@ -752,13 +761,39 @@ def a_road_joined_to_no_other(w):
 
 @breaks("T8")
 def downtown_cut_off_again(w):
-    """The five roads out of downtown taken back to Radius Road: the grid is a network of its own again."""
+    """The five roads out of downtown taken back to Radius Road and the grid taken back to its old square, with the two
+    level crossings of its band: the grid is a network of its own again."""
+    grid = _script("grid")
+    w.write_features(MAP, [f for f in grid.without(w.features(MAP)) if f["id"] not in (
+        "level-crossing/rail-r2-grid-x-7", "level-crossing/rail-r2-grid-x-8")])
     ends = {"equator-street-east": [0.02201, 0], "equator-street-west": [-0.02201, 0],
             "meridian-avenue-north": [0, 0.02201], "meridian-avenue-south": [0, -0.02201],
             "northeast-boulevard": [0.01556, 0.01556]}
     for slug, ring in ends.items():
         w.edit_feature(MAP, f"road/{slug}", lambda f, ring=ring: f["geometry"].update(
             coordinates=f["geometry"]["coordinates"][f["geometry"]["coordinates"].index(ring):]))
+
+
+@breaks("T9")
+def a_level_crossing_left_out(w):
+    """West 7th Avenue still crosses the Epsilon Line at grade, with no level crossing mapped there."""
+    w.remove_feature(MAP, "level-crossing/rail-r2-grid-x-7")
+
+
+@breaks("T9")
+def a_level_crossing_where_no_road_crosses_a_line(w):
+    """A level crossing in the middle of a block, on no road and no line."""
+    w.add_feature(MAP, {"type": "Feature", "id": "level-crossing/nowhere", "properties": {
+        "id": "level-crossing/nowhere", "name": "Nowhere level crossing", "railway": "level_crossing"},
+        "geometry": {"type": "Point", "coordinates": [-0.0027, 0.0027]}})
+
+
+@breaks("T10")
+def a_stub_shorter_than_60_m(w):
+    """A 30 m lane north off Continuous GTFS Way, mid-block: a dead end shorter than the stub rule allows."""
+    w.add_feature(MAP, {"type": "Feature", "id": "road/stub-lane", "properties": {
+        "highway": "residential", "id": "road/stub-lane", "name": "Stub Lane"},
+        "geometry": {"type": "LineString", "coordinates": [[-0.0027, 0.0018], [-0.0027, 0.00207]]}})
 
 
 # ---------------------------------------------------------------- Service
@@ -949,4 +984,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 74
+    assert len(validate.RULES) == 76

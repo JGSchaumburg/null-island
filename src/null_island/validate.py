@@ -64,6 +64,8 @@ LEAD_TO_LINE_M = 1           # M17
 AEROWAY_ALLOWANCE_M = 1      # M18, M19: how far an aeroway may stand outside its site, or from what it touches
 RUNWAY_HEADING_DEG = 5       # M18: a runway number is its heading in tens of degrees, rounded
 IATA = re.compile(r"[A-Z]{3}\Z")
+LEVEL_CROSSING_M = 1         # T9: a level crossing lies this near the place a road crosses a rail line
+MIN_SEGMENT_M = 60           # T10: the stub rule
 COLOUR = re.compile(r"#[0-9a-f]{6}\Z")
 
 ANY = object()  # a tag that must be present, with any value
@@ -105,6 +107,7 @@ MAP_KINDS = {
     "taxiway": ("LineString", {"aeroway": {"taxiway"}, "width": ANY}, {"ref", "surface"}),
     "apron": ("Polygon", {"aeroway": {"apron"}}, {"surface"}),
     "boarding-gate": ("Point", {"aeroway": {"gate"}, "ref": ANY}, set()),
+    "level-crossing": ("Point", {"railway": {"level_crossing"}}, set()),
 }
 ALIGNMENT_KINDS = {"line", "route"}
 
@@ -1615,6 +1618,52 @@ def t8_one_network_per_island(ctx):
                     yield f"road/{sorted(g, key=str.encode)[0]}", (
                         f"is not joined to the rest of the roads on {island['id']}: {len(g)} road(s) apart from "
                         f"{len(main)}")
+
+
+@rule("T9")
+def t9_level_crossings(ctx):
+    """Every place a road crosses a surface rail line at grade is a level crossing, and every level crossing is such
+    a place (specs/world/base-map.md#level-crossings)."""
+    rail = {f"line/{i}" for i, r in ctx.lines.items() if r.get("mode") == "rail"}
+    lines = [(f["id"], g) for f in ctx.alignments
+             if f["id"] in rail and (g := ctx.geom(f)) is not None and g.geom_type == "LineString"]
+    bridges = [g for f in ctx.of_kind("bridge") if (g := ctx.geom(f)) is not None]
+    roads = [(f["id"], g) for f in ctx.of_kind("road") if (g := ctx.geom(f)) is not None]
+    marks = [(f, g) for f in ctx.of_kind("level-crossing") if (g := ctx.geom(f)) is not None]
+    places = []
+    for lid, lg in lines:
+        ends = (Point(lg.coords[0]), Point(lg.coords[-1]))
+        for rid, rg in roads:
+            x = rg.intersection(lg)
+            for q in getattr(x, "geoms", [x]):
+                if q.is_empty or q.geom_type != "Point":
+                    continue
+                if min(q.distance(e) for e in ends) <= LEVEL_CROSSING_M:
+                    continue   # the line ends on the road: a terminus, not a crossing
+                if any(q.distance(b) <= LEVEL_CROSSING_M for b in bridges):
+                    continue   # carried over the road on a bridge
+                places.append((lid, rid, q))
+    for lid, rid, q in places:
+        n = sum(1 for _, g in marks if g.distance(q) <= LEVEL_CROSSING_M)
+        if n != 1:
+            at = [round(q.x / M_PER_DEG, 5), round(q.y / M_PER_DEG, 5)]
+            yield rid, (f"crosses {lid} at grade at {at} with {n} level crossings within {LEVEL_CROSSING_M} m, "
+                        f"not one")
+    for f, g in marks:
+        if not any(g.distance(q) <= LEVEL_CROSSING_M for _, _, q in places):
+            yield f["id"], (f"is not within {LEVEL_CROSSING_M} m of a place where a road crosses a rail line at grade")
+
+
+@rule("T10")
+def t10_no_short_segments(ctx):
+    """The stub rule: no segment, a dead end's last stretch included, is shorter than 60 m (specs/world/streets.md
+    #the-grid-to-the-ring)."""
+    if ctx.places is None:
+        return
+    for s in ctx.places.st.segments.values():
+        if s.length < MIN_SEGMENT_M:
+            yield f"road/{s.road.partition('/')[2] or s.road}", (
+                f"has the segment {s.id}, {s.length:.1f} m long, shorter than {MIN_SEGMENT_M} m")
 
 
 # ---------------------------------------------------------------- Service
