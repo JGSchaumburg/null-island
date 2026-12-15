@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [viewer-loading-state]
 specs:
   - specs/api/endpoints.md
