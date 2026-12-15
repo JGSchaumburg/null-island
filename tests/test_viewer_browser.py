@@ -235,6 +235,19 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
             map.off('idle', idle);
             map.off('render', count);
             const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
+            // What MapLibre itself says keeps it from idling, over the next few frames.
+            const why = [];
+            const look = () => {
+                const st = map.style, tms = st.tileManagers || st.sourceCaches || {};
+                why.push({ styleDirty: map._styleDirty, sourcesDirty: map._sourcesDirty, placementDirty: map._placementDirty,
+                    repaint: map._repaint, styleLoaded: st.loaded(), styleSet: Boolean(st._loaded), changed: st._changed,
+                    updatedSources: Object.keys(st._updatedSources || {}), images: st.imageManager.isLoaded(),
+                    transitions: st.hasTransitions(), notLoaded: Object.keys(tms).filter((k) => !tms[k].loaded()),
+                    layersInTransition: Object.keys(st._layers).filter((k) => st._layers[k].hasTransition && st._layers[k].hasTransition()),
+                    placementStale: st.placement ? st.placement.stale : null, fadeDone: st.pauseablePlacement ? st.pauseablePlacement.isDone() : null });
+            };
+            for (let k = 0; k < 4; k++) { look(); await new Promise((ok) => map.once('render', ok)); }
+            look();
             // Which layer keeps it drawing: hide each in turn and see whether the map then settles.
             const settles = () => new Promise((ok) => { const t = setTimeout(() => ok(false), 4000); map.once('idle', () => { clearTimeout(t); ok(true); }); map.triggerRepaint(); });
             const culprits = [];
@@ -245,7 +258,7 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
                 map.setLayoutProperty(l.id, 'visibility', 'visible');
                 if (culprits.length >= 3) break;
             }
-            done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources, culprits });
+            done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources, culprits, why });
         }, 60000);
         map.once('idle', idle);
         map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
