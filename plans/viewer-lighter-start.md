@@ -14,6 +14,7 @@ In: the work that makes a cold load on a phone shorter once the responses are co
 
 - **Start the data early.** `<link rel="preload">` for the base map, the alignments, the buildings, the schedule and the proto, so they download beside the scripts. The script then reads them from the cache.
 - **Split or slim the buildings.** 1,510 placeholder boxes as GeoJSON with 7 decimal places. Fewer decimals, a compact encoding, or one file per area loaded when the camera reaches it. They are provisional and drawn only from about zoom 14, so they need not block the first draw at all.
+- **The schedule zip.** Once the rest is compressed, it is the largest data file on the wire (349,654 bytes, already a zip, against about 98 kB for the base map, alignments and buildings together). The viewer unpacks only stops, routes, trips, shapes and feed info, and never `stop_times.txt`. A viewer-only file of just those tables, or reading the zip's parts by range, would cut it.
 - **The vehicle layer's weight.** deck.gl core and layers are 1.1 MB of script for one icon layer. The motion prototype chose it for main-thread time per frame ([vehicle layer](../specs/screens/map-viewer.md#vehicle-layer)); a lighter build, or a MapLibre layer, is a measured choice, not a guess.
 - **Long tasks.** Under 6 times CPU throttling the main thread had 16 to 26 seconds of long tasks during a load, the longest 1.2 to 3.1 seconds. Find which are parsing scripts, `JSON.parse` of the GeoJSON, unzipping the schedule and building the style, and move what can move to a worker or after the first draw.
 
