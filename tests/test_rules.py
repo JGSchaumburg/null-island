@@ -606,6 +606,13 @@ def test_m23_tightest_yard_margin(w):
     assert not [p for p in w.problems() if p.code == "M23"]
 
 
+@breaks("M23")
+def the_longest_deadheads_close_the_gap(w):
+    """Waypoint Garage's operators report 10,161 s before the pull-out: 1,000 s to spare with no deadheads, but its
+    longest pull-out and pull-in, 1,152 s each to and from Headway Heights Station, use it up."""
+    w.edit_record(depot_record("waypoint-garage"), lambda r: r.update(report_s=900 + 11161 - 1000))
+
+
 # ---------------------------------------------------------------- Network
 
 
