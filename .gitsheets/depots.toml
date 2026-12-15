@@ -1,0 +1,37 @@
+# Depots: what each bus garage or rail yard on the base map serves, and its fleet's numbers. One record per
+# depot, keyed by the slug of its depot feature in world/map.geojson. No GTFS file.
+# The fleet size is not a field: it follows from the blocks (specs/behaviors/non-revenue.md#the-fleet).
+# Spec: specs/world/transit-network.md
+[gitsheet]
+root = 'world/transit/depots'
+path = '${{ id }}'
+
+[gitsheet.schema]
+type = 'object'
+required = ['id', 'serves', 'report_s', 'sign_off_s', 'first_unit']
+additionalProperties = false
+
+[gitsheet.schema.properties.id]
+type = 'string'
+pattern = '^[a-z0-9][a-z0-9-]*$'
+
+[gitsheet.schema.properties.serves]
+type = 'array'
+minItems = 1
+uniqueItems = true
+
+[gitsheet.schema.properties.serves.items]
+type = 'string'
+pattern = '^(subway|rail|bus)-[a-z0-9]+$'
+
+[gitsheet.schema.properties.report_s]
+type = 'integer'
+minimum = 0
+
+[gitsheet.schema.properties.sign_off_s]
+type = 'integer'
+minimum = 0
+
+[gitsheet.schema.properties.first_unit]
+type = 'integer'
+minimum = 1
