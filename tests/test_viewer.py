@@ -8,12 +8,13 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 
 import pytest
 from starlette.testclient import TestClient
 
 from conftest import REPO
-from null_island import service, validate, world
+from null_island import gtfs, service, validate, world
 from null_island import viewer as viewer_pkg
 from null_island.viewer import buildings
 
@@ -71,6 +72,27 @@ def test_buildings_are_never_written_to_the_world(client):
     assert b"provisional" not in before
 
 
+# -- the viewer's schedule tables (specs/screens/map-viewer.md#assets)
+
+def test_the_schedule_tables_are_the_published_zips_own(client):
+    published = client.get("/gtfs/schedule.zip").content
+    r = client.get("/viewer/schedule-tables.zip", headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert "content-encoding" not in r.headers, "a zip is sent as it is"
+    full, tables = zipfile.ZipFile(io.BytesIO(published)), zipfile.ZipFile(io.BytesIO(r.content))
+    assert tables.namelist() == ["stops.txt", "routes.txt", "trips.txt", "shapes.txt", "feed_info.txt"]
+    for name in tables.namelist():
+        assert tables.read(name) == full.read(name), name
+    assert len(r.content) < len(published) / 10, "stop_times.txt is most of the zip"
+
+
+def test_the_schedule_tables_are_the_same_bytes_every_time_and_leave_the_zip_alone(client, committed):
+    texts = gtfs.files(committed)
+    assert client.app.app.state.service.schedule_zip == gtfs.zip_bytes(texts), "the published zip is built as before"
+    assert viewer_pkg.schedule_tables(texts) == viewer_pkg.schedule_tables(gtfs.files(committed))
+    assert viewer_pkg.schedule_tables(texts) == client.get("/viewer/schedule-tables.zip").content
+
+
 # -- routes
 
 def test_the_page_and_its_files(client):
@@ -78,7 +100,8 @@ def test_the_page_and_its_files(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "Not for navigation" in r.text and "ETag" in r.headers
     for path, kind in (("/viewer/viewer.js", "text/javascript"), ("/viewer/viewer.css", "text/css"),
-                       ("/viewer/buildings.geojson", "application/geo+json")):
+                       ("/viewer/buildings.geojson", "application/geo+json"),
+                       ("/viewer/schedule-tables.zip", "application/zip")):
         r = client.get(path)
         assert r.status_code == 200 and r.headers["content-type"].startswith(kind), path
         assert r.headers["cache-control"] == "public, max-age=300"

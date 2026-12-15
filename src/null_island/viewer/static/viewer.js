@@ -30,6 +30,7 @@ const LOADED_AT = new Date();
 const ASSETS = Object.assign({
   proto: '/viewer/vendor/gtfs-realtime.proto',
   buildings: '/viewer/buildings.geojson',
+  schedule: '/viewer/schedule-tables.zip',
   glyphs: '/viewer/vendor/fonts/{fontstack}/{range}.pbf',
 }, readAssets());
 
@@ -455,8 +456,8 @@ function splitDetour(mod, sched) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The schedule: routes, stops, trips and shapes from /gtfs/schedule.zip. stop_times.txt is never
-// unpacked.
+// The schedule: routes, stops, trips and shapes from the viewer's schedule tables, the published zip's own tables
+// without stop_times.txt, which drawing does not need (specs/screens/map-viewer.md#assets).
 
 const WANTED = new Set(['routes.txt', 'stops.txt', 'trips.txt', 'shapes.txt', 'feed_info.txt']);
 
@@ -1303,6 +1304,10 @@ class Fleet {
 // The feed
 
 let FeedMessage = null;
+// The first read goes out while the map is drawn. Its answer waits here until the map is drawn before it is decoded,
+// so decoding takes no main thread from drawing. main() opens it.
+const MAP_DRAWN = {};
+MAP_DRAWN.promise = new Promise((resolve) => { MAP_DRAWN.open = resolve; });
 
 async function loadDecoder() {
   const proto = await getOk(ASSETS.proto, 'text');
@@ -1316,6 +1321,8 @@ async function readFeed(query, signal, kind = 'vehicle-positions') {
   if (kind === 'vehicle-positions' && DEADHEADS) q.set('non_revenue', '1');
   const url = `${PREFIX}/gtfs-rt/${kind}?${q}`;
   const { response: r, bytes } = await fetchBytes(url, { signal, stallMs: POLL_STALL_MS, init: { cache: 'no-store' } });
+  await MAP_DRAWN.promise;
+  if (signal && signal.aborted) throw new DOMException('The read was given up', 'AbortError');
   if (!r.ok) {
     const e = notOk(url, r, bytes);
     if (!e.service) e.message = `the feed answered ${r.status}`;
@@ -1938,12 +1945,15 @@ class VehicleLayer {
   frame(now) {
     const f = this.fleet;
     f.interpolate(now);
-    this.frameNo++;
-    if (f.updates !== this.version) this.version = f.updates;
     const n = f.list.length;
     const pos = f.positions, ang = f.angles, col = f.colors, size = f.sizes, halo = f.halos, list = f.list;
     // Markers grow as the camera comes closer, up to two and a half times their size at the whole island.
     const sizeScale = Math.min(2.5, Math.max(1, 2 ** ((this.map.getZoom() - 12.5) * 0.45)));
+    // Nothing drawn has changed (paused, or waiting for an update): give the layer nothing new, so it asks the map
+    // for no frame and the map can stop drawing (specs/screens/map-viewer.md#vehicle-layer).
+    if (!this.changed(f, sizeScale)) return;
+    this.frameNo++;
+    if (f.updates !== this.version) this.version = f.updates;
     const common = {
       data: { length: n }, iconAtlas: this.atlas, iconMapping: this.mapping, billboard: false, sizeUnits: 'pixels', sizeScale,
       beforeId: 'buildings',
@@ -1959,6 +1969,23 @@ class VehicleLayer {
         getIcon: (d, { index }) => list[index].mode || 'bus',
         getColor: (d, { index, target }) => { for (let k = 0; k < 4; k++) target[k] = col[index * 4 + k]; return target; } }),
     ] });
+  }
+
+  // Whether anything the layer draws differs from what it was last given: a vehicle, a position, an angle, a colour,
+  // a size, a halo, or the markers' scale. Keeps a copy of what it compared.
+  changed(f, sizeScale) {
+    const now = [f.positions, f.angles, f.colors, f.sizes, f.halos];
+    const last = this.last;
+    let same = last && last.sizeScale === sizeScale && last.updates === f.updates && last.list.length === f.list.length
+      && f.list.every((v, i) => v === last.list[i]);
+    for (let k = 0; same && k < now.length; k++) {
+      const a = now[k], b = last.arrays[k];
+      if (a.length !== b.length) { same = false; break; }
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) { same = false; break; }
+    }
+    if (same) return false;
+    this.last = { sizeScale, updates: f.updates, list: f.list.slice(), arrays: now.map((a) => a.slice()) };
+    return true;
   }
 
   pick(point) {
@@ -2488,7 +2515,7 @@ function setupDetails(state) {
 // rebuilt under a pointer. With `card`, a pinned vehicle card is rewritten too.
 function refreshDisruptions(state, card) {
   const D = state.disruptions, f = state.fleet;
-  if (!D || !f || !state.map) return;
+  if (!D || !f || !state.vehicles) return;   // not before the map is drawn: main refreshes them then
   const d = f.drawnTime(performance.now());
   if (d === null) return;
   const changed = D.refresh(d);
@@ -2705,7 +2732,8 @@ async function poll(state, gen) {
     renderTime(state);
     refreshDisruptions(state);
     applyWanted(state);
-    if (!window.__viewer.running && T.playing) showLoading('Starting the clock');
+    // While the map is still being drawn the line keeps saying so.
+    if (!window.__viewer.running && T.playing && state.vehicles) showLoading('Starting the clock');
   } catch (e) {
     if (gen !== T.gen || ctl.signal.aborted) return;
     pollFailed(state, e);
@@ -2824,7 +2852,7 @@ async function loadFiles() {
   const files = [
     { name: 'the base map', run: () => Promise.all([getOk('/world/map.geojson', 'json'), getOk('/world/alignments.geojson', 'json')]) },
     { name: 'the buildings', run: () => getOk(ASSETS.buildings, 'json') },
-    { name: 'the schedule', run: () => getOk('/gtfs/schedule.zip') },
+    { name: 'the schedule', run: () => getOk(ASSETS.schedule) },
     { name: 'the feed format', run: () => loadDecoder() },
   ];
   const got = new Map();
@@ -2898,23 +2926,30 @@ async function main() {
   window.__viewer.disruptions = state.disruptions;
   $('note-buildings').hidden = !buildings.features.some((f) => f.properties && f.properties.provisional);
   setupLegend(state.schedule);
+  // The first read of the feeds goes out now, beside drawing the map, so its answer is in when the map is drawn. What
+  // it brings is drawn once the map is (specs/screens/map-viewer.md#loading-and-failures).
+  state.fleet = new Fleet(state.schedule, FIXED ? 0 : SPEED, state.disruptions);
+  renderTime(state);
+  startPolling(state);
   state.map = new maplibregl.Map({
     container: 'map', style: style(world, alignments, buildings, state.schedule), hash: true,
     center: [0, 0], zoom: 12, pitch: PITCH, maxPitch: 70, attributionControl: false,
     maxBounds: [[-0.2, -0.2], [0.2, 0.2]], minZoom: 10,
   });
+  // The default camera before the first frame, so the map is laid out once, at the camera it shows.
+  if (!HAD_HASH) defaultCamera(state.map);
   state.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   watchContext(state.map);
   await mapLoaded(state.map);
-  if (!HAD_HASH) defaultCamera(state.map);
-  state.fleet = new Fleet(state.schedule, FIXED ? 0 : SPEED, state.disruptions);
   state.vehicles = new VehicleLayer(state.map, state.fleet);
+  MAP_DRAWN.open();
   setupDetails(state);
   setupDeadheads(state);
   setupAlerts(state);
+  refreshDisruptions(state);
   renderTime(state);
-  showLoading('Waiting for the first vehicle positions');
-  startPolling(state);
+  if (state.fleet.tCur === null) showLoading('Waiting for the first vehicle positions');
+  else if (!window.__viewer.running && T.playing) showLoading('Starting the clock');
   loop(state);
   window.__viewer.ready = true;
 }
