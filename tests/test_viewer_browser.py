@@ -228,12 +228,13 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
         const map = window.__viewer.state.map;
         let frames = 0;
         const count = () => { frames++; };
+        const idle = () => { clearTimeout(timer); map.off('render', count); done(true); };
         map.on('render', count);
         const timer = setTimeout(async () => {
+            // From here the stall check decides, and no late idle ends the move while it hides layers.
+            map.off('idle', idle);
             map.off('render', count);
             const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
-            window.__stall = { frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources,
-                               center: map.getCenter().toArray(), zoom: map.getZoom(), bearing: map.getBearing() };
             // Which layer keeps it drawing: hide each in turn and see whether the map then settles.
             const settles = () => new Promise((ok) => { const t = setTimeout(() => ok(false), 4000); map.once('idle', () => { clearTimeout(t); ok(true); }); map.triggerRepaint(); });
             const culprits = [];
@@ -246,15 +247,11 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
             }
             done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources, culprits });
         }, 60000);
-        map.once('idle', () => { clearTimeout(timer); map.off('render', count); done(true); });
+        map.once('idle', idle);
         map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
         map.triggerRepaint();
     })""", [at[0], at[1], zoom, pitch, bearing])
     assert idle is True, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}: {idle}"
-    stall = p.js("window.__stall || null")
-    if stall:
-        print(f"\nthe map went idle at zoom {zoom}, {at}, bearing {bearing} only after 60 s and a layer hidden: {stall}")
-        p.js("window.__stall = null")
     p.page.wait_for_timeout(400)
     return time.monotonic() - started
 
@@ -674,6 +671,59 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
         card = p.js("document.getElementById('details-body').innerText")
         assert site["properties"]["name"] in card and "Airport, code NIL" in card
         assert "About 4,000,000 passengers a year, 11,000 a day" in card and "16 gates" in card
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_data_is_asked_for_beside_the_scripts_and_read_once(base, browser):
+    """The page asks for its data as soon as it is parsed, after its deferred scripts; the script reads each answer
+    once; the default view's glyphs are preloaded (specs/screens/map-viewer.md#assets)."""
+    page = urllib.request.urlopen(f"{base}/", timeout=30).read().decode()
+    early = json.loads(re.search(r"window.__viewerEarly = \{\}; (\[[^\]]*\])", page).group(1))
+    assert [u.split("?")[0] for u in early] == ["/world/map.geojson", "/world/alignments.geojson",
+                                                "/viewer/buildings.geojson", "/viewer/schedule-tables.zip",
+                                                "/viewer/vendor/gtfs-realtime.proto"]
+    assert page.index("window.__viewerEarly") > page.rindex("<script src="), "asked for after the scripts"
+    assert all(tag.endswith(" defer>") for tag in re.findall(r"<script src=[^>]*>", page)), "the scripts are deferred"
+    glyphs = re.findall(r'<link rel="preload" href="([^"]+)" as="fetch" crossorigin="anonymous">', page)
+    assert [u.split("?")[0] for u in glyphs] == ["/viewer/vendor/fonts/Noto%20Sans%20Medium/0-255.pbf"]
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        p.page.evaluate("new Promise((done) => { const m = window.__viewer.state.map; m.once('idle', done); m.triggerRepaint(); })")
+        paths = [u[len(base):] for u in p.requests if u.startswith(base + "/")]
+        for url in early:
+            assert paths.count(url) == 1, (url, paths)
+        assert p.js("Object.keys(window.__viewerEarly)") == [], "every early answer was taken"
+        p.clean(base)
+    finally:
+        p.close()
+
+
+FRAMES_IN = """(ms) => new Promise((done) => {
+    const map = window.__viewer.state.map; let n = 0; const count = () => { n++; };
+    map.on('render', count); setTimeout(() => { map.off('render', count); done(n); }, ms);
+})"""
+
+
+def test_a_paused_map_stops_drawing(base, browser):
+    """Paused, with nothing moving, the map draws no frame: at the default view, and at the runway's 32 end, where on
+    CI it drew about 10 frames a second for a minute because the vehicle layer asked for a frame every frame."""
+    _, by = airport(served_world(base))
+    runway, = by("runway")
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        p.page.wait_for_function("window.__viewer.running", timeout=120000)
+        p.page.evaluate("new Promise((done) => { const m = window.__viewer.state.map; m.once('idle', done); m.triggerRepaint(); })")
+        assert p.page.evaluate(FRAMES_IN, 2000) == 0, "paused at the default view"
+        jump(p, 16, at=runway["geometry"]["coordinates"][1], bearing=45)
+        assert p.page.evaluate(FRAMES_IN, 2000) == 0, "paused at the runway's 32 end"
+        # Played, the vehicles move and the map draws them.
+        p.page.click("#play-pause")
+        p.page.wait_for_function("window.__viewer.time.playing && window.__viewer.updates >= 3", timeout=120000)
+        assert p.page.evaluate(FRAMES_IN, 2000) > 0, "playing"
         p.clean(base)
     finally:
         p.close()
@@ -2133,6 +2183,13 @@ WATCH = """
   };
   new MutationObserver(seen).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   document.addEventListener('DOMContentLoaded', seen);
+  // What the loading line said when each request was sent.
+  window.__fetches = [];
+  const fetch0 = window.fetch;
+  window.fetch = function (url, init) {
+    window.__fetches.push([String(url), window.__viewer ? window.__viewer.loading : null]);
+    return fetch0.call(this, url, init);
+  };
 })();
 """
 
@@ -2195,8 +2252,9 @@ def delay(seconds):
 
 
 def test_the_loading_line_names_each_step_and_goes_when_the_clock_runs(base, browser):
+    # The first positions read goes out beside drawing the map; held, it is what the page waits on once the map is drawn.
     p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60",
-                routes=[("**/gtfs/schedule.zip", delay(1.0)), ("**/gtfs-rt/vehicle-positions*", delay(0.5))])
+                routes=[("**/viewer/schedule-tables.zip*", delay(1.0)), ("**/gtfs-rt/vehicle-positions*", "hold")])
     try:
         # From the first paint, before the script has run: the line and its turning ring.
         p.page.wait_for_selector("#loading-text", state="attached")
@@ -2207,6 +2265,12 @@ def test_the_loading_line_names_each_step_and_goes_when_the_clock_runs(base, bro
                      props: a ? [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)
                        .filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x))))] : [] }; })()""")
         assert ring == {"name": "spin", "count": "infinite", "running": "running", "props": ["transform"]}, ring
+        p.wait("window.__viewer.loading === 'Waiting for the first vehicle positions'")
+        first = next(w for u, w in p.js("window.__fetches") if "/gtfs-rt/vehicle-positions" in u)
+        assert first == "Drawing the map", "the first positions read goes out beside drawing the map"
+        p.page.unroute("**/gtfs-rt/vehicle-positions*")
+        for route in p.held:
+            route.continue_()
         p.wait("window.__viewer.running")
         words = [w for w in p.js("window.__words") if w is not None]
         assert words[0] == "Loading the map viewer", words
@@ -2243,7 +2307,7 @@ FILES = [
     ("**/world/map.geojson*", "the base map"),
     ("**/world/alignments.geojson*", "the base map"),
     ("**/viewer/buildings.geojson*", "the buildings"),
-    ("**/gtfs/schedule.zip*", "the schedule"),
+    ("**/viewer/schedule-tables.zip*", "the schedule"),
     ("**/viewer/vendor/gtfs-realtime.proto*", "the feed format"),
 ]
 
@@ -2263,7 +2327,7 @@ def test_a_file_that_fails_is_named_and_retry_reads_only_it(base, browser, patte
         p.wait("window.__viewer.running")
         assert p.js("window.__viewer.problem") is None and not p.visible("#problem")
         # Only what failed was read again.
-        again = [u for u in reads if any(x in u for x in ("/world/", "/viewer/buildings", "schedule.zip", ".proto"))]
+        again = [u for u in reads if any(x in u for x in ("/world/", "/viewer/buildings", "schedule-tables.zip", ".proto"))]
         stem = pattern.strip("*").split("*")[0]
         assert again and all(stem in u or (name == "the base map" and "/world/" in u) for u in again), again
     finally:
@@ -2273,12 +2337,12 @@ def test_a_file_that_fails_is_named_and_retry_reads_only_it(base, browser, patte
 def test_a_stalled_file_times_out_into_its_message(base, browser):
     # 5 s, not the real 20 s, to keep the test short; long enough that no other file stalls on a busy machine.
     p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", limits={"stall": 5000},
-                routes=[("**/gtfs/schedule.zip*", "hold")])
+                routes=[("**/viewer/schedule-tables.zip*", "hold")])
     try:
         p.wait("window.__viewer.problem !== null", timeout=120000)
         assert p.problem() == "Could not load the schedule: no answer for 5 seconds."
         assert p.js("STALL_MS === 5000 && LIMITS.poll === 10000 && LIMITS.map === 60000 && LIMITS.context === 3000")
-        p.page.unroute("**/gtfs/schedule.zip*")
+        p.page.unroute("**/viewer/schedule-tables.zip*")
         p.page.click("#retry")
         p.wait("window.__viewer.running")
     finally:
@@ -2366,7 +2430,7 @@ def test_a_failed_poll_once_running_reconnects_by_itself(base, browser, how):
 
 
 def test_a_press_of_pause_while_loading_is_kept(base, browser):
-    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", routes=[("**/gtfs/schedule.zip", delay(1.5))])
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", routes=[("**/viewer/schedule-tables.zip*", delay(1.5))])
     try:
         p.wait("window.__viewer.state !== null && !window.__viewer.ready")
         assert not p.js("document.getElementById('play-pause').disabled")
@@ -2387,7 +2451,7 @@ def test_a_press_of_pause_while_loading_is_kept(base, browser):
 
 
 def test_a_press_of_resume_and_of_space_while_loading_is_kept(base, browser):
-    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&resume=60", routes=[("**/gtfs/schedule.zip", delay(1.5))])
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&resume=60", routes=[("**/viewer/schedule-tables.zip*", delay(1.5))])
     try:
         p.wait("window.__viewer.state !== null && !window.__viewer.ready")
         p.page.click("#play-pause")
