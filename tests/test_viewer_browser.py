@@ -215,15 +215,24 @@ def rendered(p, layer, prop="id"):
 
 def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
     """Move the camera and wait until the map has drawn and placed its labels there."""
-    # A map that never goes idle there fails here, after 90 s, rather than holding the whole run until CI stops it.
+    # A map that never goes idle there fails here, after 60 s, with what it was still doing, rather than holding the
+    # whole run until CI stops it.
     idle = p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
         const map = window.__viewer.state.map;
-        const timer = setTimeout(() => done(false), 90000);
-        map.once('idle', () => { clearTimeout(timer); done(true); });
+        let frames = 0;
+        const count = () => { frames++; };
+        map.on('render', count);
+        const timer = setTimeout(() => {
+            map.off('render', count);
+            const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
+            done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources,
+                   placing: Boolean(map.style && map.style.placement && !map.style.placement.isDone && false) });
+        }, 60000);
+        map.once('idle', () => { clearTimeout(timer); map.off('render', count); done(true); });
         map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
         map.triggerRepaint();
     })""", [at[0], at[1], zoom, pitch, bearing])
-    assert idle, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}"
+    assert idle is True, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}: {idle}"
     p.page.wait_for_timeout(400)
 
 
