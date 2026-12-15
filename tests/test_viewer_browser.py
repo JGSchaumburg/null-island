@@ -128,7 +128,9 @@ def test_weekday_morning_draws_every_vehicle_in_the_feed(base, browser):
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
     try:
         p.updates(1)
-        p.page.wait_for_timeout(1500)   # a few frames drawn
+        # A few frames drawn since the update, counted by the page rather than waited out.
+        p.page.evaluate("() => new Promise((done) => { let n = 0; const f = () => (++n >= 3 ? done() : requestAnimationFrame(f));"
+                        " requestAnimationFrame(f); })")
         drawn = p.js("window.__viewer.state.fleet.list.length")
         assert drawn == expected == p.js("window.__viewer.feedCount")
         assert p.js("window.__viewer.state.fleet.inService") == feed_count(base, WEEKDAY_0800)
@@ -172,7 +174,7 @@ def test_city_hall_is_drawn_by_its_parts_beside_the_station_label(base, browser)
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}#17/-0.0005/0.0009/-25/60")
     try:
         p.updates(1)
-        p.page.wait_for_timeout(1500)
+        jump(p, 17, pitch=60, at=(0.0009, -0.0005), bearing=-25)   # the same camera, drawn and its labels placed
         drawn = p.js("[...new Set(window.__viewer.state.map.queryRenderedFeatures({layers: ['buildings-world']})"
                      ".map((f) => f.properties.id))]")
         assert "building/city-hall" not in drawn, "a building with parts is drawn by its parts alone"
