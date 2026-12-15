@@ -2,7 +2,7 @@
 
 ## Rule
 
-SimTA's network is six gitsheets sheets under `world/transit/` and one GeoJSON file of alignments, `world/alignments.geojson`. Stations, bus stops, lines and bus routes are one record each. The ordered stops of each line and route are one record per stop. Each line and route follows one alignment, keyed by its world id.
+SimTA's network is seven gitsheets sheets under `world/transit/` and one GeoJSON file of alignments, `world/alignments.geojson`. Stations, bus stops, lines and bus routes are one record each. The ordered stops of each line and route are one record per stop. Each line and route follows one alignment, keyed by its world id.
 
 The file forms are in [format.md](format.md). The sheet configs in `.gitsheets/` are the machine-readable form of the tables below; if they disagree, this spec is right and the config is fixed.
 
@@ -22,10 +22,11 @@ The world records, the validator, the GTFS Schedule build, the realtime service 
 | `routes` | `world/transit/routes` | `${{ id }}` | bus route | `route/<id>` | `routes.txt` |
 | `line-stations` | `world/transit/line-stations` | `${{ line }}/${{ String(sequence).padStart(3, "0") }}` | station on a line, in order | none | `stop_times.txt` (through trips), platforms in `stops.txt` |
 | `route-stops` | `world/transit/route-stops` | `${{ route }}/${{ String(sequence).padStart(3, "0") }}` | stop on a bus route, in order | none | `stop_times.txt` (through trips) |
+| `depots` | `world/transit/depots` | `${{ id }}` | depot | none: the depot's world id is its map feature's, `depot/<id>` | none |
 
-So City Hall station is `world/transit/stations/city-hall.toml`, bus stop 42 is `world/transit/stops/bus-0042.toml`, and the third stop of bus route 7 is `world/transit/route-stops/bus-7/030.toml`.
+So City Hall station is `world/transit/stations/city-hall.toml`, bus stop 42 is `world/transit/stops/bus-0042.toml`, the third stop of bus route 7 is `world/transit/route-stops/bus-7/030.toml`, and Waypoint Garage's record is `world/transit/depots/waypoint-garage.toml`.
 
-Planned: a seventh sheet, `depots`, root `world/transit/depots`, one record per depot, keyed by the slug of its `depot` feature in the base map, says which routes or lines the depot serves, when operators report and sign off, and the first number of its fleet ([non-revenue movement](../behaviors/non-revenue.md#depots)). It has no world id of its own: the depot's world id is its map feature's.
+The `depots` sheet keys one record by the slug of each `depot` feature in the base map. It says which routes or lines the depot serves, when operators report and sign off, and the first number of its fleet ([non-revenue movement](../behaviors/non-revenue.md#the-fleet)). It feeds no public feed: no GTFS file has a place for a depot.
 
 Lines and routes are separate sheets because they serve different things: a line lists stations, which get platforms in GTFS; a route lists bus stops. Both become rows of `routes.txt`.
 
@@ -86,6 +87,18 @@ A route's mode is always `bus`.
 | `run_time_s` | integer | no | at least 1; not on the last record | overrides the running time to the next stop ([service.md](service.md#stop-times)) |
 
 Records are ordered by `sequence`, not by file name. Sequences are written in steps of 10 (10, 20, 30) so a stop can be added between two others without renumbering. The template pads the sequence to three digits so the files list in order.
+
+**`depots`**
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `id` | string | yes | slug, `^[a-z0-9][a-z0-9-]*$`; the slug of a `depot` feature in the base map |
+| `serves` | array of strings | yes | at least one id of a record in `lines` (a rail or subway yard) or `routes` (a bus depot), once each |
+| `report_s` | integer | yes | 0 or more: seconds from an operator's report to the pull-out |
+| `sign_off_s` | integer | yes | 0 or more: seconds from the pull-in's arrival to the operator's sign-off |
+| `first_unit` | integer | yes | 1 or more: the number of the depot's first unit |
+
+The record holds no fleet size and no name. The fleet follows from the blocks, and the name and capacity are on the map feature ([the fleet](../behaviors/non-revenue.md#the-fleet)). Rules [M21 to M23](validation.md#map) check the records against the map and the schedule.
 
 ### OSM tags
 

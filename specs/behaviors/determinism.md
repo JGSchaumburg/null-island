@@ -153,7 +153,7 @@ Each field is a one-byte type tag followed by its value:
 
 Every field says its own length, so two different field sequences never encode to the same bytes, and a field can never run into the next one.
 
-Planned: the daily assignment of fleet units to blocks hashes a key in the same encoding under its own domain, `null-island/fleet/v1`, with no seed and no factor name. It is world data, the same under every profile and seed ([the fleet](non-revenue.md#the-fleet)).
+The daily assignment of fleet units to blocks hashes a key in the same encoding under its own domain, `null-island/fleet/v1`, with no seed and no factor name: the domain string, then the depot's world id, the service date and the unit id, all strings, such as `("null-island/fleet/v1", "depot/epsilon-outstation", "20270301", "bus/8001")`. It orders units by their digests and draws no number. It is world data, the same under every profile and seed. Its test vectors are in [the fleet](non-revenue.md#test-vectors). Built by `depot-records`.
 
 What the fields hold:
 

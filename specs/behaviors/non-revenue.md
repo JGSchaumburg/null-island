@@ -10,7 +10,7 @@ The project owner agreed to the item on 2026-12-13: "A bus garage and a rail yar
 
 ## Applies To
 
-The base map (depot features, [base-map.md](../world/base-map.md#depots)), the validator (rules [M15 to M17](../world/validation.md#map)), a planned `depots` sheet, the realtime state, VehiclePositions with the non-revenue flag, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
+The base map (depot features, [base-map.md](../world/base-map.md#depots)), the `depots` sheet ([transit-network.md](../world/transit-network.md#sheets)), the validator (rules [M15 to M17 and M21 to M23](../world/validation.md#map)), the realtime state, VehiclePositions with the non-revenue flag, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
 
 ## Details
 
@@ -22,7 +22,7 @@ The design was written on 2026-12-13 and the owner decided its open questions on
 |---|---|---|
 | This design, the depot kinds and rules M15 to M17, and three depots on the map: Waypoint Garage, Epsilon Outstation and Bearing Yard | `garage-and-yard` | Yes |
 | The roads that join the downtown grid to the ring ([decision 2](#decisions)) and Antipode Yard, the subway yard ([decision 3](#decisions)), so every route and line has a depot | `more-depots` | Yes |
-| The `depots` sheet, fleet sizes, numbered units and their daily assignment | `depot-records` | No |
+| The `depots` sheet, fleet sizes, numbered units and their daily assignment, and rules M21 to M23 | `depot-records` | Yes |
 | Bus deadhead paths over the street model, at typical speeds ([decision 4](#decisions)) | `bus-deadhead-paths` | No |
 | Rail and subway deadhead paths over the alignments and the leads | `rail-yard-leads` | No |
 | The vehicle day in the realtime state: report, pull-out, pull-in, mid-day pull-ins, repositions, and the factors a deadhead takes ([decision 4](#decisions)) | `vehicle-day` | No |
@@ -38,7 +38,7 @@ Until a part is built, the rules below for it describe what it will do, and the 
 A depot is where vehicles are kept, cleaned, fuelled and repaired, and where operators report for work. It has two halves:
 
 - **On the map**, its ground: a `depot` site with its buildings, and for a bus garage its parking apron, its bays and its gates, for a rail yard its tracks and the lead that joins a line ([base-map.md](../world/base-map.md#depots)). Drawn by a committed script, [`tools/world/depots.py`](../../tools/world/depots.py).
-- **In a record** (planned, plan `depot-records`), its operations: which routes or lines it serves, when operators report, and its fleet.
+- **In a record** of the `depots` sheet ([transit-network.md](../world/transit-network.md#sheets)), its operations: which routes or lines it serves, when operators report and sign off, and the first number of its fleet. Built by `depot-records`.
 
 **The site rules.** A depot serves routes or lines of one mode. A bus garage's gates open onto a road of the same road network as the termini of every route it serves, since a bus deadhead runs on roads. A rail yard's lead joins an alignment of its mode, and every line it serves is reachable from there over the mode's alignments. The site lies close to the termini it serves, so deadheads are short, and on open land: not on a park, a lake, a station, a venue site (the stadium or the university) or another depot.
 
@@ -138,19 +138,46 @@ These are the **planned** times: what the vehicle day is timed from. Under a pro
 
 ### The fleet
 
-- **Size.** A depot's peak is the most blocks its routes or lines have on any one service: each block is one vehicle for its day. Its fleet is the peak plus a fifth of it for spares, rounded up: `peak + ceil(peak / 5)`. A 20 per cent spare ratio is a common planning figure for a bus fleet. The fleet fits in the depot: capacity is at least the fleet.
-- **Units.** Each vehicle is a numbered **unit**, `<mode>/<number>`, such as `bus/1042`. A depot's record gives its first number, and its units count up from there. A unit added to a fleet takes the next number, so no unit is renumbered.
-- **Assignment.** On each service date, a depot's blocks, in order of pull-out time and then block id by bytes, take its units in the order of a keyed hash: the SHA-256 of the key `("null-island/fleet/v1", depot id, service date, unit id)` in the [key encoding](determinism.md#the-key), smallest first. The units left over are that day's spares. The fleet is world, not a factor: the assignment is the same under every profile and seed, `baseline` included, and any date is computed alone.
-- A unit is never on two blocks at once: a depot's last sign-off of a service date is before its first report of the next date (rule planned with `depot-records`).
+Built by `depot-records`, in the module `null_island.fleet`.
 
-| Depot | Peak (weekday blocks) | Fleet | Capacity |
+- **Size.** A depot's peak is the most blocks its routes or lines have on any one service: each block is one vehicle for its day. Its fleet is the peak plus a fifth of it for spares, rounded up: `peak + ceil(peak / 5)`. A 20 per cent spare ratio is a common planning figure for a bus fleet. The fleet is computed from the blocks every time it is needed. No record holds it. The fleet fits in the depot: capacity is at least the fleet.
+- **Units.** Each vehicle is a numbered **unit**, `<mode>/<number>`, such as `bus/1042`. The mode is `bus`, `rail` or `subway`, the mode of the lines or routes the depot serves. A depot's record gives its first number, `first_unit`, and its units count up from there: a fleet of 71 from 1001 is `bus/1001` to `bus/1071`. A unit added to a fleet takes the next number, so no unit is renumbered. Two depots of one mode never share a number.
+- **Assignment.** On each service date, a depot's blocks of the service that runs that day, in order of first departure and then block id by bytes, take its units in the order of a keyed hash: the SHA-256 of the key `("null-island/fleet/v1", depot id, service date, unit id)` in the [key encoding](determinism.md#the-key), smallest first by bytes. The first block takes the first unit, and so on. The units left over are that day's spares. The fleet is world, not a factor: the assignment is the same under every profile and seed, `baseline` included, and any date is computed alone.
+- The blocks are ordered by first departure rather than by pull-out time. A block's pull-out leaves its first departure less `pull_out_s` and the pull-out's running time, and that running time changes with the deadhead paths of `bus-deadhead-paths` and `rail-yard-leads` and with every new typical day. The first departure changes only with the timetable, so those plans move no unit.
+- A unit is never on two blocks at once. Within a service date each block takes its own unit. Across dates, a depot's last sign-off of a service date is before its first report of the next date, so whichever unit a block takes, it is back and signed off before any block of the next date needs it. Rule M23 checks it for every pair of services that run on consecutive days. Until the deadhead plans give deadheads a running time, it counts `D_out` and `D_in` as 0: the first report is `d_1 - pull_out_s - report_s` and the last sign-off `a_n + sign_off_s`. `bus-deadhead-paths` and `rail-yard-leads` add each depot's longest pull-out and pull-in.
+
+The records. Every depot has `report_s` 900 and `sign_off_s` 600: operators report 15 minutes before the pull-out and sign off 10 minutes after the pull-in.
+
+| Depot | Serves | Peak (weekday blocks) | Fleet | Units | Capacity |
+|---|---|---|---|---|---|
+| Waypoint Garage | routes 1 to 7 and 9 to 11 | 59: route 1 6, route 2 8, route 3 6, route 4 8, route 5 12, route 6 4, and downtown route 7 5, route 9 6, route 10 2, route 11 2 | 71 | `bus/1001` to `bus/1071` | 92 |
+| Epsilon Outstation | route 8 | 2 | 3 | `bus/8001` to `bus/8003` | 4 |
+| Bearing Yard | R1 and R2 | 8: R1 4, R2 4 | 10 | `rail/201` to `rail/210` | 12 |
+| Antipode Yard | C and V | 20: C 10, V 10 | 24 | `subway/301` to `subway/324` | 28 |
+
+The peaks were counted again from the schedule on 2026-12-14, after routes 9, 10 and 11, the roads out of downtown and the grid to the ring: they are the figures above, unchanged. Every depot peaks on the weekday. At weekends Waypoint Garage has 44 blocks, Epsilon Outstation 2, Bearing Yard 8 and Antipode Yard 12. The fleets are `59 + ceil(59 / 5) = 59 + 12 = 71`, `2 + 1 = 3`, `8 + 2 = 10` and `20 + 4 = 24`. Antipode Yard's 28 is fourteen storage tracks of two trains each. A storage track is at least 274 m, room for two trains of up to 120 m with clearance. The shop's two tracks are not counted.
+
+Across dates, the tightest depot is the one whose last arrival is latest against the next day's first departure. Every service's last arrival is before 25:24:00 and every first departure at 05:00:00 or later, so each depot has more than three hours between its last sign-off and its next first report, against deadheads of at most 24 minutes.
+
+#### Test vectors
+
+Computed by `null_island.fleet` and checked by its tests. The key of the first row, in hex (80 bytes; the line breaks and spaces are for reading only):
+
+    73000000146e756c6c2d69736c616e642f666c6565742f7631
+    73000000186465706f742f657073696c6f6e2d6f757473746174696f6e
+    73000000083230323730333031
+    73000000086275732f38303031
+
+| Depot | Service date | Unit | SHA-256 of the key |
 |---|---|---|---|
-| Waypoint Garage | 59: route 1 6, route 2 8, route 3 6, route 4 8, route 5 12, route 6 4, and downtown route 7 5, route 9 6, route 10 2, route 11 2 | 71 | 92 |
-| Epsilon Outstation | 2 | 3 | 4 |
-| Bearing Yard | 8: R1 4, R2 4 | 10 | 12 |
-| Antipode Yard | 20: C 10, V 10 | 24 | 28 |
+| `depot/epsilon-outstation` | `20270301` | `bus/8001` | `7b6210582ab41d481fc2f54b8b83d4cb56bd1654ab0538ca3c617c0fd4f760e3` |
+| `depot/epsilon-outstation` | `20270301` | `bus/8002` | `61a5fea401891ba2c6fc882ebcee8e6a5015e83f3780750cac4d3a6f9f406645` |
+| `depot/epsilon-outstation` | `20270301` | `bus/8003` | `6dad0516f9d24ef223d87bee6119cf9c2ab6adeb2e76da19fe6aa0a7800c72a2` |
+| `depot/epsilon-outstation` | `20270306` | `bus/8001` | `8edf2eeea18e02e1aa69e6381b9b357d69578181792489e46fcb8cb50addba8d` |
+| `depot/epsilon-outstation` | `20270306` | `bus/8002` | `5a0b49383d0a370444b479253920a7330d1feb4395f847cfa8f7f3dac3bc129d` |
+| `depot/epsilon-outstation` | `20270306` | `bus/8003` | `3ae35671bb6cf7603c552acc42d0744de71fc630f58786012ee9884f10954259` |
 
-The subway's peak was counted again from the schedule on 2026-12-14: 10 weekday blocks on each line, 6 on each at weekends. Antipode Yard's 28 is fourteen storage tracks of two trains each. A storage track is at least 274 m, room for two trains of up to 120 m with clearance. The shop's two tracks are not counted.
+So on Monday 2027-03-01 the units in hash order are `bus/8002`, `bus/8003`, `bus/8001`. Route 8's weekday blocks, `route/bus-8/weekday/1` (first departure 05:00) and `route/bus-8/weekday/2` (07:10), take `bus/8002` and `bus/8003`, and `bus/8001` is the spare. On Saturday 2027-03-06 the order is `bus/8003`, `bus/8002`, `bus/8001`: `route/bus-8/weekend/1` (07:00) takes `bus/8003`, `route/bus-8/weekend/2` (07:15) takes `bus/8002`, and `bus/8001` is the spare again.
 
 **Vehicle ids in the realtime feed.** Today a vehicle's `vehicle.id` is its block id, `route/bus-7/weekday/3`, and its `label` is `7 #3` ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). A block is a day's work, not a vehicle. The reference says a vehicle `id` is the "Internal system identification of the vehicle. Should be unique per vehicle, and is used for tracking the vehicle as it proceeds through the system", and the best practices ask that it "uniquely and stably identify a vehicle over the entire trip duration". By [decision 5](#decisions), real fleet numbers replace block ids: `vehicle.id` is the unit id, `bus/1042`, and `label` its number, `1042`. The block stays in the schedule feed, joined through `trip_id`. Every realtime pin moves once, deliberately, in the pull request of `fleet-numbers-in-realtime`, under the [world-building phase](determinism.md#the-world-building-phase), which names the pins it moves. Until then `vehicle.id` stays the block id.
 
@@ -231,7 +258,11 @@ Built with `garage-and-yard`, in [validation.md](../world/validation.md#map):
 - **M16.** A bus depot holds a parking apron and at least one gate, and its capacity and its apron's are the number of its bays. Every bay, gate and depot building lies in a depot. A gate lies on its depot's outline and within 15 m of a road. The apron is a parking area under [M14](../world/validation.md#map), the stadium's parking rule, whose entrance its depot's gates serve.
 - **M17.** A rail or subway depot has at least one lead, and its tracks are of its mode. A track lies inside its depot, except a lead, which runs from inside its depot to a point within 1 m of the alignment it `joins`, a line of the same mode. No track crosses a road, except one in a tunnel. A track in a tunnel is a subway lead with `tunnel=yes` and `layer=-1`, and its end inside the yard is the portal. Extended with `more-depots`.
 
-Planned with `depot-records`: every route and line is served by exactly one depot, whose gates or lead reach both its terminals over its network, and a unit is never on two blocks at once.
+Built with `depot-records`, in [validation.md](../world/validation.md#map):
+
+- **M21.** Every depot has one record and every record one depot. A depot serves lines or routes of its own mode, and every line and route is served by exactly one depot. A bus depot has a gate on a road of the same network as the roads nearest both terminal stops of each route it serves. A rail or subway yard has a lead that joins an alignment of its mode from which each line it serves is reachable over the mode's alignments, joined where two share a point.
+- **M22.** A depot's capacity is at least its fleet, and no two depots of one mode share a unit number.
+- **M23.** A unit is never on two blocks at once: for every pair of services that run on consecutive days, a depot's last sign-off of the first is before its first report of the second ([the fleet](#the-fleet)).
 
 ### What is left out
 
