@@ -2796,13 +2796,13 @@ INTO_SERVICE = """() => {
 
 
 def test_the_motion_check_holds_with_deadheads_showing(base, browser):
-    """The page at 60 times from 04:52 until three vehicles have gone into service from a pull-out: nothing jumps, and
+    """The page at 60 times from 04:52 until three vehicles have gone into service from a pull-out and ten frames are drawn: nothing jumps, and
     Fleet.check finds nothing ahead, behind or too fast."""
     p = Page(browser, f"{base}/?at=2027-03-01T04:52:00Z&speed=60")
     try:
         p.updates(2)
         p.js(INTO_SERVICE)
-        p.page.wait_for_function("window.__ghosts.into.length >= 3", timeout=180000)
+        p.page.wait_for_function("window.__ghosts.into.length >= 3 && window.__ghosts.frames > 10", timeout=180000)
         w = p.js("window.__ghosts")
         assert w["ghosts"] > 0 and w["frames"] > 10
         assert w["jumps"] == [], w["jumps"][:10]
