@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [non-revenue-realtime]
 specs:
   - specs/behaviors/non-revenue.md
