@@ -581,6 +581,21 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
         assert rendered(p, "aeroway-aircraft") != [], "a few parked aircraft"
         hidden = "(id) => { const m = window.__viewer.state.map; return m.getLayer(id).isHidden(m.getZoom()); }"
         assert p.page.evaluate(hidden, "aeroway-taxiway-line") and p.page.evaluate(hidden, "aeroway-gates")
+        # Each runway number at its own end, facing an aircraft landing there.
+        (a, b) = runway["geometry"]["coordinates"]
+        for end, number in ((a, "14"), (b, "32")):
+            jump(p, 16, at=end, bearing=45)
+            assert rendered(p, "aeroway-runway-numbers", "number") == [number]
+        # Close in at the north-west pier: its gates, their refs, the taxiway centrelines.
+        pier = [f for f in gates if f["properties"]["ref"].startswith("A")]
+        jump(p, 16.8, at=centre_of([g["geometry"]["coordinates"] for g in pier] + [pier[0]["geometry"]["coordinates"]]), bearing=45)
+        assert rendered(p, "aeroway-gates") == sorted(f["id"] for f in pier)
+        assert rendered(p, "label-gate", "ref") == sorted(f["properties"]["ref"] for f in pier)
+        assert rendered(p, "aeroway-taxiway-line") != []
+        jump(p, 11.5, at=at)
+        assert rendered(p, "label-airport", "name") == [], "below zoom 12 the airport takes no label"
+        # Last, as the stadium's test does, so no camera move follows with the pointer resting on the map.
+        jump(p, 14.6, at=at, bearing=45)
         # The label names the airport and gives its code; hovering over it gives the passengers and the gates.
         assert rendered(p, "label-airport", "name") == [site["properties"]["name"]]
         assert rendered(p, "label-airport", "iata") == ["NIL"]
@@ -597,19 +612,6 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
         card = p.js("document.getElementById('details-body').innerText")
         assert site["properties"]["name"] in card and "Airport, code NIL" in card
         assert "About 4,000,000 passengers a year, 11,000 a day" in card and "16 gates" in card
-        # Each runway number at its own end, facing an aircraft landing there.
-        (a, b) = runway["geometry"]["coordinates"]
-        for end, number in ((a, "14"), (b, "32")):
-            jump(p, 16, at=end, bearing=45)
-            assert rendered(p, "aeroway-runway-numbers", "number") == [number]
-        # Close in at the north-west pier: its gates, their refs, the taxiway centrelines.
-        pier = [f for f in gates if f["properties"]["ref"].startswith("A")]
-        jump(p, 16.8, at=centre_of([g["geometry"]["coordinates"] for g in pier] + [pier[0]["geometry"]["coordinates"]]), bearing=45)
-        assert rendered(p, "aeroway-gates") == sorted(f["id"] for f in pier)
-        assert rendered(p, "label-gate", "ref") == sorted(f["properties"]["ref"] for f in pier)
-        assert rendered(p, "aeroway-taxiway-line") != []
-        jump(p, 11.5, at=at)
-        assert rendered(p, "label-airport", "name") == [], "below zoom 12 the airport takes no label"
         p.clean(base)
     finally:
         p.close()
