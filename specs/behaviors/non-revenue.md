@@ -25,7 +25,7 @@ The design was written on 2026-12-13 and the owner decided its open questions on
 | The `depots` sheet, fleet sizes, numbered units and their daily assignment, and rules M21 to M23 | `depot-records` | Yes |
 | Bus deadhead paths over the street model, at typical speeds ([decision 4](#decisions)), in the module `null_island.deadheads` and `null-island streets --depot` | `bus-deadhead-paths` | Yes |
 | Rail and subway deadhead paths over the alignments and the leads | `rail-yard-leads` | Yes |
-| The vehicle day in the realtime state: report, pull-out, pull-in, mid-day pull-ins, repositions, and the factors a deadhead takes ([decision 4](#decisions)) | `vehicle-day` | No |
+| The vehicle day in the realtime state: report, pull-out, pull-in, mid-day pull-ins, repositions, and the factors a deadhead takes ([decision 4](#decisions)), in the module `null_island.vehicle_day` | `vehicle-day` | Yes |
 | The realtime rule checked, and the non-revenue flag that adds deadheading vehicles to VehiclePositions ([decision 1](#decisions)) | `non-revenue-realtime` | No |
 | Fleet numbers as vehicle ids in the realtime feeds ([decision 5](#decisions)) | `fleet-numbers-in-realtime` | No |
 | The viewer's ghosted deadheads and the control that hides them ([decision 1](#decisions)) | `viewer-deadheads` | No |
@@ -94,7 +94,7 @@ A vehicle's day is its block's trips in order, framed by deadheads. Times are se
 
 Under today's block rule ([service.md](../world/service.md#vehicle-blocks)) every trip of a block starts where the one before it ended, so case 4 arises only when trips are taken out by a [cancellation](#disruptions-detours-and-traffic). A later block rule that strings trips of different routes or termini together gets repositions from case 4 with no other change.
 
-The seed has many long gaps. On a weekday 724 gaps between trips are longer than 20 minutes, and route 7's longest is 128 minutes. Routes 9, 10 and 11 add none: their buses run all day with gaps of 5 minutes at most. Rule 2 sends the long ones home.
+The seed has many long gaps. On a weekday 724 gaps between trips are longer than 20 minutes, and route 7's longest is 128 minutes. Routes 9, 10 and 11 add none: their buses run all day with gaps of 5 minutes at most. Rule 2 sends the long ones home: 150 of the 724 are long enough for a mid-day pull-in and pull-out, and the other 574 are layovers. The other 2,077 gaps are turnarounds.
 
 **Paths.**
 
@@ -119,8 +119,64 @@ These are the **planned** times: what the vehicle day is timed from. Under a pro
 
 - A record that slows a place slows a deadhead that passes that place in its window, as it slows a trip: a `slowdowns` record on a segment, a `waits` record at an intersection, a signal's draw, and a running-time delay on a stretch of line or street the deadhead runs end to end. Its draws are keyed by the deadhead (its block, service date and kind, and the place) where a trip's are keyed by the trip, so a deadhead's lateness replays like a trip's.
 - Factors about stops, riders or a trip's own timetable have nothing to act on, since a deadhead has no stops and carries no riders: dwell scatter, skipped stops, cancellations and alerts. A cancellation still changes the vehicle day, by the rules for [a cancelled trip's vehicle](#disruptions-detours-and-traffic).
-- The `vehicle-day` plan lists each factor's rule. A factor added later says in its own spec whether and how it acts on a deadhead, by this rule.
+- Each factor's rule is in [factors on a deadhead](#factors-on-a-deadhead). A factor added later says in its own spec whether and how it acts on a deadhead, by this rule.
 - Under `baseline` every deadhead runs on its planned time.
+
+**Repositions.** A bus reposition runs the shortest path over the street model from the point on its road nearest the last stop to the point on its road nearest the next trip's first stop, by the rule for a pull-out. A rail or subway reposition runs the shortest path over the mode's track graph from one station to the other, by the rule for a yard's path, passing stations without stopping. Its planned time is taken in the period that holds its departure, the scheduled last arrival of the trip before it.
+
+#### The day as it runs
+
+The case of each gap is decided once, on scheduled times and planned deadheads, among the trips that run on that service date. Lateness never changes a vehicle's plan, only its times.
+
+- A **pull-out** leaves the depot at its planned time, `d_1 - pull_out_s - D_out`. A **mid-day pull-out** leaves at the later of its planned time and the moment the pull-in before it reached the depot.
+- A **pull-in** and a **reposition** leave when the trip before them actually ends, at its actual last arrival.
+- A deadhead's **actual running time** is its pieces under the profile's factors ([factors on a deadhead](#factors-on-a-deadhead)): their exact seconds summed and rounded half up once, plus the whole seconds of each running-time delay on it. Its lateness is the actual time less the planned one. It may be below 0 where a slowdown is faster than the typical speed.
+- A deadhead that reaches the next trip's first stop early waits there, laid over, out of the feed.
+- The trip after a deadhead leaves at the later of its scheduled first departure and the deadhead's arrival: late by `max(0, arrival - d_1)`. So a pull-out loses nothing in the feed until it is more than `pull_out_s` late. After a turnaround or a layover, lateness carries into the next trip as before ([the actual timeline](disruption.md#the-actual-timeline)).
+- Report is the first pull-out's planned departure less `report_s`, and sign-off the last pull-in's actual arrival plus `sign_off_s`. A mid-day pull-in has neither: the world has one operator per block ([what is left out](#what-is-left-out)).
+
+**The states.** The model keeps a vehicle's state at every moment of its day. Only the realtime feeds filter it ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)).
+
+| State | When | In the public feed |
+|---|---|---|
+| In the depot | Before its first pull-out leaves, and from a mid-day pull-in's arrival to the next pull-out's departure | No |
+| On a deadhead | From a pull-out's, pull-in's or reposition's departure to its arrival | No |
+| Laid over | At the next trip's first stop, out of service: a long gap at a terminal, or a deadhead that arrived early | No |
+| Waiting | At the next trip's first stop, within `pull_out_s` of its actual departure | Yes |
+| Turning around | At the next trip's first stop after a short gap, as the [in-service rule](../feeds/gtfs-realtime.md#vehicles-in-service) says | Yes |
+| On a trip | From the trip's actual first departure to its actual last arrival | Yes |
+| Done | From its last pull-in's arrival | No |
+
+A vehicle on a block whose every trip is cancelled stays in the depot all day.
+
+**Position along a deadhead.** A deadhead's path is its points: a bus's from the point on its road nearest the gate or stop it leaves to the one nearest where it goes, a train's from its lead's yard end or a station. Its **pieces** are a bus's runs, all or part of one segment each, and a train's stretches of one track between two stations or a station and the lead. Each piece runs at constant speed over its time: its length at its speed, a slowdown's speed where one holds the pass, and its share by length of each running-time delay on the leg it is part of. A bus held at a crossing stands at the crossing's point at speed 0 for the wait: a drawn wait under a profile, else the typical signal's expected wait, which is 0 today. The last piece takes the rounding to whole seconds. Distances are by [the distance rule](../world/format.md#the-distance-rule) on the path's points, with each piece's length scaled to their total. Bearing is the direction of the path where the vehicle is, as along a shape ([position along a trip](../feeds/gtfs-realtime.md#position-along-a-trip)), and speed the piece's, in metres per second.
+
+#### Factors on a deadhead
+
+A deadhead reads every factor in its own period: the period of its planned time, the one that holds a pull-out's planned arrival or a pull-in's or reposition's departure. Its service is its block's. Each draw is keyed ([the key](determinism.md#the-key)) by the seed, the record id or factor name, then the deadhead: its block id, its service date `YYYYMMDD`, its kind (`pull-out`, `pull-in` or `reposition`) and the trip it serves (the trip a pull-out or a reposition leads to, the trip a pull-in follows), all strings, and then the place, as the table says. So a deadhead's lateness replays like a trip's, and two deadheads of one block never share a draw.
+
+| Factor | On a deadhead | Place fields of its draw |
+|---|---|---|
+| Running-time delay (`delays`) | Adds its seconds to each leg of its stretch that the deadhead runs end to end, when the deadhead's service and period are the record's. A leg is two stops in a row of a pattern of one of its routes, in its direction when it has one. A train runs it when it passes the leg's two stations one after the other on the route's own line. A bus runs it when it runs every segment of the leg, in the same order and direction, with none between. A leg two of its routes share is counted once | The station or stop id of the leg's first stop, such as `station/transfer-hill` |
+| Slowdown (`slowdowns`) | Sets a bus's speed on each segment it matches, for the passes it affects, by the [cascade](traffic.md#the-factor-inputs-slowdowns-and-waits): `u0 < frequency`, then `low_kmh + floor(u1 * (high_kmh - low_kmh + 1))` km/h | The segment id, then the pass, an integer |
+| Wait (`waits`) | Holds a bus at each intersection it crosses mid-path that the record matches, for the passes it affects: `u0 < frequency`, then `low_s + floor(u1 * (high_s - low_s + 1))` seconds, in place of the typical expected wait | The intersection id, then the pass |
+| Typical traffic (`traffic`) | Planned with `traffic-motion`. Until then a deadhead takes the typical day's expected waits with no draw | The intersection id, then the pass |
+| Dwell scatter, skipped stops, alerts | Nothing: a deadhead has no stops and no riders | None |
+| Cancellations | No draw. They change the day by the [gap rules](#the-vehicle-day) | None |
+| Detours | Nothing ([left out](#what-is-left-out)) | None |
+
+Slowdowns and waits act on deadheads before they act on trips. Their effect on a trip is built with `traffic-motion` ([traffic](traffic.md#what-is-built)), with the same draws keyed by the trip. No `slowdowns` or `waits` record exists today.
+
+**The bound.** The realtime walk of a block starts at a trip that certainly starts on time ([bounded computation](dwell-scatter.md#bounded-computation)). A deadhead's worst case is every delay on its path at its longest, every matched segment at its slowest slowed speed and every matched wait at its longest. A trip after a deadhead is certain to start on time when that worst case, carried with the lateness the trip before it can bring, still reaches its first stop by its departure. A block that an active cancellation can touch is always walked from its first trip, since its repositions depend on which trips run.
+
+**Test vectors.** Computed by `null_island.vehicle_day` and checked by its tests.
+
+| Seed | Record | Block | Date | Kind | Trip | Place | u0 | Seconds |
+|---|---|---|---|---|---|---|---|---|
+| 0 | `r1-slow-zone` | `line/rail-r1/weekday/4` | `20261214` | `pull-out` | `line/rail-r1/weekday/1/071000` | `station/transfer-hill` | 0.8783167110682073 | 113 |
+| 1 | `r1-slow-zone` | `line/rail-r1/weekday/4` | `20261214` | `pull-out` | `line/rail-r1/weekday/1/071000` | `station/transfer-hill` | 0.6328852198079564 | 98 |
+
+So under `realistic` on Monday 2026-12-14, the R1 train of block 4 leaves Bearing Yard at 06:58:32 for Headway Heights, planned to arrive at 07:05:00, five minutes before its 07:10:00 trip. Its pull-out runs from Transfer Hill to Peak Hour in the morning peak, so the slow zone adds 113 s: it reaches Headway Heights at 07:06:53 and enters the feed then, and its trip leaves on time.
 
 **Deadheads today**, planned, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line, 32 km/h on the subway and 15 km/h on a lead. Waypoint Garage reaches the downtown routes 7, 9, 10 and 11 over the roads of [decision 2](#decisions). Their rows were measured on 2026-12-14 by a shortest-path run over the street model, from the point on Equator Street East nearest the garage's west gate, the nearer by road, to the point on its road nearest the first stop of each block's first trip. Before the roads were built the design estimated 1,174 m to 4,374 m for them, with Equator Street East alone; Eichler Station is now 365 m nearer by Northeast Boulevard. When the grid reached the ring the same day ([the grid to the ring](../world/streets.md#the-grid-to-the-ring)), three came nearer again by the new streets: East 4th Avenue & North 4th Street by 74 m, Zero Market Station by 143 m and Eichler Station by 33 m.
 
@@ -316,3 +372,4 @@ The design of 2026-12-13 left five questions for the project owner. He decided a
 2. Whether `report_s` and `sign_off_s` belong to the depot, to the mode, or to a future runs model.
 3. Whether a rail deadhead should wait for revenue trains on shared track. Today vehicles do not affect each other.
 4. Whether the subway's deadheads through City Hall need a connecting track drawn on the map, or whether two alignments sharing a point is enough.
+5. Whether a train that reverses on the line takes time to change ends. A train leaving Bearing Yard for Headway Heights runs out onto the Headway Line and reverses there, and no time is added for the driver changing ends. The rule stands until the owner decides.

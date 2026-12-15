@@ -110,7 +110,7 @@ A profile string is either the name of a named profile or a factor list:
 - Every factor accepts the setting `seed`, an integer from 0 to 4294967295: the [factor seed override](#factor-seed-override). Any other setting must be one the factor declares, with a value of its type and range.
 - An empty string is an error.
 
-Deadheads are not a factor and take no place in a profile string: a request adds them to VehiclePositions with the non-revenue flag ([the non-revenue flag](non-revenue.md#the-non-revenue-flag)). Every named profile stands alone. Planned with `vehicle-day`: a factor that acts on a deadhead keys its draws by the deadhead (its block, service date and kind) where it keys a trip's by the trip ([the vehicle day](non-revenue.md#the-vehicle-day)).
+Deadheads are not a factor and take no place in a profile string: a request adds them to VehiclePositions with the non-revenue flag ([the non-revenue flag](non-revenue.md#the-non-revenue-flag)). Every named profile stands alone. Since `vehicle-day`, a factor that acts on a deadhead keys its draws by the deadhead where it keys a trip's by the trip: its block id, its service date, its kind and the trip it serves, then the place ([factors on a deadhead](non-revenue.md#factors-on-a-deadhead)).
 
 Examples: `baseline`; `dwell-scatter`; `signal-delays,dwell-scatter:scale=1.5`; `breakdowns:seed=7,dwell-scatter`.
 
