@@ -746,12 +746,33 @@ const STEER_INTERVALS = 2;                   // a clock error is closed over abo
 const RISE = 0.1;                            // how far the arrival estimate rises per earlier-than-expected update
 const SNAP_INTERVALS = 4;                    // a longer gap between drawn and newest is drawn at once
 const SLIDE_MS = 250;                        // a step or a pause slides every vehicle there in this much real time
+const OFF_PATH_M = 15;                       // a reported position farther than this from its shape is off every known path
 
 // A vehicle's distance along its shape at drawn time d: its slide from (t0, s0) to (t1, s1).
 function slideAt(v, d) {
   if (!(v.t1 > v.t0) || d >= v.t1) return v.s1;
   if (d <= v.t0) return v.s0;
   return v.s0 + (v.s1 - v.s0) * (d - v.t0) / (v.t1 - v.t0);
+}
+
+// A vehicle reported more than OFF_PATH_M from the shape it would be drawn on, such as a detoured bus whose detour
+// has not been read: drawn where reported, stepping at each update (specs/screens/map-viewer.md#vehicles).
+function offPath(shape, lon, lat) {
+  return distanceToShape(shape, lon, lat) > OFF_PATH_M;
+}
+
+// The free vehicle record: where the feed put it at each of its last two updates.
+function freeVehicle(old, id, trip, shape, route, vp, t) {
+  const lon = vp.position.longitude, lat = vp.position.latitude;
+  const prev = old && old.free ? old.free.at1 : (old && old.vp ? { t: old.feedT, lon: old.vp.position.longitude, lat: old.vp.position.latitude } : null);
+  let bearing = Number(vp.position.bearing);
+  if (!Number.isFinite(bearing) || vp.position.bearing === undefined) {
+    bearing = prev && (prev.lon !== lon || prev.lat !== lat)
+      ? (Math.atan2(lon - prev.lon, lat - prev.lat) * 180 / Math.PI + 360) % 360 : (old && old.free ? old.free.bearing : 0);
+  }
+  return { id, trip, shape, route, vp, seg: 0, next: null, vmax: old ? old.vmax : 0, feedS: 0, feedT: t, drawnS: 0,
+    drawShape: null, checkAt: null, t0: t, s0: 0, t1: t, s1: 0,
+    free: { at0: prev && prev.t < t ? prev : null, at1: { t, lon, lat }, bearing } };
 }
 
 class Fleet {
@@ -869,6 +890,11 @@ class Fleet {
       const lon = vp.position.longitude, lat = vp.position.latitude;
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
       let v = this.byId.get(id);
+      if (offPath(shape, lon, lat)) {
+        next.set(id, freeVehicle(v, id, trip, shape, route, vp, t));
+        continue;
+      }
+      if (v && v.free) v = null;   // back on a known shape: drawn there at once, as on a new trip
       if (v && !v.next && v.trip === trip && v.shape !== shape && (snap || !this.reshape(v, shape, d))) v = null;
       if (v && v.next) {
         if (v.next.trip === trip) {
@@ -975,7 +1001,15 @@ class Fleet {
       const id = (vp.vehicle && vp.vehicle.id) || e.id;
       const lon = vp.position.longitude, lat = vp.position.latitude;
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
-      const old = d0 === null ? null : this.byId.get(id);
+      if (offPath(shape, lon, lat)) {
+        const f = freeVehicle(this.byId.get(id), id, trip, shape, route, vp, t);
+        f.free.at0 = null;   // a fixed moment: where the feed puts it then
+        f.tw = null;
+        next.set(id, f);
+        continue;
+      }
+      let old = d0 === null ? null : this.byId.get(id);
+      if (old && old.free) old = null;
       let s, tw = null;
       // The same trip on another shape (a detour read or taken out): where it is drawn on a part the two share.
       const shared = old && old.trip === trip && old.drawShape && old.drawShape !== shape
@@ -1031,6 +1065,14 @@ class Fleet {
     const f = this.tween && now < this.tween.at + this.tween.ms ? this.tweenAt(now) : null;
     for (let i = 0; i < list.length; i++) {
       const v = list[i];
+      if (v.free) {
+        // Off every known path: the last position the feed reported at or before the drawn time.
+        const at = v.free.at0 && d !== null && d < v.free.at1.t ? v.free.at0 : v.free.at1;
+        this.positions[i * 2] = at.lon;
+        this.positions[i * 2 + 1] = at.lat;
+        this.angles[i] = v.free.bearing;
+        continue;
+      }
       let shape = v.shape, s;
       if (f !== null && v.tw) {
         shape = v.tw.shape;
@@ -1053,8 +1095,16 @@ class Fleet {
   // newest position, and no faster than the bound since the last check.
   check(now) {
     this.interpolate(now);
-    let maxOff = 0, ahead = 0, behind = 0, fast = 0;
+    let maxOff = 0, ahead = 0, behind = 0, fast = 0, offPathN = 0, offFeed = 0;
     this.list.forEach((v, i) => {
+      if (v.free) {
+        // Drawn where reported: at the feed's own point, never ahead of its newest update.
+        offPathN++;
+        const lon = this.positions[i * 2], lat = this.positions[i * 2 + 1];
+        const pts = [v.free.at1, v.free.at0].filter(Boolean);
+        if (!pts.some((p) => p.lon === lon && p.lat === lat)) offFeed++;
+        return;
+      }
       maxOff = Math.max(maxOff, distanceToShape(v.drawShape, this.positions[i * 2], this.positions[i * 2 + 1]));
       if (v.drawShape === v.shape && v.drawnS > v.feedS + 1e-6) ahead++;
       if (v.checkAt !== null && v.checkTrip === v.trip && now > v.checkAt) {
@@ -1064,7 +1114,14 @@ class Fleet {
       v.checkAt = now; v.checkS = v.drawnS; v.checkTrip = v.trip;
     });
     return { vehicles: this.list.length, maxOffShapeM: maxOff, aheadOfLatestUpdate: ahead, behindPreviousDrawn: behind,
-      fasterThanBound: fast };
+      fasterThanBound: fast, offPath: offPathN, offPathNotAtFeed: offFeed };
+  }
+
+  // Vehicles drawn where reported, off every known path.
+  offPathCount() {
+    let n = 0;
+    for (const v of this.list) if (v.free) n++;
+    return n;
   }
 
   snapshot() {
@@ -1849,6 +1906,8 @@ function setStatus(r) {
   const warn = [];
   if (D && D.trouble['trip-updates']) warn.push('Trip updates not read: delays and detours may be out of date');
   if (D && D.trouble.alerts) warn.push('Alerts not read');
+  const off = window.__viewer.state && window.__viewer.state.fleet ? window.__viewer.state.fleet.offPathCount() : 0;
+  if (off) warn.push(`${off} vehicle${off === 1 ? '' : 's'} drawn where reported: ${off === 1 ? 'its path is' : 'their paths are'} not known`);
   if (warn.length) {
     const w = document.createElement('span');
     w.className = 'warn';

@@ -1216,7 +1216,7 @@ DETOUR_DRIVE = """async ([events, speed, stepMs, withDetours, vehicle, trip, sha
   }
   const street = makeShape(shapePts);
   const f = new Fleet(st.schedule, speed, withDetours ? st.disruptions : null);
-  const out = { atUpdate: 0, between: 0, samples: 0, onTrip: 0, ahead: 0, behind: 0, fast: 0, offShape: 0, jumps: [] };
+  const out = { atUpdate: 0, between: 0, samples: 0, onTrip: 0, ahead: 0, behind: 0, fast: 0, offShape: 0, offPath: 0, jumps: [] };
   const pos = () => { const i = f.list.findIndex((v) => v.id === vehicle); return i < 0 ? null
     : { trip: f.list[i].trip.id, lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], vp: f.list[i].vp }; };
   let k = 0, last = null;
@@ -1237,6 +1237,7 @@ DETOUR_DRIVE = """async ([events, speed, stepMs, withDetours, vehicle, trip, sha
     const c = f.check(now);
     out.ahead += c.aheadOfLatestUpdate; out.behind += c.behindPreviousDrawn; out.fast += c.fasterThanBound;
     out.offShape = Math.max(out.offShape, c.maxOffShapeM);
+    out.offPath = Math.max(out.offPath, c.offPath);
     const at = pos();
     if (at && at.trip === trip) {
       out.onTrip++;
@@ -1279,7 +1280,11 @@ def test_a_detoured_bus_is_drawn_where_the_feed_puts_it(base, browser, speed, ev
         print(f"\n{speed}x: drawn against feed position at updates {before['atUpdate']:.1f} m before, "
               f"{after['atUpdate']:.2f} m after; from the detour street between updates {before['between']:.1f} m "
               f"before, {after['between']:.2f} m after; {after['samples']} samples")
-        assert before["atUpdate"] > 300, "the scheduled shape should be far from the detour"
+        # Without the detour's shape the bus is off every path the viewer knows. It used to be projected onto its
+        # scheduled shape, about 400 m from where the feed puts it; it is drawn where reported instead.
+        # Within 15 m of its route, as where the detour turns off, it stays on its route, so never more than 15 m out.
+        assert before["offPath"] == 1 and before["atUpdate"] < 15 and before["between"] < 1.5, before
+        assert after["offPath"] == 0
         assert after["onTrip"] > 100
         assert after["atUpdate"] < 1.5 and after["between"] < 1.5
         assert after["jumps"] == [], after["jumps"][:5]
@@ -2050,7 +2055,8 @@ def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
         before = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, False, "route/bus-7/weekday/3",
                                                 "route/bus-7/weekday/0/100000", street, None])
         print(f"\nWest 5th Avenue at 60x: drawn against feed {before['atUpdate']:.1f} m before, {after['atUpdate']:.2f} m after")
-        assert before["atUpdate"] > 50
+        assert before["offPath"] >= 1 and before["atUpdate"] < 15, before   # drawn where reported, not on its route
+        assert after["offPath"] == 0
         assert after["onTrip"] > 100 and after["atUpdate"] < 1.5 and after["between"] < 1.5 and after["jumps"] == []
         assert after["ahead"] == 0 and after["behind"] == 0 and after["fast"] == 0, after
         p.clean(base)
@@ -2375,5 +2381,61 @@ def test_coming_back_retries_a_failed_step(base, browser):
         p.js("window.__hidden = true; document.dispatchEvent(new Event('visibilitychange'))")
         p.js("window.__hidden = false; document.dispatchEvent(new Event('visibilitychange'))")
         p.wait("window.__viewer.running")
+    finally:
+        p.close()
+
+
+# A detoured bus whose detour has not been read (specs/screens/map-viewer.md#vehicles, off every known path).
+OFF_PATH_SAMPLE = """(id) => { const st = window.__viewer.state, f = st.fleet; f.interpolate(performance.now());
+  const i = f.list.findIndex((v) => v.id === id); if (i < 0) return null; const v = f.list[i];
+  return { lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], free: Boolean(v.free),
+           scheduled: v.shape === st.schedule.shapes.get(v.trip.shape),
+           status: document.getElementById('status').textContent, check: f.check(performance.now()) }; }"""
+
+
+@pytest.mark.parametrize("how", ["refused", "stalled"])
+def test_a_detoured_bus_is_never_drawn_off_its_detour_when_trip_updates_are_missing(base, browser, how):
+    """The trip updates read that carries the detour's shape fails or stalls past its limit: the bus is drawn where
+    the feed reports it, on its detour, never projected onto its regular route, and the status line says so. Once
+    the trip updates are read, it is back on its detour's shape."""
+    detour = modified_shape(base, DETOUR_MOMENT)
+    p = Loading(browser, base, "/?at=2026-12-17T10:01:00Z&speed=20", limits={"poll": 1500} if how == "stalled" else None)
+    held = []
+    p.page.route("**/gtfs-rt/trip-updates*", (lambda route: route.fulfill(status=503, body="{}"))
+                 if how == "refused" else (lambda route: held.append(route)))
+    try:
+        p.wait("window.__viewer.updates >= 3", timeout=120000)
+        samples = []
+        for _ in range(24):
+            p.page.wait_for_timeout(500)
+            s = p.js(f"({OFF_PATH_SAMPLE})('{DETOUR_BUS}')")
+            if s:
+                samples.append(s)
+                assert distance_to_line(detour, s["lon"], s["lat"]) < 1, s   # never off its detour
+                assert s["check"]["offPathNotAtFeed"] == 0 and s["check"]["maxOffShapeM"] < 0.5, s["check"]
+        free = [s for s in samples if s["free"]]
+        assert free, "the bus never left its route in the samples"
+        assert all("Trip updates not read" in s["status"] for s in free)
+        assert all("1 vehicle drawn where reported: its path is not known" in s["status"] for s in free)
+        # The trip updates come back: the bus is on its detour's shape again, and the line clears.
+        p.page.unroute("**/gtfs-rt/trip-updates*")
+        p.wait(f"(() => {{ const v = window.__viewer.state.fleet.byId.get('{DETOUR_BUS}'); return v && !v.free; }})()",
+               timeout=30000)
+        p.page.wait_for_timeout(1500)
+        s = p.js(f"({OFF_PATH_SAMPLE})('{DETOUR_BUS}')")
+        assert not s["free"] and not s["scheduled"] and distance_to_line(detour, s["lon"], s["lat"]) < 1, s
+        assert "drawn where reported" not in s["status"] and "Trip updates not read" not in s["status"]
+        assert s["check"]["offPath"] == 0
+    finally:
+        p.close()
+
+
+def test_no_vehicle_is_off_its_path_when_the_feeds_are_read(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.updates(4)
+        check = p.js("window.__viewer.state.fleet.check(performance.now())")
+        assert check["offPath"] == 0 and check["vehicles"] > 0, check
+        p.clean(base)
     finally:
         p.close()
