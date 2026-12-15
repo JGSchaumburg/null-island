@@ -4,7 +4,7 @@
     null-island gtfs [--root DIR] [--out FILE]
     null-island serve [--root DIR] [--host HOST] [--port PORT]
     null-island viewer-assets [--root DIR]
-    null-island streets [--root DIR] [--route ROUTE]
+    null-island streets [--root DIR] [--route ROUTE] [--depot DEPOT]
     null-island traffic --route ROUTE --period PERIOD [--date YYYY-MM-DD] [--profile PROFILE] [--root DIR]
 
 `validate` checks the world against every rule in specs/world/validation.md. It prints one line per
@@ -23,7 +23,9 @@ there with the right hash are kept. Exits 1 if any file could not be fetched or 
 
 `streets` prints the counts of the street model of specs/world/streets.md: roads, intersections, segments and
 the segments each bus route runs on. With --route (such as bus-7) it prints that route's segments and the
-intersections it crosses, in order, in each direction, with metres along the shape.
+intersections it crosses, in order, in each direction, with metres along the shape. With --depot (such as
+waypoint-garage) it prints each pull-out and pull-in of that bus depot (specs/behaviors/non-revenue.md#the-vehicle-day):
+its gate and stop, its length, its planned time in each service and period, and its segments and intersections.
 
 `traffic` prints, for a bus route and a period on a service date, each segment's speed and each mid-trip
 intersection's wait in force, in order along the route in each direction, each with the record that decided it
@@ -138,6 +140,10 @@ def cmd_streets(args):
               f"{path.length:.0f} m")
     for sid, why in st.unmatched.items():
         print(f"  {sid}: not matched: {why}")
+    if args.depot:
+        bad = print_depot(w, st, args.depot)
+        if bad:
+            return bad
     if args.route:
         shapes = [s for s in st.patterns if s.startswith(f"route/{args.route}/")]
         if not shapes:
@@ -151,6 +157,52 @@ def cmd_streets(args):
             for at, _, text in sorted(events):
                 print(f"  {at:8.1f} m  {text}")
     return 1 if st.unmatched else 0
+
+
+def _count(n, noun):
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def print_depot(w, st, slug):
+    """Print a bus depot's deadheads. Returns 0, or 2 when it is not a bus depot."""
+    from . import deadheads, traffic
+
+    if validate.run(w):
+        print("null-island: the world has problems (run null-island validate)", file=sys.stderr)
+        return 1
+    d = deadheads.build(w, tr=traffic.Traffic(w, st))
+    depot = f"depot/{slug}"
+    if depot not in d.gates:
+        print(f"null-island: no bus depot {slug!r}", file=sys.stderr)
+        return 2
+    names = {f"stop/{r['id']}": r["name"] for r in w.records("stops")}
+    services = [s["id"] for s in d.traffic.services]
+    periods = [p for _, _, p in d.periods]
+    out_s, in_s = d.longest(depot)
+    print(f"{depot}: {_count(len(d.gates[depot]), 'gate')}, {_count(len(d.terminals.get(depot, ())), 'terminal')}; "
+          f"longest pull-out {out_s} s, longest pull-in {in_s} s")
+    for stop in d.terminals.get(depot, ()):
+        for dh in (d.pull_out(depot, stop), d.pull_in(depot, stop)):
+            if dh is None:
+                print(f"  {stop} {names.get(stop, '')}: no road joins it to the depot")
+                continue
+            times = {(s, p): d.running_time(dh, s, p) for s in services for p in periods}
+            if len(set(times.values())) == 1:
+                when = f"{next(iter(times.values()))} s in every service and period"
+            else:
+                when = "; ".join(f"{s} {p} {t} s" for (s, p), t in times.items())
+            ends = f"{dh.gate} to {stop}" if dh.kind == "pull-out" else f"{stop} to {dh.gate}"
+            print(f"{dh.kind} {ends} ({names.get(stop, '')}): {dh.length:.0f} m, {when}; "
+                  f"{_count(len(dh.path.runs), 'segment')}, {_count(len(dh.path.mid_trip()), 'intersection')} "
+                  f"mid-path; "
+                  f"joins the streets {dh.start.offset:.1f} m from {dh.start.ident} and leaves them "
+                  f"{dh.end.offset:.1f} m from {dh.end.ident}")
+            events = [(r.start_m, 1, f"segment {r.segment}{'' if r.forward else ' (against its coordinates)'}")
+                      for r in dh.path.runs] + [(c.at_m, 0, f"intersection {c.intersection}")
+                                                for c in dh.path.crossings]
+            for at, _, text in sorted(events):
+                print(f"  {at:8.1f} m  {text}")
+    return 0
 
 
 def _share(f):
@@ -265,6 +317,7 @@ def main(argv=None):
     t = sub.add_parser("streets", help="print the street model of specs/world/streets.md")
     t.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
     t.add_argument("--route", help="also print this bus route's segments and intersections, such as bus-7")
+    t.add_argument("--depot", help="also print this bus depot's pull-outs and pull-ins, such as waypoint-garage")
     t.set_defaults(func=cmd_streets)
     f = sub.add_parser("traffic", help="print the speed and wait in force along a bus route, with the deciding records")
     f.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
