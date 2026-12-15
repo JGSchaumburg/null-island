@@ -2,7 +2,7 @@
 
 ## Rule
 
-`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and its parking, the university and the depots. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
+`world/map.geojson` holds everything on the map that is not the transit network: land, water, districts, parks, roads, the rail bridge, named places, buildings, the stadium and its parking, the university, the depots and the airport. Each feature is tagged the way OpenStreetMap tags the same thing, plus `id` and `name`. It stays GeoJSON in the canonical form of [format.md](format.md#canonical-geojson-form). The transit network is in gitsheets records and its alignments in `world/alignments.geojson` ([transit-network.md](transit-network.md)).
 
 The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/sketch-map.png).
 
@@ -18,26 +18,31 @@ The rendered seed map is at [`docs/images/sketch-map.png`](../../docs/images/ske
 |---|---|---|---|---|
 | `island` | Polygon | `place=island` | | 2 |
 | `coastline` | LineString | `natural=coastline` | | 2 |
-| `district` | Polygon | `place=suburb`, `landuse=residential` or `commercial` or `industrial` | `label_point` | 9 |
+| `district` | Polygon | `place=suburb`, `landuse=residential` or `commercial` or `industrial` | `label_point` | 10 |
 | `water` | Polygon | `natural=water`, `water=lake` or `strait` | `label_point` | 3 |
 | `park` | Polygon | `leisure=park` | | 8 |
 | `place` | Point | `place=sea` | | 1 |
 | `poi` | Point | `amenity=townhall`, `townhall:type=city` | | 1 |
-| `road` | LineString | `highway=primary`, `secondary` or `residential` | | 42 |
+| `road` | LineString | `highway=primary`, `secondary` or `residential` | | 44 |
 | `bridge` | LineString | `bridge=yes`, `layer=1`, `railway=rail`, `carries` | | 1 |
-| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape`, `building:colour`, and in a depot `amenity`, `access`, `bus`, `railway` | 28 |
-| `building-part` | Polygon | `building:part=yes`, `height` | `min_height`, `roof:shape`, `building:colour` | 71 |
+| `building` | Polygon | `building=*` and either `height` or `building:levels` | `roof:shape`, `building:colour`, in a depot `amenity`, `access`, `bus`, `railway`, and on an airport terminal `aeroway=terminal` | 28 |
+| `building-part` | Polygon | `building:part=yes`, `height` | `min_height`, `roof:shape`, `building:colour` | 116 |
 | `stadium` | Polygon | `leisure=stadium`, `capacity`, `nearest_station` | | 1 |
 | `university` | Polygon | `amenity=university`, `short_name`, `nearest_station`, `demand:students`, `demand:staff` | `demand:beds` | 1 |
 | `pitch` | Polygon | `leisure=pitch`, `sport` | | 2 |
 | `plaza` | Polygon | `highway=pedestrian`, `area=yes` | | 1 |
 | `footway` | LineString | `highway=footway` | | 9 |
-| `entrance` | Point | `entrance=main` or `yes` | `ref` | 10 |
-| `parking` | Polygon | `amenity=parking`, `parking=surface`, `access=yes`, `customers`, `permissive` or `private`, `capacity` | `ref` | 5 |
+| `entrance` | Point | `entrance=main` or `yes` | `ref` | 13 |
+| `parking` | Polygon | `amenity=parking`, `parking=surface`, `access=yes`, `customers`, `permissive` or `private`, `capacity` | `ref` | 7 |
 | `depot` | Polygon | `depot=bus` with `landuse=industrial` and `industrial=depot`, or `depot=train` or `subway` with `landuse=railway`, and `capacity` | | 4 |
 | `parking-space` | Polygon | `amenity=parking_space`, `access=private` | | 96 |
 | `gate` | Point | `barrier=gate`, `access=private` | | 3 |
 | `track` | LineString | `railway=rail` or `subway`, `service=yard` | `joins`, `tunnel=yes` with `layer=-1` | 28 |
+| `aerodrome` | Polygon | `aeroway=aerodrome`, `iata`, `demand:passengers_year`, `demand:passengers_day` | `aerodrome:type`, `nearest_station` | 1 |
+| `runway` | LineString | `aeroway=runway`, `ref`, `surface`, `width` | | 1 |
+| `taxiway` | LineString | `aeroway=taxiway`, `width` | `ref`, `surface` | 6 |
+| `apron` | Polygon | `aeroway=apron` | `surface` | 1 |
+| `boarding-gate` | Point | `aeroway=gate`, `ref` | | 16 |
 
 Every feature also has `id` and `name`. Tags not in this table are not allowed until this spec lists them.
 
@@ -48,17 +53,20 @@ Every feature also has `id` and `name`. Tags not in this table are not allowed u
 | `id` | every feature | Copy of the feature id ([format.md](format.md#ids)). |
 | `label_point` | `district`, `water` | `[lon, lat]` where a map should put the label, when the centroid is a poor spot. |
 | `carries` | `bridge` | The id of the alignment the bridge carries, such as `line/rail-r2` ([transit-network.md](transit-network.md#alignments)). |
-| `nearest_station` | `stadium`, `university` | The world id of the station nearest the venue's main entrances, the station it faces, such as `station/easting`. Event-day and term-time modelling read it to know where the crowd boards. |
+| `nearest_station` | `stadium`, `university`, `aerodrome` | The world id of the station nearest the venue's main entrances, the station it faces, such as `station/easting`. Event-day and term-time modelling read it to know where the crowd boards. An airport names it once a station serves it ([M11](validation.md#map)). |
 | `demand:students` | `university` | Students enrolled, a whole number. Later demand modelling reads it. |
 | `demand:staff` | `university` | Staff, academic and other, a whole number. |
 | `demand:beds` | `university` | Beds in the residence halls, a whole number. Students who live on campus make no trip to reach it. |
 | `joins` | `track` | The id of the alignment a depot's lead joins, such as `line/rail-r1` ([depots](#depots)). A track with `joins` is a lead. |
+| `demand:passengers_year` | `aerodrome` | Passengers through the airport in a year, arriving and departing, a whole number. |
+| `demand:passengers_day` | `aerodrome` | Passengers through the airport on an average day, a whole number. Later demand modelling reads it. |
 
-The `demand:` keys are this map's own namespace, not OpenStreetMap's: OSM has no agreed key for a university's enrolment. An OSM export drops `id`, `label_point`, `carries`, `nearest_station`, `joins` and every `demand:` key.
+The `demand:` keys are this map's own namespace, not OpenStreetMap's: OSM has no agreed key for a university's enrolment or an airport's passengers. An OSM export drops `id`, `label_point`, `carries`, `nearest_station`, `joins` and every `demand:` key.
 
 ### Rules per kind
 
 - **Islands.** The land is the union of all `island` polygons minus every `water=lake` polygon. Every island has a `coastline` feature whose coordinates are the island's exterior ring, counterclockwise, so land is on the left as in OSM.
+- **Changing the coastline.** Land is added or taken away by changing an island's exterior ring, and its `coastline` changes with it in the same commit, to the same coordinates ([M2](validation.md#map)). The changed stretch is replaced in place: the ring keeps its first point and every point outside the stretch, so the diff shows only the shore that moved. The districts still tile the land ([M3](validation.md#map)): new land becomes a district of its own, or part of one beside it, and an old district's outline does not change unless its land does. A strait and a sea's label stay off land and every `label_point` stays inside its own feature ([M20](validation.md#map)). Every coordinate stays inside the world's bounds ([F6](validation.md#form)).
 - **Districts** tile each island: they do not overlap, and together with the lakes they cover the island. Each district lies within one island.
 - **Water.** Lakes lie inside an island. Straits and the sea lie outside all islands.
 - **Roads** lie on land. A road is one named way from end to end. The roads on one island form one network ([T8](validation.md#streets)): the five roads out of downtown join the grid to the ring ([streets](streets.md#roads-out-of-downtown)), written by [`tools/world/roads.py`](../../tools/world/roads.py). A street with two named halves is two features. Two roads never share more than a point ([T1](validation.md#streets)), so a stretch of street is one feature with one class. The build derives segments and intersections from roads ([streets](streets.md)).
@@ -69,7 +77,7 @@ The `demand:` keys are this map's own namespace, not OpenStreetMap's: OSM has no
 
 ### Venue sites
 
-A venue is a place that draws a crowd to one spot: a stadium or a university. Its **site** is one polygon, a `stadium` or a `university` feature, that holds the venue's ground. A site names the station its main entrances face as `nearest_station` ([M11](validation.md#map)). It touches no road and no rail or bus alignment ([M9](validation.md#map)), so closing a street beside it is a choice an event makes, not something the map has already done. Every feature whose slug is the site's slug, or begins with it and a hyphen, belongs to the venue and lies inside the site: its buildings, parts, greens, pitch, plaza, footways and entrances ([M13](validation.md#map)). That shared prefix is also how the venue's script finds its own features to replace them.
+A venue is a place that draws a crowd to one spot: a stadium, a university or an airport. Its **site** is one polygon, a `stadium`, `university` or `aerodrome` feature, that holds the venue's ground. A site names the station its main entrances face as `nearest_station` ([M11](validation.md#map)). It touches no road and no rail or bus alignment ([M9](validation.md#map)), so closing a street beside it is a choice an event makes, not something the map has already done. Every feature whose slug is the site's slug, or begins with it and a hyphen, belongs to the venue and lies inside the site: its buildings, parts, greens, pitch, plaza, footways, entrances, runways, taxiways, aprons and gates ([M13](validation.md#map)). That shared prefix is also how the venue's script finds its own features to replace them.
 
 ### Stadiums
 
@@ -95,6 +103,28 @@ A university is a campus that draws students and staff every day of term. It is 
 - **Entrances** are `entrance` points on a building's outline, `entrance=main` at the main gate, which faces `nearest_station`, and `entrance=yes` for a side gate.
 
 A university is drawn by a small committed script, like the stadium. The provisional building generator leaves alone any block with a base-map building.
+
+### Airports
+
+An airport is a venue that draws travellers every day of the year. It is drawn as OpenStreetMap draws one:
+
+- **The site** is an `aerodrome` feature, `aeroway=aerodrome`: the airfield and the terminal, up to the kerb. It carries the airport's `name`, its `iata` code (three capital letters), `aerodrome:type` (`international`), and the numbers later demand modelling reads: `demand:passengers_year` and `demand:passengers_day`. It names `nearest_station` once a station serves it, and until then it may not ([M11](validation.md#map)). The map has no heights of the ground, so no `ele`. Like any venue site it touches no road and no alignment ([M9](validation.md#map)): the kerb road, the access road and the parking lie outside it.
+- **A runway** is a `runway` feature, `aeroway=runway`: its centreline from threshold to threshold, one straight line, with its `width` in metres and its `surface`. Its `ref` is its two runway numbers, `14/32`: each is the heading an aircraft flies along the runway from that end, in tens of degrees, rounded, so the two differ by 18. The map has no magnetic variation, so the headings are true. Its paved surface, the line widened by half its width each side, lies inside an aerodrome site and overlaps no road, building, building part, parking area or other runway ([M18](validation.md#map)).
+- **Taxiways** are `taxiway` features, `aeroway=taxiway`: centrelines with their `width`, a `ref` (`A`, `A1`) and a `surface`. Each touches a runway or another taxiway. **An apron** is an `apron` feature, `aeroway=apron`: the paved area where aircraft park at the gates, with its `surface`. It touches a taxiway ([M19](validation.md#map)).
+- **A taxiway or an apron is not a street.** Only `road` features are streets ([streets](streets.md#what-a-street-is)). Both lie inside the site, which touches no road, so none of them is a segment or meets a road at an intersection, and the street model's counts do not change when one is added.
+- **The terminal** is a `building` with `aeroway=terminal` and `building=transportation`, a landmark drawn in parts: a main hall with a wave roof, two piers out onto the apron, a jet bridge at each gate, and the control tower as its tall element. An aerodrome site holds exactly one ([M9](validation.md#map)). Its `entrance=main` is on its landside face, toward the kerb.
+- **Gates** are `boarding-gate` points, `aeroway=gate`, with their `ref`, unique in the airport. Each stands at the end of its jet bridge, on the terminal's outline, and on the apron ([M19](validation.md#map)).
+- **Parking** is surface lots outside the site, as the stadium's are ([Parking](#parking)), named for the airport.
+
+An airport is drawn by a small committed script, like the stadium.
+
+Grace Hopper International Airport is the island's airport, written by [`tools/world/airport.py`](../../tools/world/airport.py). Its code is `NIL`. The code is made up for this map: it is not an assignment by IATA, and it is the airport's code here only. The name and the code are each one line at the top of the script.
+
+- **Where.** On land reclaimed off the Headway Heights shore in the north-east, beyond Headway Heights station at the outer end of the R1 Headway Line, so the line's true end can become the airport ([airport-rail-link](../../plans/airport-rail-link.md)). No 2,800 m runway fits on the island: the new land is 5.44 km², and it keeps the airport clear of the stadium, the university and Eastport. The new land is the convex hull of the old shore and a platform that runs 250 m past each end of the runway, so both approaches are over open water. It is the Airport district.
+- **The airfield.** One runway, 14/32, 2,799 m by 45 m of asphalt, at 135 degrees, 1,150 m off the old shore. A parallel taxiway, A, 180 m from it on the land side, joins it at both ends and at three points between, taxiways A1 to A5. The apron, 1,400 m by 370 m of concrete, lies between taxiway A and the terminal.
+- **The terminal.** A glass hall 660 m by 100 m and 16 m high under a white roof that rises and falls one and a half times along it, to 42 m. Two piers run 260 m out onto the apron, Pier A-0 and Pier COBOL, each with eight gates on jet bridges: A0 to A7 and C0 to C7, numbered from 0. The control tower stands at the hall's north-west end, 78 m to its cap, so City Hall's tower stays twice as tall as anything else on the island.
+- **Landside.** Nanosecond Way is the kerb along the hall's landside face. Airport Way joins it and runs 920 m to the corner of Shore Road and Northeast Boulevard in Headway Heights, continuing the boulevard. Lot A (1,310 spaces) lies east of Airport Way, Lot B (4,320 spaces) to the west, 5,630 spaces at 30 m² a space. The ground between them, straight out from Headway Heights station, is kept clear for the rail link and its station.
+- **Demand.** About 4 million passengers a year, about 11,000 a day, at 16 gates: `demand:passengers_year=4000000`, `demand:passengers_day=11000`.
 
 ### Parking
 
@@ -128,7 +158,7 @@ A depot is drawn by a small committed script, [`tools/world/depots.py`](../../to
 
 ### The seed
 
-The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station, with three surface parking lots east and south of it. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)). Three depots stand outside downtown. Waypoint Garage, the main bus garage, is on the north side of Equator Street East in Eastport, across the street from the stadium. Epsilon Outstation is a small bus shed inside the loop of Epsilon Loop Road. Bearing Yard, the rail yard, lies beside the Headway Line between the downtown grid and Farebox Lane. Antipode Yard, the subway yard, lies east of Waypoint Garage on the north side of Equator Street East, its lead in a tunnel from the end of the Cerulean Line at Easting. Five primary roads join the grid's edge to the ring: Equator Street East and West, Meridian Avenue North and South and Northeast Boulevard.
+The seed is the compact grid layout. A roughly round main island about 10 km across has a 200 m street grid downtown, 34 grid streets in all. A second, smaller island, Epsilon Isle, lies to the southwest across Epsilon Sound. The four 4th streets, 800 m out from Meridian Avenue and Equator Street, are `secondary` from end to end, the ring route 7 runs on. The other grid streets are `residential`. A ring road (Radius Road) circles City Hall at about 2.45 km and a shore road follows the coast. Zero Lake sits in the east. The seed has two buildings. Null Island City Hall is a courtyard block with a clock tower, drawn in parts, on the block southeast of the City Hall station. Its tower faces Jarvus Square across Equator Street. Nil-Nil Stadium stands on open land in Eastport, in the corner of Equator Street East and Radius Road, beside Easting station, with three surface parking lots east and south of it. The University of Origin and Destination stands at Northing, west of Meridian Avenue North, its main gate facing Northing station at the end of the Vermilion Line. Everywhere else downtown the viewer draws a provisional generated set that is not part of the world ([map-viewer.md](../screens/map-viewer.md#buildings)). Three depots stand outside downtown. Waypoint Garage, the main bus garage, is on the north side of Equator Street East in Eastport, across the street from the stadium. Epsilon Outstation is a small bus shed inside the loop of Epsilon Loop Road. Bearing Yard, the rail yard, lies beside the Headway Line between the downtown grid and Farebox Lane. Antipode Yard, the subway yard, lies east of Waypoint Garage on the north side of Equator Street East, its lead in a tunnel from the end of the Cerulean Line at Easting. Five primary roads join the grid's edge to the ring: Equator Street East and West, Meridian Avenue North and South and Northeast Boulevard. Grace Hopper International Airport stands on land reclaimed off Headway Heights in the north-east, with its runway out to sea beyond the end of the Headway Line.
 
 Grid streets are numbered out from Meridian Avenue and Equator Street, except where a street carries a name instead. A renamed street keeps its id.
 
@@ -149,6 +179,12 @@ Grid streets are numbered out from Meridian Avenue and Equator Street, except wh
 | Epsilon Outstation | `depot/epsilon-outstation` | Epsilon Isle, inside the loop of Epsilon Loop Road, west of Epsilon Landing | Route 8's bus shed, 4 bays. |
 | Bearing Yard | `depot/bearing-yard` | Beside the Headway Line, between East 8th Avenue and Farebox Lane | The rail yard, 12 trains. A bearing is a direction on a map and a part every train runs on. |
 | Antipode Yard | `depot/antipode-yard` | Eastport, north side of Equator Street East, east of Waypoint Garage | The subway yard, 28 trains. The antipode of 0, 0 is the point on the far side of the Earth, at longitude 180: where the subway's trains go when they are out of sight. |
+| Grace Hopper International Airport (NIL) | `aerodrome/headway-airport` | On reclaimed land off Headway Heights, beyond the end of the Headway Line | The island's airport, about 4 million passengers a year. Named in honor of Grace Hopper, who wrote A-0, one of the first compilers, and helped to make COBOL. |
+| Airport | `district/airport` | The reclaimed land in the north-east | The district the airport stands in. |
+| Airport Way | `road/airport-way` | From Shore Road at Northeast Boulevard to the terminal | The airport's access road. |
+| Nanosecond Way | `road/nanosecond-way` | Along the terminal's landside face | The kerb. Grace Hopper handed out lengths of wire, about 30 cm, to show how far light goes in a nanosecond. The kerb is a short road. |
+| Pier A-0 | `building-part/headway-airport-terminal-pier-a0` | The terminal's north-west pier, gates A0 to A7 | Named for A-0, her first compiler. Its gates count from 0, as a computer counts. |
+| Pier COBOL | `building-part/headway-airport-terminal-pier-cobol` | The terminal's south-east pier, gates C0 to C7 | Named for COBOL, the language she helped to make. |
 
 No stop, station, line, route or headsign takes its name from these.
 
@@ -160,6 +196,6 @@ No stop, station, line, route or headsign takes its name from these.
 
 ## Open questions
 
-1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable. Null Island City Hall is drawn by a small committed script, [`tools/world/city_hall.py`](../../tools/world/city_hall.py), Nil-Nil Stadium by [`tools/world/stadium.py`](../../tools/world/stadium.py) and the University of Origin and Destination by [`tools/world/university.py`](../../tools/world/university.py), each with its output committed in `world/map.geojson`; that answers it for landmarks, not for the rest of downtown. The viewer's provisional buildings are a stopgap, not an answer to this question.
+1. How buildings get into the base map: drawn by hand, or produced by a committed generator whose output is committed as source. Either way they must be reviewable and stable. Null Island City Hall is drawn by a small committed script, [`tools/world/city_hall.py`](../../tools/world/city_hall.py), Nil-Nil Stadium by [`tools/world/stadium.py`](../../tools/world/stadium.py), the University of Origin and Destination by [`tools/world/university.py`](../../tools/world/university.py) and Grace Hopper International Airport by [`tools/world/airport.py`](../../tools/world/airport.py), each with its output committed in `world/map.geojson`; that answers it for landmarks, not for the rest of downtown. The viewer's provisional buildings are a stopgap, not an answer to this question.
 2. Whether roads need more OSM detail (`oneway`, `lanes`, `maxspeed`, junction nodes shared between ways) before an OSM export is useful to routers. The [street model](streets.md) derives every junction's place, so shared nodes could be added from it.
 3. Whether districts should use `place=neighbourhood` for the downtown blocks and `place=suburb` only for outer districts.

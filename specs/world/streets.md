@@ -88,18 +88,18 @@ The roads on one island form one network: from any of them a bus can reach any o
 
 ### The streets today
 
-After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), and the roads out of downtown of 2026-12-14:
+After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), the roads out of downtown of 2026-12-14, and the airport's two roads:
 
 | Thing | Downtown grid | Outside the grid | Total |
 |---|---|---|---|
-| Road features | 34 grid streets: 30 `residential` and the four 4th streets, `secondary` end to end | 8: 7 `primary`, and Epsilon Loop Road, `secondary` | 42 |
-| Intersections | 284 of grid streets alone: 225 four-way, 56 where a street ends on the edge, 3 corners. And 5 on the edge where a road out of downtown joins: 4 four-way and the north-east corner | 10, all where a road meets Radius Road or Shore Road | 299 |
-| Segments | 544 blocks of about 200 m | 21, from 173 m to about 6.2 km, five of them the roads out of downtown | 565 |
+| Road features | 34 grid streets: 30 `residential` and the four 4th streets, `secondary` end to end | 10: 8 `primary`, and Epsilon Loop Road and Nanosecond Way, `secondary` | 44 |
+| Intersections | 284 of grid streets alone: 225 four-way, 56 where a street ends on the edge, 3 corners. And 5 on the edge where a road out of downtown joins: 4 four-way and the north-east corner | 11: 10 where a road meets Radius Road or Shore Road, and Airport Way at Nanosecond Way | 300 |
+| Segments | 544 blocks of about 200 m | 24, from 173 m to about 6.2 km, five of them the roads out of downtown and three the airport's | 568 |
 | Segments with a scheduled bus on them | 75: 32 of route 7 and 43 of routes 9, 10 and 11 | 16 | 91 |
 | Segments with two or more bus routes | 8: six blocks of South 4th Street (routes 7 and 11), West 8th Avenue from Equator Street to the first street north (9 and 11), East 2nd Avenue from South 4th to South 5th Street (10 and 11) | 4 | 12 |
 | Segments on a detour path | 22, 15 of them with no scheduled bus | none | 22 |
 
-The intersections by class: 220 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), 10 of two `primary` roads, and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the grid. Of the 565 segments, 20 are `primary`, 65 `secondary` and 480 `residential`.
+The intersections by class: 220 of two `residential` streets, 60 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the ring's corners), 9 of two `primary` roads, 1 of three `primary` roads (Shore Road, Northeast Boulevard and Airport Way), 1 of a `primary` and a `secondary` road (Airport Way at Nanosecond Way), and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the grid. Of the 568 segments, 21 are `primary`, 67 `secondary` and 480 `residential`.
 
 | Route | Length | Segments | Intersections crossed mid-trip | Stops at an intersection |
 |---|---|---|---|---|
@@ -113,7 +113,9 @@ Every other bus route runs on 1 to 5 segments and crosses 0 to 5 intersections. 
 
 The stadium and the depots changed none of this, Antipode Yard included: its lead runs in a tunnel and its tracks are not streets. Its site, plaza and gates are not streets ([M9](validation.md#map) keeps the site and the plaza off every road), and its corner of Equator Street East and Radius Road is the intersection `equator-street-east--radius-road`. A depot's gate is not an intersection and its yard is not a street ([depots](base-map.md#depots)): a bus deadhead joins the streets at the point on its road nearest the gate.
 
-The university changed none of it either. Its site keeps off every road ([M9](validation.md#map)), and its footways are not streets ([M12](validation.md#map)): none is a segment, none meets a road at an intersection, and the counts above hold.
+The university changed none of it either. Its site keeps off every road ([M9](validation.md#map)), and its footways are not streets ([M12](validation.md#map)): none is a segment, none meets a road at an intersection, and it added nothing to the counts.
+
+The airport added two roads. Airport Way runs 916 m from the corner of Shore Road and Northeast Boulevard, continuing the boulevard, to Nanosecond Way, the kerb in front of the terminal, which it meets 85 m south-east of the kerb's middle. That corner was `northeast-boulevard--shore-road` and is now `airport-way--northeast-boulevard--shore-road`, so the three segments that meet there take new ids: Shore Road's two, which route 5 runs on, are `shore-road/equator-street-east/airport-way--northeast-boulevard` and `shore-road/airport-way--northeast-boulevard/meridian-avenue-north`, and Northeast Boulevard's, which route 6 runs on, is `northeast-boulevard/radius-road/airport-way--shore-road`. Their lengths do not change, and no record named the old ids. The new segments are Airport Way's one and Nanosecond Way's two, of 246 m and 416 m. No bus runs on them yet ([airport-buses](../../plans/airport-buses.md)). The airport's runway, taxiways and apron are not streets: they lie inside its site, which touches no road ([M9](validation.md#map), [M19](validation.md#map)).
 
 ## Principles
 

@@ -215,12 +215,33 @@ def rendered(p, layer, prop="id"):
 
 def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
     """Move the camera and wait until the map has drawn and placed its labels there."""
-    p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
+    # A map that never goes idle there fails here, after 60 s, with what it was still doing, rather than holding the
+    # whole run until CI stops it.
+    idle = p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
         const map = window.__viewer.state.map;
-        map.once('idle', () => done());
+        let frames = 0;
+        const count = () => { frames++; };
+        map.on('render', count);
+        const timer = setTimeout(async () => {
+            map.off('render', count);
+            const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
+            // Which layer keeps it drawing: hide each in turn and see whether the map then settles.
+            const settles = () => new Promise((ok) => { const t = setTimeout(() => ok(false), 4000); map.once('idle', () => { clearTimeout(t); ok(true); }); map.triggerRepaint(); });
+            const culprits = [];
+            for (const l of map.getStyle().layers) {
+                if (l.type === 'background' || map.getLayoutProperty(l.id, 'visibility') === 'none') continue;
+                map.setLayoutProperty(l.id, 'visibility', 'none');
+                if (await settles()) culprits.push(l.id);
+                map.setLayoutProperty(l.id, 'visibility', 'visible');
+                if (culprits.length >= 3) break;
+            }
+            done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources, culprits });
+        }, 60000);
+        map.once('idle', () => { clearTimeout(timer); map.off('render', count); done(true); });
         map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
         map.triggerRepaint();
     })""", [at[0], at[1], zoom, pitch, bearing])
+    assert idle is True, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}: {idle}"
     p.page.wait_for_timeout(400)
 
 
@@ -433,10 +454,13 @@ def test_parking_is_drawn_by_its_tags_with_stall_rows_close_in(base, browser):
     try:
         p.updates(1)
         jump(p, 15.6, at=LOTS_AT)
+        # The stadium's lots are on screen here; the airport's are drawn below, at their own centres.
+        stadium = [f for f in parking if f["id"].startswith("parking/eastport-lot-")]
+        doors = [e for e in lot_entrances(world) if e.startswith("entrance/eastport-lot-")]
         # Waypoint Garage's apron, across Equator Street East from the lots, takes the same fill.
-        assert rendered(p, "parking") == sorted([f["id"] for f in parking] + ["parking/waypoint-garage-apron"])
-        assert rendered(p, "label-parking", "label") == sorted(f["properties"].get("ref") or f["properties"]["name"] for f in parking)
-        assert rendered(p, "parking-entrances") == lot_entrances(world)
+        assert rendered(p, "parking") == sorted([f["id"] for f in stadium] + ["parking/waypoint-garage-apron"])
+        assert rendered(p, "label-parking", "label") == sorted(f["properties"].get("ref") or f["properties"]["name"] for f in stadium)
+        assert rendered(p, "parking-entrances") == doors
         assert set(lot_entrances(world)).isdisjoint(rendered(p, "entrances"))
         hidden = "(id) => { const m = window.__viewer.state.map; return m.getLayer(id).isHidden(m.getZoom()); }"
         assert p.page.evaluate(hidden, "parking-rows") and p.page.evaluate(hidden, "parking-stalls"), "no rows below zoom 16"
@@ -516,6 +540,147 @@ def test_parking_changes_no_pixel_outside_the_lots_and_their_entrances(base, bro
             return [changed, outside];
         }""", [[base64.b64encode(s).decode() for s in shots], boxes])
         assert changed > 0, "parking draws something"
+        assert outside == [], outside
+    finally:
+        p.close()
+
+
+# The airport (specs/screens/map-viewer.md#map), read from the world as served, never hardcoded.
+AIRPORT_LAYERS = ["aeroway-apron", "aeroway-taxiway", "aeroway-taxiway-line", "aeroway-runway", "aeroway-runway-markings",
+                  "aeroway-runway-centreline", "aeroway-runway-numbers", "aeroway-aircraft", "aeroway-gates", "label-gate",
+                  "label-airport"]
+
+
+def airport(world):
+    """The airport site and its aeroways, by their tags."""
+    site = next(f for f in world["features"] if f["properties"].get("aeroway") == "aerodrome")
+    by = lambda tag: sorted((f for f in world["features"] if f["properties"].get("aeroway") == tag), key=lambda f: f["id"])  # noqa: E731
+    return site, by
+
+
+def centre_of(ring):
+    return (sum(c[0] for c in ring[:-1]) / (len(ring) - 1), sum(c[1] for c in ring[:-1]) / (len(ring) - 1))
+
+
+def test_the_airport_is_drawn_by_its_tags(base, browser):
+    world = served_world(base)
+    site, by = airport(world)
+    runway, = by("runway")
+    gates = by("gate")
+    assert len(gates) == 16 and len(by("taxiway")) >= 2 and by("apron"), "the airport is served whole"
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        at = centre_of(site["geometry"]["coordinates"][0])
+        jump(p, 14.6, at=at, bearing=45)
+        assert rendered(p, "aeroway-apron") == [f["id"] for f in by("apron")]
+        assert rendered(p, "aeroway-runway") == [runway["id"]]
+        assert rendered(p, "aeroway-taxiway") == [f["id"] for f in by("taxiway")]
+        assert rendered(p, "aeroway-runway-markings") == [runway["id"]]
+        assert rendered(p, "aeroway-runway-centreline") == [runway["id"]]
+        assert rendered(p, "aeroway-aircraft") != [], "a few parked aircraft"
+        hidden = "(id) => { const m = window.__viewer.state.map; return m.getLayer(id).isHidden(m.getZoom()); }"
+        assert p.page.evaluate(hidden, "aeroway-taxiway-line") and p.page.evaluate(hidden, "aeroway-gates")
+        # Each runway number at its own end, facing an aircraft landing there.
+        (a, b) = runway["geometry"]["coordinates"]
+        for end, number in ((a, "14"), (b, "32")):
+            jump(p, 16, at=end, bearing=45)
+            assert rendered(p, "aeroway-runway-numbers", "number") == [number]
+        # Close in at the north-west pier: its gates, their refs, the taxiway centrelines.
+        pier = [f for f in gates if f["properties"]["ref"].startswith("A")]
+        jump(p, 16.8, at=centre_of([g["geometry"]["coordinates"] for g in pier] + [pier[0]["geometry"]["coordinates"]]), bearing=45)
+        assert rendered(p, "aeroway-gates") == sorted(f["id"] for f in pier)
+        assert rendered(p, "label-gate", "ref") == sorted(f["properties"]["ref"] for f in pier)
+        assert rendered(p, "aeroway-taxiway-line") != []
+        jump(p, 11.5, at=at)
+        assert rendered(p, "label-airport", "name") == [], "below zoom 12 the airport takes no label"
+        # Last, as the stadium's test does, so no camera move follows with the pointer resting on the map.
+        jump(p, 14.6, at=at, bearing=45)
+        # The label names the airport and gives its code; hovering over it gives the passengers and the gates.
+        assert rendered(p, "label-airport", "name") == [site["properties"]["name"]]
+        assert rendered(p, "label-airport", "iata") == ["NIL"]
+        x, y = p.js("""(() => { const map = window.__viewer.state.map;
+            const f = map.queryRenderedFeatures({layers: ['label-airport']})[0];
+            const at = map.project(f.geometry.coordinates); return [at.x, at.y]; })()""")
+        # A loaded machine can draw the hover late: move again until the card shows, for up to 10 s.
+        for _ in range(20):
+            p.page.mouse.move(x + 1, y)
+            p.page.mouse.move(x, y)
+            p.page.wait_for_timeout(500)
+            if p.js("!document.getElementById('details').hidden"):
+                break
+        card = p.js("document.getElementById('details-body').innerText")
+        assert site["properties"]["name"] in card and "Airport, code NIL" in card
+        assert "About 4,000,000 passengers a year, 11,000 a day" in card and "16 gates" in card
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_airport_lies_under_the_parking_roads_vehicles_and_buildings(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        at = p.js("window.__viewer.state.map.getStyle().layers.map((l) => l.id)").index
+        assert at("district") < at("aeroway-apron") < at("aeroway-taxiway") < at("aeroway-taxiway-line") < at("aeroway-runway")
+        assert at("aeroway-runway") < at("aeroway-runway-markings") < at("aeroway-runway-centreline") < at("aeroway-runway-numbers")
+        assert at("aeroway-runway-numbers") < at("parking") < at("road-casing") < at("route-bus") < at("buildings")
+        assert at("buildings-world") < at("aeroway-gates") < at("label-road") < at("label-gate")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_airport_changes_no_pixel_outside_its_site(base, browser):
+    """Drawing the airport moves nothing else: hiding its layers changes only pixels inside its site."""
+    world = served_world(base)
+    site, _ = airport(world)
+    ring = site["geometry"]["coordinates"][0]
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}", width=900, height=700)
+    try:
+        p.updates(1)
+        jump(p, 14.2, at=centre_of(ring))
+        p.js("document.getElementById('panel').style.visibility = 'hidden'")
+        p.page.wait_for_timeout(300)
+        shots = [p.page.screenshot()]
+        p.page.evaluate("""(layers) => new Promise((done) => {
+            const map = window.__viewer.state.map;
+            map.once('idle', () => done());
+            for (const id of layers) map.setLayoutProperty(id, 'visibility', 'none');
+        })""", AIRPORT_LAYERS)
+        p.page.wait_for_timeout(400)
+        shots.append(p.page.screenshot())
+        pts = p.page.evaluate("(ring) => ring.map((c) => { const q = window.__viewer.state.map.project(c); return [q.x, q.y]; })", ring)
+        changed, outside = p.page.evaluate("""async ([pngs, poly]) => {
+            const load = async (b64) => {
+                const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+                const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height);
+            };
+            // Inside the site's outline on screen, or within 3 pixels of it (antialiasing at its edge).
+            const near = (px, py) => {
+                let c = false;
+                for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+                    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) c = !c;
+                    const dx = xj - xi, dy = yj - yi, l2 = dx * dx + dy * dy || 1;
+                    const t = Math.max(0, Math.min(1, ((px - xi) * dx + (py - yi) * dy) / l2));
+                    if (Math.hypot(xi + t * dx - px, yi + t * dy - py) <= 3) return true;
+                }
+                return c;
+            };
+            const [x, y] = [await load(pngs[0]), await load(pngs[1])];
+            let changed = 0; const outside = [];
+            for (let i = 0; i < x.data.length; i += 4) {
+                const d = Math.abs(x.data[i] - y.data[i]) + Math.abs(x.data[i + 1] - y.data[i + 1]) + Math.abs(x.data[i + 2] - y.data[i + 2]);
+                if (d < 6) continue;
+                changed++;
+                const px = (i / 4) % x.width, py = Math.floor(i / 4 / x.width);
+                if (!near(px, py) && outside.length < 10) outside.push([px, py]);
+            }
+            return [changed, outside];
+        }""", [[base64.b64encode(s).decode() for s in shots], pts])
+        assert changed > 0, "the airport draws something"
         assert outside == [], outside
     finally:
         p.close()
