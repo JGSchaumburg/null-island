@@ -108,6 +108,34 @@ def pytest_addoption(parser):
     parser.addoption("--viewer", action="store_true",
                      help="also run the headless browser check of the map viewer (needs the browser extra, "
                           "Playwright's Chromium and null-island viewer-assets)")
+    parser.addoption("--viewer-part", default=None, metavar="K/N",
+                     help="run only part K of N of the map viewer tests, every Nth in collection order from the Kth, "
+                          "as CI's parallel viewer jobs do (specs/architecture.md, check 9)")
+
+
+VIEWER_TESTS = "test_viewer_browser.py"
+
+
+def viewer_part(option):
+    """(k, n) from 'K/N', with 1 <= K <= N."""
+    k, sep, n = (option or "").partition("/")
+    if not (sep and k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
+        raise pytest.UsageError(f"--viewer-part wants K/N with 1 <= K <= N, not {option!r}")
+    return int(k), int(n)
+
+
+def pytest_collection_modifyitems(config, items):
+    # The viewer tests in collection order, dealt out in turn: neighbours, which test the same feature and take
+    # about the same time, go to different parts, so the parts stay even as tests are added.
+    option = config.getoption("--viewer-part")
+    if option is None:
+        return
+    k, n = viewer_part(option)
+    viewer = [item for item in items if item.path.name == VIEWER_TESTS]
+    drop = {id(item) for i, item in enumerate(viewer) if i % n != k - 1}
+    if drop:
+        config.hook.pytest_deselected(items=[item for item in items if id(item) in drop])
+        items[:] = [item for item in items if id(item) not in drop]
 
 
 @pytest.fixture

@@ -6,6 +6,8 @@ import io
 import json
 import re
 import shutil
+import subprocess
+import sys
 
 import pytest
 from starlette.testclient import TestClient
@@ -264,3 +266,41 @@ def test_the_service_serves_only_vendor_files_that_match(w, monkeypatch):
     assert c.get("/viewer/vendor/bad.js").status_code == 404
     assert c.app.app.state.service.viewer.missing == ["bad.js"]
     assert c.get("/").status_code == 200
+
+
+# -- the browser check's parallel parts (specs/architecture.md, check 9)
+
+def collected(*args):
+    """The test ids pytest collects from the browser check with these options, without running any."""
+    out = subprocess.run([sys.executable, "-m", "pytest", "tests/test_viewer_browser.py", "--viewer", "--collect-only",
+                          "-q", "-p", "no:cacheprovider", *args], cwd=REPO, capture_output=True, text=True, check=True)
+    return [line for line in out.stdout.splitlines() if "::" in line]
+
+
+def ci_viewer_parts():
+    """N, and the parts the viewer job's matrix lists, from the workflow."""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+    job = ci.split("\n  viewer:\n", 1)[1].split("\n\n", 1)[0]
+    parts = [int(x) for x in re.search(r"part: \[([\d, ]+)\]", job).group(1).split(",")]
+    n = int(re.search(r"--viewer-part \"\$\{\{ matrix\.part \}\}/(\d+)\"", job).group(1))
+    return n, parts, ci
+
+
+def test_the_viewer_parts_run_every_browser_test_once():
+    n, parts, ci = ci_viewer_parts()
+    assert parts == list(range(1, n + 1)) and n >= 2
+    every = collected()
+    shares = [collected(f"--viewer-part={k}/{n}") for k in parts]
+    assert sorted(t for share in shares for t in share) == sorted(every) and len(every) > 50
+    assert max(map(len, shares)) - min(map(len, shares)) <= 1
+    # Publish waits for the viewer job, so for every one of its parts; each part prints its slowest tests.
+    publish = ci.split("\n  publish:\n", 1)[1]
+    assert re.search(r"needs: \[[^\]]*\bviewer\b", publish)
+    assert "--durations=15" in ci.split("\n  viewer:\n", 1)[1].split("\n\n", 1)[0]
+
+
+def test_a_viewer_part_out_of_range_is_refused():
+    for bad in ("0/3", "4/3", "2", "a/b"):
+        out = subprocess.run([sys.executable, "-m", "pytest", "tests/test_viewer_browser.py", "--viewer", "--collect-only",
+                              "-q", "-p", "no:cacheprovider", f"--viewer-part={bad}"], cwd=REPO, capture_output=True, text=True)
+        assert out.returncode != 0 and "--viewer-part wants K/N" in out.stderr + out.stdout, (bad, out)
