@@ -1,0 +1,5 @@
+first_unit = 8001
+id = "epsilon-outstation"
+report_s = 900
+serves = ["bus-8"]
+sign_off_s = 600

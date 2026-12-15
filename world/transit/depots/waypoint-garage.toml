@@ -1,0 +1,5 @@
+first_unit = 1001
+id = "waypoint-garage"
+report_s = 900
+serves = ["bus-1", "bus-2", "bus-3", "bus-4", "bus-5", "bus-6", "bus-7", "bus-9", "bus-10", "bus-11"]
+sign_off_s = 600
