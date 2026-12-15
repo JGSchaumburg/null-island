@@ -114,7 +114,7 @@ These are the **planned** times: what the vehicle day is timed from. Under a pro
 - The `vehicle-day` plan lists each factor's rule. A factor added later says in its own spec whether and how it acts on a deadhead, by this rule.
 - Under `baseline` every deadhead runs on its planned time.
 
-**Deadheads today**, planned, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line, 32 km/h on the subway and 15 km/h on a lead. Waypoint Garage reaches the downtown routes 7, 9, 10 and 11 over the roads of [decision 2](#decisions). Their rows were measured on 2026-12-14 by a shortest-path run over the street model, from the point on Equator Street East nearest the garage's west gate, the nearer by road, to the point on its road nearest the first stop of each block's first trip. Before the roads were built the design estimated 1,174 m to 4,374 m for them, with Equator Street East alone; Eichler Station is now 365 m nearer by Northeast Boulevard:
+**Deadheads today**, planned, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line, 32 km/h on the subway and 15 km/h on a lead. Waypoint Garage reaches the downtown routes 7, 9, 10 and 11 over the roads of [decision 2](#decisions). Their rows were measured on 2026-12-14 by a shortest-path run over the street model, from the point on Equator Street East nearest the garage's west gate, the nearer by road, to the point on its road nearest the first stop of each block's first trip. Before the roads were built the design estimated 1,174 m to 4,374 m for them, with Equator Street East alone; Eichler Station is now 365 m nearer by Northeast Boulevard. When the grid reached the ring the same day ([the grid to the ring](../world/streets.md#the-grid-to-the-ring)), three came nearer again by the new streets: East 4th Avenue & North 4th Street by 74 m, Zero Market Station by 143 m and Eichler Station by 33 m:
 
 | Depot | To | Path | Time |
 |---|---|---|---|
@@ -124,9 +124,9 @@ These are the **planned** times: what the vehicle day is timed from. Under a pro
 | Waypoint Garage | Headway Heights Station (route 6) | 6,416 m | 19.2 min |
 | Waypoint Garage | Westing Station (routes 2 and 3), the longest | 7,869 m | 23.6 min |
 | Waypoint Garage | Compass Row Station (route 9, 3 blocks) | 1,161 m | 3.5 min |
-| Waypoint Garage | East 4th Avenue & North 4th Street (route 7, 5 blocks) | 2,661 m | 8.0 min |
-| Waypoint Garage | Zero Market Station (routes 10 and 11, a block each) | 3,210 m | 9.6 min |
-| Waypoint Garage | Eichler Station (route 10, a block), by Northeast Boulevard and North 8th Street | 3,808 m | 11.4 min |
+| Waypoint Garage | East 4th Avenue & North 4th Street (route 7, 5 blocks) | 2,587 m | 7.8 min |
+| Waypoint Garage | Zero Market Station (routes 10 and 11, a block each) | 3,067 m | 9.2 min |
+| Waypoint Garage | Eichler Station (route 10, a block), by Northeast Boulevard and the grid | 3,775 m | 11.3 min |
 | Waypoint Garage | Longitude Station (route 9, 3 blocks, and route 11, a block), the longest downtown | 4,360 m | 13.1 min |
 | Epsilon Outstation | Epsilon Landing Station (route 8) | 405 m | 1.2 min |
 | Bearing Yard | Origin Terminal (R1 and R2) | 1,207 m, 94 m of it on the lead | 1.7 min |

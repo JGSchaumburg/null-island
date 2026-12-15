@@ -93,6 +93,8 @@ The rules of the [street model](streets.md) and of [traffic](../behaviors/traffi
 | T6 | Every name in `streets`, `segments`, `intersections` and `areas` of a `street-speeds`, `signals`, `slowdowns` or `waits` record is an existing road, derived segment or intersection id, or district. Every name in a `street-speeds` or `signals` record's `services` and `periods` is an existing record. No list names one thing twice. |
 | T7 | A `street-speeds` or `signals` record has exactly one of its place fields. A `signals` record has `low_s` and `high_s` or `cycle_s`, never both, and its `low_s` is not above its `high_s`. `offset_s` is given only with `cycle_s` and is below it, and `frequency × cycle_s` is a whole number. |
 | T8 | The roads on each island form one network: every road that lies within 2 m of an island is joined to every other such road through the street model's intersections ([one network per island](streets.md#one-network-per-island)). |
+| T9 | Every place where a road crosses the alignment of a `rail` line, other than where the line ends or within 1 m of a bridge, has exactly one `level-crossing` point within 1 m of it, and every `level-crossing` point lies within 1 m of such a place ([level crossings](base-map.md#level-crossings)). |
+| T10 | The stub rule: no segment of the street model is shorter than 60 m, so no dead end is either ([the grid to the ring](streets.md#the-grid-to-the-ring)). |
 
 ### Service
 
@@ -141,5 +143,5 @@ Counts of stations, stops and lines describe the seed. The validator may report 
 
 ## Open questions
 
-1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a venue's main entrances to its nearest station, 20 m from a depot to a station or stop, 15 m from a gate to its road, 1 m from a lead to its line, 1 m for an aeroway outside its site or from what it touches, 5 degrees for a runway number) are first guesses from the seed and may need tuning.
+1. The tolerances (1 m for two roads to meet, 2 m for a bus alignment or detour path along a road, 5 m from a bus stop to a road, 3 m for stops on alignments and for a detour path's ends and replacement stops, existing or temporary, 10 m from a road for a detour path, 10 m around bridges, 300 m for interchanges, 100 m² of district slivers, 2 m off land, 800 m from a venue's main entrances to its nearest station, 20 m from a depot to a station or stop, 15 m from a gate to its road, 1 m from a lead to its line, 1 m for an aeroway outside its site or from what it touches, 5 degrees for a runway number, 1 m from a level crossing to its road and line, 60 m for the shortest segment) are first guesses from the seed and may need tuning.
 2. Whether a minimum spacing between bus stops on a route should be a rule.
