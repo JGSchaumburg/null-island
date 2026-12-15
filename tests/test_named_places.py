@@ -1,4 +1,7 @@
 """The named places of the base map (specs/world/base-map.md#named-places)."""
+import subprocess
+import sys
+
 import pytest
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
@@ -15,6 +18,9 @@ NAMED = {
     "water/transit-lake": ("Transit Lake", {"natural": "water", "water": "lake"}),
     "building/city-hall": ("Null Island City Hall", {"building": "townhall"}),
     "stadium/eastport-stadium": ("Nil-Nil Stadium", {"leisure": "stadium"}),
+    "road/grid-x-1": ("Wylie Way", {"highway": "residential"}),
+    "road/grid-y+5": ("Schrayer Street", {"highway": "residential"}),
+    "park/four-square-park": ("Four Square Park", {"leisure": "park"}),
 }
 M_PER_DEG = 111_320
 
@@ -64,7 +70,7 @@ def test_transit_lake_is_a_hole_in_transfer_hill(by_id):
     assert rings[1] == list(reversed(lake[0]))
 
 
-@pytest.mark.parametrize("ident", ["park/jarvus-square", "water/transit-lake"])
+@pytest.mark.parametrize("ident", ["park/jarvus-square", "water/transit-lake", "park/four-square-park"])
 def test_no_provisional_building_stands_on_it(w, by_id, ident):
     area = shape(by_id[ident]["geometry"])
     built = unary_union([shape(f["geometry"]) for f in buildings.features(w)])
@@ -81,3 +87,52 @@ def test_eichler_station_keeps_its_id(w):
     station, = [r for r in w.records("stations") if r["name"] == "Eichler Station"]
     assert station["id"] == "plumb-street" and station["mode"] == "subway"
     assert not [r for sheet in ("stations", "stops") for r in w.records(sheet) if "Plumb" in r["name"]]
+
+
+# ---------------------------------------------------------------- Wylie Way, Schrayer Street and Four Square Park
+
+
+def test_wylie_way_and_schrayer_street_cross_at_the_park_corner(by_id):
+    wylie = shape(by_id["road/grid-x-1"]["geometry"])
+    schrayer = shape(by_id["road/grid-y+5"]["geometry"])
+    crossing = wylie.intersection(schrayer)
+    assert crossing.geom_type == "Point"
+    park = shape(by_id["park/four-square-park"]["geometry"])
+    west, south, east, north = park.bounds
+    # The park's north-west corner is about 11 m from the crossing on each street, as Jarvus Square sits.
+    assert 10 < (west - crossing.x) * M_PER_DEG < 12
+    assert 10 < (crossing.y - north) * M_PER_DEG < 12
+    assert 9 < wylie.distance(park) * M_PER_DEG < 12 and 9 < schrayer.distance(park) * M_PER_DEG < 12
+
+
+def test_four_square_park_is_a_small_park_one_block_from_north_meridian_station(w, by_id):
+    park = shape(by_id["park/four-square-park"]["geometry"])
+    west, south, east, north = park.bounds
+    assert 80 < (east - west) * M_PER_DEG < 100 and 80 < (north - south) * M_PER_DEG < 100
+    station, = [r for r in w.records("stations") if r["id"] == "north-meridian"]
+    assert park.distance(Point(station["lon"], station["lat"])) * M_PER_DEG < 150
+    assert shape(by_id["district/origin"]["geometry"]).contains(park)
+
+
+def test_four_square_park_is_clear_of_streets_alignments_stations_and_stops(w, by_id):
+    park = shape(by_id["park/four-square-park"]["geometry"])
+    for f in w.map:
+        if f["id"].partition("/")[0] in ("road", "bridge", "park", "water", "building", "level-crossing") \
+                and f["id"] != "park/four-square-park":
+            assert not park.intersects(shape(f["geometry"])), f["id"]
+    for f in w.alignments:
+        assert not park.intersects(shape(f["geometry"])), f["id"]
+    for sheet in ("stations", "stops"):
+        for r in w.records(sheet):
+            assert not park.intersects(Point(r["lon"], r["lat"]).buffer(0.0001)), r["id"]
+
+
+def test_the_old_names_are_gone_from_the_map(w):
+    names = [f["properties"].get("name", "") for f in w.map]
+    assert not [n for n in names if "West 1st Avenue" in n or "North 5th Street" in n]
+
+
+def test_the_four_square_park_script_check_passes():
+    out = subprocess.run([sys.executable, str(REPO / "tools" / "world" / "four_square_park.py"), "--check"],
+                         capture_output=True, text=True, cwd=REPO)
+    assert out.returncode == 0, out.stderr
