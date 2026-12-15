@@ -13,6 +13,22 @@ html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, -apple-system, "
 #clock { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; }
 #status { color: #3d3d3d; font-size: 13px; }
 #status.error { color: #a1140a; }
+#clock:empty, #status:empty { display: none; }
+
+/* Loading and failures (specs/screens/map-viewer.md#loading-and-failures). The ring turns by a CSS animation of
+   transform alone, which the browser runs off the main thread, so it keeps turning while the script is busy. */
+#loading { font-size: 13px; color: #1d1d1d; display: flex; align-items: center; min-height: 20px; }
+#loading[hidden], #problem[hidden] { display: none; }
+.spinner { flex: none; display: inline-block; width: 14px; height: 14px; box-sizing: border-box; margin-right: 7px;
+  border: 2px solid #c5d3e6; border-top-color: #1a5fb4; border-radius: 50%; animation: spin 0.8s linear infinite;
+  will-change: transform; vertical-align: -2px; }
+.spinner.small { width: 11px; height: 11px; border-width: 2px; margin: 0 4px 0 0; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+#problem { font-size: 13px; color: #a1140a; margin-top: 2px; }
+#problem #retry { margin-left: 4px; min-height: 32px; color: #1d1d1d; }
+@media (pointer: coarse) { #problem #retry { min-height: 40px; } }
+#status .reconnecting { color: #7a4a00; white-space: nowrap; }
 .buttons { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 button { font: inherit; font-size: 13px; padding: 4px 10px; border: 1px solid #8a8a8a; border-radius: 5px; background: #fff; color: #1d1d1d; cursor: pointer; }
 @media (hover: hover) { button:hover { background: #f0f0f0; } }

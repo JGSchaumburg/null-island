@@ -4,6 +4,7 @@ Most tests use Starlette's test client with a fake clock. One starts the real co
 ports and fetches every endpoint from both.
 """
 import calendar
+import gzip
 import datetime
 import json
 import os
@@ -90,7 +91,7 @@ def test_every_endpoint(client):
         h = client.head(path)
         assert h.status_code == 200 and h.content == b""
         assert h.headers["content-type"] == r.headers["content-type"]
-        assert h.headers["content-length"] == str(len(r.content))
+        assert h.headers["content-length"] == r.headers["content-length"]   # as its GET, gzip or not
     assert client.get("/healthz").text == "ok"
 
 
@@ -205,7 +206,7 @@ def test_files_under_the_prefix_are_the_same(client):
         assert prefixed.status_code == 200 and prefixed.content == plain.content, path
         for h in ("etag", "cache-control", "content-type"):
             assert prefixed.headers[h] == plain.headers[h], (path, h)
-        assert "null-island-profile" not in prefixed.headers and "vary" not in prefixed.headers
+        assert "null-island-profile" not in prefixed.headers and "Cookie" not in prefixed.headers.get("vary", "")
         # The profile is checked there too, and otherwise ignored.
         r = client.get("/p/storm" + path)
         assert r.status_code == 400 and r.json()["error"] == "unknown_factor" and r.json()["source"] == "path"
@@ -430,6 +431,67 @@ def test_cache_headers(client, svc):
     assert r.headers["cache-control"] == "public, max-age=0"
     for path in ("/version", "/healthz"):
         assert "etag" not in client.get(path).headers
+
+
+# -- compression (specs/api/endpoints.md#compression)
+
+GZIP = {"Accept-Encoding": "gzip"}
+IDENTITY = {"Accept-Encoding": "identity"}
+
+
+def raw_get(client, path, headers, method="GET"):
+    """A request whose body is not decoded, so the bytes on the wire can be checked."""
+    with client.stream(method, path, headers=headers) as r:
+        return r, b"".join(r.iter_raw())
+
+
+def test_the_page_viewer_and_world_files_are_sent_with_gzip(client):
+    w = world.load(REPO)
+    files = {"/world/map.geojson": (REPO / "world" / "map.geojson").read_bytes(),
+             "/world/alignments.geojson": (REPO / "world" / "alignments.geojson").read_bytes(),
+             "/world/streets.geojson": streets.build(w).geojson().encode(),
+             "/p/baseline/world/map.geojson": (REPO / "world" / "map.geojson").read_bytes()}
+    for path in ("/", "/p/baseline/", "/viewer/viewer.js", "/viewer/viewer.css", "/viewer/buildings.geojson"):
+        files[path] = client.get(path, headers=IDENTITY).content
+    for path, body in files.items():
+        r, wire = raw_get(client, path, GZIP)
+        assert r.status_code == 200, path
+        assert r.headers["content-encoding"] == "gzip", path
+        assert r.headers["content-length"] == str(len(wire)), path
+        assert "Accept-Encoding" in r.headers["vary"], path
+        assert gzip.decompress(wire) == body, path
+        assert len(wire) < len(body) / (3 if len(body) > 100_000 else 2), (path, len(wire), len(body))
+        # The same bytes every time: no name and no time in the gzip header.
+        assert raw_get(client, path, GZIP)[1] == wire, path
+        assert wire[4:8] == b"\0\0\0\0", path
+        plain, raw = raw_get(client, path, IDENTITY)
+        assert "content-encoding" not in plain.headers and raw == body, path
+        assert "Accept-Encoding" in plain.headers["vary"], path
+        # ETag and Cache-Control do not depend on the encoding.
+        for h in ("etag", "cache-control", "content-type"):
+            assert plain.headers.get(h) == r.headers.get(h), (path, h)
+        # HEAD answers with the headers of its GET.
+        head, nothing = raw_get(client, path, GZIP, "HEAD")
+        assert nothing == b"" and head.headers["content-encoding"] == "gzip", path
+        assert head.headers["content-length"] == str(len(wire)), path
+
+
+def test_accept_encoding_is_read_with_its_q_values(client):
+    for value, gz in (("gzip", True), ("deflate, gzip;q=0.5", True), ("*", True), ("gzip;q=0", False),
+                      ("br", False), ("identity", False), ("GZIP", True), ("*;q=0", False)):
+        r, _ = raw_get(client, "/world/map.geojson", {"Accept-Encoding": value})
+        assert (r.headers.get("content-encoding") == "gzip") is gz, value
+
+
+def test_the_feeds_version_zip_and_small_or_error_bodies_are_not_compressed(client):
+    for path in (*RT, "/version", "/healthz", "/gtfs/schedule.zip", "/p/baseline/gtfs-rt/trip-updates"):
+        r, wire = raw_get(client, path, GZIP)
+        assert r.status_code == 200 and "content-encoding" not in r.headers, path
+        assert "Accept-Encoding" not in r.headers.get("vary", ""), path
+    r, wire = raw_get(client, "/viewer/no-such-file.js", GZIP)
+    assert r.status_code == 404 and "content-encoding" not in r.headers and json.loads(wire)["error"] == "not_found"
+    r, wire = raw_get(client, "/viewer/vendor/no-such.js", GZIP)
+    assert r.status_code == 404 and "content-encoding" not in r.headers
 
 
 def test_the_clock_is_read_once_per_request(client, svc):

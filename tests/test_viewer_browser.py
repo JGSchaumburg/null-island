@@ -1216,7 +1216,7 @@ DETOUR_DRIVE = """async ([events, speed, stepMs, withDetours, vehicle, trip, sha
   }
   const street = makeShape(shapePts);
   const f = new Fleet(st.schedule, speed, withDetours ? st.disruptions : null);
-  const out = { atUpdate: 0, between: 0, samples: 0, onTrip: 0, ahead: 0, behind: 0, fast: 0, offShape: 0, jumps: [] };
+  const out = { atUpdate: 0, between: 0, samples: 0, onTrip: 0, ahead: 0, behind: 0, fast: 0, offShape: 0, offPath: 0, jumps: [] };
   const pos = () => { const i = f.list.findIndex((v) => v.id === vehicle); return i < 0 ? null
     : { trip: f.list[i].trip.id, lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], vp: f.list[i].vp }; };
   let k = 0, last = null;
@@ -1237,6 +1237,7 @@ DETOUR_DRIVE = """async ([events, speed, stepMs, withDetours, vehicle, trip, sha
     const c = f.check(now);
     out.ahead += c.aheadOfLatestUpdate; out.behind += c.behindPreviousDrawn; out.fast += c.fasterThanBound;
     out.offShape = Math.max(out.offShape, c.maxOffShapeM);
+    out.offPath = Math.max(out.offPath, c.offPath);
     const at = pos();
     if (at && at.trip === trip) {
       out.onTrip++;
@@ -1279,7 +1280,11 @@ def test_a_detoured_bus_is_drawn_where_the_feed_puts_it(base, browser, speed, ev
         print(f"\n{speed}x: drawn against feed position at updates {before['atUpdate']:.1f} m before, "
               f"{after['atUpdate']:.2f} m after; from the detour street between updates {before['between']:.1f} m "
               f"before, {after['between']:.2f} m after; {after['samples']} samples")
-        assert before["atUpdate"] > 300, "the scheduled shape should be far from the detour"
+        # Without the detour's shape the bus is off every path the viewer knows. It used to be projected onto its
+        # scheduled shape, about 400 m from where the feed puts it; it is drawn where reported instead.
+        # Within 15 m of its route, as where the detour turns off, it stays on its route, so never more than 15 m out.
+        assert before["offPath"] == 1 and before["atUpdate"] < 15 and before["between"] < 1.5, before
+        assert after["offPath"] == 0
         assert after["onTrip"] > 100
         assert after["atUpdate"] < 1.5 and after["between"] < 1.5
         assert after["jumps"] == [], after["jumps"][:5]
@@ -2050,7 +2055,8 @@ def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
         before = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, False, "route/bus-7/weekday/3",
                                                 "route/bus-7/weekday/0/100000", street, None])
         print(f"\nWest 5th Avenue at 60x: drawn against feed {before['atUpdate']:.1f} m before, {after['atUpdate']:.2f} m after")
-        assert before["atUpdate"] > 50
+        assert before["offPath"] >= 1 and before["atUpdate"] < 15, before   # drawn where reported, not on its route
+        assert after["offPath"] == 0
         assert after["onTrip"] > 100 and after["atUpdate"] < 1.5 and after["between"] < 1.5 and after["jumps"] == []
         assert after["ahead"] == 0 and after["behind"] == 0 and after["fast"] == 0, after
         p.clean(base)
@@ -2062,6 +2068,374 @@ def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
         ready(p)
         card = click_vehicle(p, "route/bus-7/weekday/3")
         assert f"Next stop: {TEMP_NAME}" in card and "Detoured" in card, card
+        p.clean(base)
+    finally:
+        p.close()
+
+
+# -- loading and failures (specs/screens/map-viewer.md#loading-and-failures)
+
+# Records every change of the loading line's words, and lets a test hide and show the page.
+WATCH = """
+(() => {
+  window.__words = [];
+  window.__hidden = false;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hidden });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (window.__hidden ? 'hidden' : 'visible') });
+  const seen = () => {
+    const el = document.getElementById('loading-text'), box = document.getElementById('loading');
+    const words = el && box && !box.hidden ? el.textContent : null;
+    const last = window.__words.length ? window.__words[window.__words.length - 1] : undefined;
+    if (words !== last) window.__words.push(words);
+  };
+  new MutationObserver(seen).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  document.addEventListener('DOMContentLoaded', seen);
+})();
+"""
+
+
+class Loading:
+    """A phone-sized page opened without waiting for it, with routes set before it loads."""
+
+    def __init__(self, browser, base, path, routes=(), limits=None):
+        self.page = browser.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=1, has_touch=True,
+                                     is_mobile=True)
+        self.held = []
+        self.page.add_init_script(WATCH)
+        if limits:
+            self.page.add_init_script(f"window.__viewerLimits = {json.dumps(limits)};")
+        for pattern, handler in routes:
+            self.page.route(pattern, handler)
+        self.page.goto(f"{base}{path}", wait_until="commit")
+
+    def js(self, expr):
+        return self.page.evaluate(expr)
+
+    def wait(self, expr, timeout=120000):
+        """Wait for a condition on window.__viewer, which exists once the script has run."""
+        self.page.wait_for_function(f"window.__viewer && ({expr})", timeout=timeout)
+
+    def hold(self, route):
+        """A route handler that never answers: the request stalls."""
+        self.held.append(route)
+
+    def problem(self):
+        return self.js("document.getElementById('problem').hidden ? null : document.getElementById('problem-text').textContent")
+
+    def visible(self, selector):
+        return self.page.is_visible(selector)
+
+    def close(self):
+        self.page.close()
+
+
+def fail_with(status):
+    return lambda route: route.fulfill(status=status, body='{"error": "x"}', content_type="application/json")
+
+
+def delay(seconds):
+    def handler(route):
+        time.sleep(seconds)
+        route.continue_()
+    return handler
+
+
+def test_the_loading_line_names_each_step_and_goes_when_the_clock_runs(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60",
+                routes=[("**/gtfs/schedule.zip", delay(1.0)), ("**/gtfs-rt/vehicle-positions*", delay(0.5))])
+    try:
+        # From the first paint, before the script has run: the line and its turning ring.
+        p.page.wait_for_selector("#loading-text", state="attached")
+        assert p.visible("#loading")
+        ring = p.js("""(() => { const s = document.querySelector('#loading .spinner'); const cs = getComputedStyle(s);
+            const a = s.getAnimations()[0];
+            return { name: cs.animationName, count: cs.animationIterationCount, running: a ? a.playState : null,
+                     props: a ? [...new Set(a.effect.getKeyframes().flatMap((k) => Object.keys(k)
+                       .filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x))))] : [] }; })()""")
+        assert ring == {"name": "spin", "count": "infinite", "running": "running", "props": ["transform"]}, ring
+        p.wait("window.__viewer.running")
+        words = [w for w in p.js("window.__words") if w is not None]
+        assert words[0] == "Loading the map viewer", words
+        files = [w for w in words if w.startswith("Loading the ")][1:]
+        assert files and "the schedule" in files[-1], words
+        order = ["Drawing the map", "Waiting for the first vehicle positions", "Starting the clock"]
+        assert [w for w in words if w in order] == order, words
+        assert words.index(files[-1]) < words.index("Drawing the map")
+        assert not p.visible("#loading") and p.js("window.__viewer.loading") is None
+        assert p.js("window.__viewer.problem") is None and not p.visible("#problem")
+        assert p.js("window.__viewer.state.fleet.drawnTime(performance.now()) > window.__viewer.state.firstT")
+        assert re.fullmatch(r"Mon 2027-03-01 08:0\d:\d\d UTC", p.js("document.getElementById('clock').textContent"))
+        # It never comes back while the page runs.
+        p.page.wait_for_timeout(2500)
+        assert p.js("window.__words")[-1] is None
+    finally:
+        p.close()
+
+
+def test_a_page_loaded_paused_clears_the_line_when_its_moment_is_shown(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}")
+    try:
+        p.wait("window.__viewer.running")
+        words = [w for w in p.js("window.__words") if w is not None]
+        assert "Starting the clock" not in words and "Waiting for the first vehicle positions" in words
+        assert p.js("document.getElementById('clock').textContent") == "Mon 2027-03-01 08:00:00 UTC"
+        assert "paused" in p.js("document.getElementById('status').textContent")
+        assert not p.visible("#loading")
+    finally:
+        p.close()
+
+
+FILES = [
+    ("**/world/map.geojson*", "the base map"),
+    ("**/world/alignments.geojson*", "the base map"),
+    ("**/viewer/buildings.geojson*", "the buildings"),
+    ("**/gtfs/schedule.zip*", "the schedule"),
+    ("**/viewer/vendor/gtfs-realtime.proto*", "the feed format"),
+]
+
+
+@pytest.mark.parametrize("pattern, name", FILES)
+def test_a_file_that_fails_is_named_and_retry_reads_only_it(base, browser, pattern, name):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", routes=[(pattern, fail_with(503))])
+    try:
+        p.wait("window.__viewer.problem !== null")
+        assert p.problem() == f"Could not load {name}: the service answered 503."
+        assert p.visible("#retry") and not p.visible("#loading")
+        assert not p.js("window.__viewer.ready")
+        reads = []
+        p.page.on("request", lambda r: reads.append(r.url))
+        p.page.unroute(pattern)
+        p.page.click("#retry")
+        p.wait("window.__viewer.running")
+        assert p.js("window.__viewer.problem") is None and not p.visible("#problem")
+        # Only what failed was read again.
+        again = [u for u in reads if any(x in u for x in ("/world/", "/viewer/buildings", "schedule.zip", ".proto"))]
+        stem = pattern.strip("*").split("*")[0]
+        assert again and all(stem in u or (name == "the base map" and "/world/" in u) for u in again), again
+    finally:
+        p.close()
+
+
+def test_a_stalled_file_times_out_into_its_message(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", limits={"stall": 1500})
+    p.page.route("**/gtfs/schedule.zip*", p.hold)
+    try:
+        p.wait("window.__viewer.problem !== null", timeout=30000)
+        assert p.problem() == "Could not load the schedule: no answer for 1.5 seconds."
+        assert p.js("STALL_MS === 1500 && LIMITS.poll === 10000 && LIMITS.map === 60000 && LIMITS.context === 3000")
+        p.page.unroute("**/gtfs/schedule.zip*")
+        p.page.click("#retry")
+        p.wait("window.__viewer.running")
+    finally:
+        p.close()
+
+
+def test_the_limits_are_the_specs(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}")
+    try:
+        p.wait("window.__viewer.running")
+        assert p.js("[STALL_MS, POLL_STALL_MS, MAP_DRAW_MS, CONTEXT_MS]") == [20000, 10000, 60000, 3000]
+    finally:
+        p.close()
+
+
+def test_a_map_that_draws_late_clears_its_message(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}", limits={"map": 1})
+    try:
+        p.wait("window.__words.includes('Drawing the map') && window.__viewer.problem !== null || window.__viewer.running")
+        p.wait("window.__viewer.running")
+        assert "The map did not finish drawing." in p.js("window.__viewer.errors")
+        assert p.js("window.__viewer.problem") is None and not p.visible("#problem")
+    finally:
+        p.close()
+
+
+@pytest.mark.parametrize("how", ["refused", "stalled"])
+def test_the_first_positions_read_failing_shows_retry_on_a_paused_page(base, browser, how):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}", limits={"poll": 1500})
+    p.page.route("**/gtfs-rt/vehicle-positions*", fail_with(503) if how == "refused" else p.hold)
+    try:
+        p.wait("window.__viewer.problem !== null", timeout=60000)
+        reason = "the service answered 503" if how == "refused" else "no answer for 1.5 seconds"
+        assert p.problem() == f"Could not read the first vehicle positions: {reason}."
+        p.page.unroute("**/gtfs-rt/vehicle-positions*")
+        p.page.click("#retry")
+        p.wait("window.__viewer.running")
+        assert p.js("document.getElementById('clock').textContent") == "Mon 2027-03-01 08:00:00 UTC"
+        assert p.js("window.__viewer.problem") is None
+    finally:
+        p.close()
+
+
+def test_the_first_positions_read_failing_while_playing_recovers_by_itself(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", routes=[("**/gtfs-rt/vehicle-positions*", fail_with(503))])
+    try:
+        p.wait("window.__viewer.problem !== null")
+        assert p.problem().startswith("Could not read the first vehicle positions")
+        p.page.unroute("**/gtfs-rt/vehicle-positions*")
+        p.wait("window.__viewer.running", timeout=30000)   # no press of Retry: the cadence read again
+        assert p.js("window.__viewer.problem") is None
+    finally:
+        p.close()
+
+
+@pytest.mark.parametrize("how", ["failed", "stalled"])
+def test_a_failed_poll_once_running_reconnects_by_itself(base, browser, how):
+    # The read's own limit of 10 s: a shorter one could give up a slow first read on a busy test machine.
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.wait("window.__viewer.running")
+        p.page.route("**/gtfs-rt/vehicle-positions*", (lambda route: route.abort("failed")) if how == "failed" else p.hold)
+        p.wait("window.__viewer.reconnecting", timeout=30000)
+        assert "Reconnecting" in p.js("document.getElementById('status').textContent")
+        assert p.page.is_visible("#status .reconnecting .spinner")
+        assert p.js("window.__viewer.problem") is None and not p.visible("#problem")
+        # The clock runs to the newest update read and stops there, never past it.
+        p.page.wait_for_timeout(2500)
+        a = p.js("[window.__viewer.state.fleet.drawnTime(performance.now()), window.__viewer.state.fleet.tCur]")
+        p.page.wait_for_timeout(1000)
+        b = p.js("[window.__viewer.state.fleet.drawnTime(performance.now()), window.__viewer.state.fleet.tCur]")
+        assert a == b and a[0] == a[1], (a, b)
+        updates = p.js("window.__viewer.updates")
+        p.page.unroute("**/gtfs-rt/vehicle-positions*")
+        p.wait("!window.__viewer.reconnecting", timeout=30000)
+        p.wait(f"window.__viewer.updates > {updates + 1}", timeout=30000)
+        assert "Reconnecting" not in p.js("document.getElementById('status').textContent")
+        assert p.js("window.__viewer.state.fleet.drawnTime(performance.now())") > b[0]
+        assert p.js("window.__viewer.errors") == []
+    finally:
+        p.close()
+
+
+def test_a_press_of_pause_while_loading_is_kept(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", routes=[("**/gtfs/schedule.zip", delay(1.5))])
+    try:
+        p.wait("window.__viewer.state !== null && !window.__viewer.ready")
+        assert not p.js("document.getElementById('play-pause').disabled")
+        assert p.js("document.getElementById('step-forward').disabled && document.getElementById('copy-link').disabled")
+        p.page.click("#play-pause")
+        assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "true"
+        assert p.js("document.getElementById('status').textContent") == "paused"
+        p.wait("window.__viewer.running")
+        settle(p)
+        t = p.js("window.__viewer.time")
+        first = p.js("window.__viewer.state.firstT")
+        assert t["playing"] is False and t["moment"] == first // 5 * 5
+        assert "paused" in p.js("document.getElementById('status').textContent")
+        assert p.js("location.search").startswith(f"?at={utc(t['moment']):%Y-%m-%dT%H:%M:%S}Z")
+        assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "true"
+    finally:
+        p.close()
+
+
+def test_a_press_of_resume_and_of_space_while_loading_is_kept(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&resume=60", routes=[("**/gtfs/schedule.zip", delay(1.5))])
+    try:
+        p.wait("window.__viewer.state !== null && !window.__viewer.ready")
+        p.page.click("#play-pause")
+        assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "false"
+        assert p.js("document.getElementById('status').textContent") == "60x"
+        # Space twice and once more: the last press wins, and none is lost.
+        for _ in range(2):
+            p.page.keyboard.press(" ")
+        assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "false"
+        p.wait("window.__viewer.running", timeout=60000)
+        assert p.js("window.__viewer.time.playing") is True
+        p.wait("window.__viewer.state.fleet.drawnTime(performance.now()) > Date.parse('2027-03-01T08:00:30Z') / 1000",
+               timeout=30000)
+        assert p.js("location.search").endswith("&speed=60")
+    finally:
+        p.close()
+
+
+def test_coming_back_to_the_page_reads_at_once(base, browser):
+    """A positions read held while the page is hidden, as a phone that sleeps can hold one: shown again, the
+    viewer gives it up and reads at once, and the clock runs on without waiting out the read's limit."""
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.wait("window.__viewer.running")
+        p.page.route("**/gtfs-rt/vehicle-positions*", p.hold)
+        p.page.wait_for_timeout(2000)
+        assert p.held, "no read was held"
+        p.js("window.__hidden = true; document.dispatchEvent(new Event('visibilitychange'))")
+        held = len(p.held)
+        p.page.wait_for_timeout(3000)
+        assert len(p.held) == held, "the viewer polled while hidden"
+        stopped = p.js("window.__viewer.state.fleet.tCur")
+        updates = p.js("window.__viewer.updates")
+        p.page.unroute("**/gtfs-rt/vehicle-positions*")
+        p.js("window.__hidden = false; document.dispatchEvent(new Event('visibilitychange'))")
+        p.wait(f"window.__viewer.updates > {updates}", timeout=3000)   # far less than the 10 s limit
+        # Under the long gap rule every vehicle is drawn at its newest position, and the clock runs on.
+        p.wait(f"window.__viewer.state.fleet.drawnTime(performance.now()) > {stopped} + 120", timeout=10000)
+        assert p.js("window.__viewer.reconnecting") is False and p.js("window.__viewer.problem") is None
+    finally:
+        p.close()
+
+
+def test_coming_back_retries_a_failed_step(base, browser):
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}", routes=[("**/viewer/buildings.geojson*", fail_with(503))])
+    try:
+        p.wait("window.__viewer.problem !== null")
+        p.page.unroute("**/viewer/buildings.geojson*")
+        p.js("window.__hidden = true; document.dispatchEvent(new Event('visibilitychange'))")
+        p.js("window.__hidden = false; document.dispatchEvent(new Event('visibilitychange'))")
+        p.wait("window.__viewer.running")
+    finally:
+        p.close()
+
+
+# A detoured bus whose detour has not been read (specs/screens/map-viewer.md#vehicles, off every known path).
+OFF_PATH_SAMPLE = """(id) => { const st = window.__viewer.state, f = st.fleet; f.interpolate(performance.now());
+  const i = f.list.findIndex((v) => v.id === id); if (i < 0) return null; const v = f.list[i];
+  return { lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], free: Boolean(v.free),
+           scheduled: v.shape === st.schedule.shapes.get(v.trip.shape),
+           status: document.getElementById('status').textContent, check: f.check(performance.now()) }; }"""
+
+
+@pytest.mark.parametrize("how", ["refused", "stalled"])
+def test_a_detoured_bus_is_never_drawn_off_its_detour_when_trip_updates_are_missing(base, browser, how):
+    """The trip updates read that carries the detour's shape fails or stalls past its limit: the bus is drawn where
+    the feed reports it, on its detour, never projected onto its regular route, and the status line says so. Once
+    the trip updates are read, it is back on its detour's shape."""
+    detour = modified_shape(base, DETOUR_MOMENT)
+    p = Loading(browser, base, "/?at=2026-12-17T10:01:00Z&speed=20", limits={"poll": 1500} if how == "stalled" else None)
+    held = []
+    p.page.route("**/gtfs-rt/trip-updates*", (lambda route: route.fulfill(status=503, body="{}"))
+                 if how == "refused" else (lambda route: held.append(route)))
+    try:
+        p.wait("window.__viewer.updates >= 3", timeout=120000)
+        samples = []
+        for _ in range(24):
+            p.page.wait_for_timeout(500)
+            s = p.js(f"({OFF_PATH_SAMPLE})('{DETOUR_BUS}')")
+            if s:
+                samples.append(s)
+                assert distance_to_line(detour, s["lon"], s["lat"]) < 1, s   # never off its detour
+                assert s["check"]["offPathNotAtFeed"] == 0 and s["check"]["maxOffShapeM"] < 0.5, s["check"]
+        free = [s for s in samples if s["free"]]
+        assert free, "the bus never left its route in the samples"
+        assert all("Trip updates not read" in s["status"] for s in free)
+        assert all("1 vehicle drawn where reported: its path is not known" in s["status"] for s in free)
+        # The trip updates come back: the bus is on its detour's shape again, and the line clears.
+        p.page.unroute("**/gtfs-rt/trip-updates*")
+        p.wait(f"(() => {{ const v = window.__viewer.state.fleet.byId.get('{DETOUR_BUS}'); return v && !v.free; }})()",
+               timeout=30000)
+        p.page.wait_for_timeout(1500)
+        s = p.js(f"({OFF_PATH_SAMPLE})('{DETOUR_BUS}')")
+        assert not s["free"] and not s["scheduled"] and distance_to_line(detour, s["lon"], s["lat"]) < 1, s
+        assert "drawn where reported" not in s["status"] and "Trip updates not read" not in s["status"]
+        assert s["check"]["offPath"] == 0
+    finally:
+        p.close()
+
+
+def test_no_vehicle_is_off_its_path_when_the_feeds_are_read(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60")
+    try:
+        p.updates(4)
+        check = p.js("window.__viewer.state.fleet.check(performance.now())")
+        assert check["offPath"] == 0 and check["vehicles"] > 0, check
         p.clean(base)
     finally:
         p.close()

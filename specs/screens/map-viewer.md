@@ -120,12 +120,18 @@ The base map has two buildings so far, Null Island City Hall and Nil-Nil Stadium
   - **A long gap:** when the newest update is more than four update intervals ahead of the drawn time (240 simulated seconds at 60 times, 20 at 1 time), as after a hidden tab, a machine that slept or a network that stopped, the viewer draws every vehicle at its newest position at once and the drawn time moves to the newest update's timestamp. Sliding across that much would show nothing true.
 - Positions are placed on the shape by projecting the reported point onto the trip's shape, searching forward from the previous distance so a loop or a doubled-back shape does not make the vehicle jump.
 - **A trip's shape is the path the feed puts it on.** It is the trip's scheduled shape from `shapes.txt`, or, for a detoured trip, the modified shape of its detour: the `Shape` entity that the `TripModifications` entity selecting the vehicle's `trip_id` and `start_date` names ([Disruptions](#disruptions)). The modified shape is the scheduled shape up to the point where the trip leaves it, the detour path, then the scheduled shape from the point where it rejoins, so a detoured bus slides along the street it is reported on, and every rule above holds on it unchanged.
+- **A vehicle off every path the viewer knows is drawn where it is reported, never on a path it is not on.** When a vehicle's reported position is more than 15 m from the shape its trip would be drawn on, the viewer cannot place it on that shape honestly. This happens when a detoured bus is reported on its detour but the detour's `Shape` has not been read, because the trip updates read failed, stalled past its limit or was refused. Such a vehicle:
+  - is drawn at the last position the feed reported for it at or before the drawn time, pointed along the feed's `bearing` (else the way it last moved), with no slide between updates: it moves in a step at each update, as the feed does;
+  - is never drawn ahead of its newest update and never anywhere the feed did not put it;
+  - is counted in the status line, in the error colour: `1 vehicle drawn where reported: its path is not known` (`2 vehicles ...`), beside the line that names the trip updates read that failed ([Reading the feeds](#reading-the-feeds));
+  - takes up its shape again at the first update that puts it within 15 m of a shape the viewer knows (the detour once read, or its scheduled shape where it rejoins), drawn there at once, as a vehicle on a new trip is, and slides from there by the rules above.
+  The rules for smooth motion, the bound and the motion check apply to every vehicle on a shape. A vehicle drawn where reported is outside them by design: it is exact at each update and does not move between them.
 - **A trip whose shape changes between updates** (a detour read for the first time, or one taken out) takes the new shape at the next update. Where it is drawn on a part the two shapes share, such as before the point where a detour leaves the route, it carries on from that point along the new shape, so nothing jumps. Anywhere else it is drawn at its new position at once, as a vehicle on a new trip is. In the feeds a detour's `TripModifications` entity is in the trip updates feed from 00:00:00 on its first service date, before any detoured trip runs, and stays while a detoured trip can be on the road, so only a failed read of the trip updates feed can make a vehicle change shape while it is on the detour.
 - **A trip is finished before the next begins.** The feed reports a vehicle that has reached the last stop of its trip on its next trip, at that trip's first stop, which is the same place ([vehicles in service](../feeds/gtfs-realtime.md#vehicles-in-service)). So when a vehicle's trip changed between updates and its new position lies on the rest of its previous trip's shape (within 1 m), it slides along the previous trip's shape to that point, like any other update. It is drawn on its new trip only once it has been drawn at that point, however many updates that takes. An update that arrives while it is still running in changes the position waiting on its new trip and never cuts the run short. Once it is in, it slides along the new trip's shape from its first stop toward the newest position: held at the terminal while the feed holds it there, then moving along the new trip. At 60 times one update is 60 simulated seconds, enough for a train to cover most of a trip's last stretch, so drawing the new position early would take the vehicle off the line well short of the terminal.
 - A vehicle whose new trip starts anywhere else is drawn at its new position without animation. A vehicle new to the feed appears; one gone from the feed is removed. A vehicle that leaves the feed at the end of its trip was last drawn where the feed last reported it, which at a high speed can be short of the terminal: the viewer does not draw it where the feed never put it.
 - A response with the same `header.timestamp` as the latest one, or an earlier one, is not a new update and changes nothing.
 - With `at` fixed and no `speed`, the feed never changes: the viewer reads it once and draws every vehicle where the feed puts it. A moment the time controls pause on or step to is shown the same way ([Time controls](#time-controls)).
-- When the feed has no vehicles, the panel says no vehicles are in service at that time. When a feed request fails, the panel shows the service's error message, and the viewer keeps polling.
+- When the feed has no vehicles, the panel says no vehicles are in service at that time. When a positions read fails, the panel says so and the viewer keeps polling ([Loading and failures](#loading-and-failures)).
 
 ### Reading the feeds
 
@@ -177,7 +183,48 @@ Hovering over a vehicle, station, bus stop, stadium name or airport name with a 
 
 A small clock shows the simulated date, weekday and time (UTC) of the vehicles as drawn, and the speed. It shows the drawn time ([the rule for smooth motion](#vehicles)), so the clock always matches the positions on screen. It updates with the animation. Beside it is the number of vehicles in the feed.
 
-The status line says `paused` while the time stands still, and the speed while it runs, so it never claims the map is moving when it is not. After it, in the error colour, it names a trip updates or alerts read that failed ([Reading the feeds](#reading-the-feeds)).
+The status line says `paused` while the time stands still, and the speed while it runs, so it never claims the map is moving when it is not. After it, in the error colour, it names a trip updates or alerts read that failed ([Reading the feeds](#reading-the-feeds)), and `Reconnecting` while the positions cannot be read ([Loading and failures](#loading-and-failures)).
+
+Until the first moment is shown the clock line is not shown, and the loading line stands in its place.
+
+### Loading and failures
+
+A person on a slow phone must always be able to tell whether the map is loading, running, paused or stuck. The page never waits on anything without saying what it waits on, and nothing it waits on can hold it forever.
+
+**The loading line.** From the first paint, before any script has run, the panel shows a loading line: a small spinning ring and plain words naming what the page is waiting on. The ring is a CSS animation of `transform` alone, so the browser keeps it turning while the page's script is busy parsing or drawing. With `prefers-reduced-motion` it turns more slowly. The words follow the steps of loading, in order:
+
+| Step | The line says |
+|---|---|
+| The page's scripts | `Loading the map viewer` |
+| The base map (`map.geojson` and `alignments.geojson`), the buildings, the schedule and the feed format (`gtfs-realtime.proto`), read together | `Loading the base map, the buildings, the schedule and the feed format`, naming only those still on their way |
+| MapLibre building the map from them | `Drawing the map` |
+| The first read of the feeds ([Reading the feeds](#reading-the-feeds)) | `Waiting for the first vehicle positions` |
+| While playing, the drawn time waiting for the second update before it can move ([the rule for smooth motion](#vehicles)) | `Starting the clock` |
+
+The line goes away when the clock is running, that is when the drawn time has moved past the first update's moment, or, on a page that is paused, when the paused moment is shown. At 1 time the clock starts about one update interval (5 seconds) after the first vehicles are drawn: the drawn time runs one interval behind the newest update, so it can move only once a second update has come.
+
+**Nothing waits forever.** Every request the page makes gives up when it stalls: when no answer has begun within 20 seconds, or when an answer that has begun brings no new bytes for 20 seconds. A slow answer that keeps arriving is never cut off. A positions, trip updates or alerts read gives up after 10 seconds in the same way, so one lost request cannot stop the polling. Drawing the map has 60 seconds from the moment its files are in.
+
+**A failed step says so.** When a step of loading fails, is refused or stalls, the loading line gives way to a message in the error colour that names what failed in plain words, and a **Retry** button:
+
+- `Could not load the schedule: no answer for 20 seconds.`, `Could not load the base map and the buildings: the service answered 503.`, `Could not load the schedule: the connection failed.` One message names every file that failed. **Retry** reads again only those files and keeps what has arrived.
+- `The map did not finish drawing.` **Retry** reloads the page. If the map finishes after the message shows, the message goes and loading carries on.
+- `Could not read the first vehicle positions: ...`, with the service's own message when it gave one. While playing, the viewer also keeps polling on its cadence, and the first good read clears the message. **Retry** reads at once.
+- `The map stopped drawing. Reload to draw it again.`, when the browser takes the map's drawing context away (WebGL context lost) and does not give it back within 3 seconds. **Retry** reloads the page.
+- `The viewer failed to start: ...` for anything else. **Retry** reloads the page.
+
+**Once running.** A positions read that fails or stalls after the clock has run does not stop the page:
+
+- The status line shows a small spinning ring and `Reconnecting` after the speed. The viewer keeps polling on its cadence, and the first good read clears it, with no action by the person.
+- While it shows, the drawn time runs on to the newest update read and stops there, never past it, so the clock stops with the vehicles ([late and missed updates](#vehicles)). When the feed comes back, the vehicles catch up along their shapes within the bound, or, after more than four update intervals, are drawn at their newest positions at once ([a long gap](#vehicles)), and the clock runs on from there.
+- A read the service refuses (`400`, such as a moment past the end of the feed's calendar) shows the service's message in the error colour, as before, and the viewer keeps polling.
+- A failed trip updates or alerts read is named in the status line as [Reading the feeds](#reading-the-feeds) says.
+
+**Coming back to the page.** While the page is hidden (another tab, the phone asleep) the viewer stops polling and gives up the read in flight, since a browser may hold or drop it. When the page is shown again, comes back from the back-forward cache or the browser comes back online, it reads at once and restarts the cadence. The first update is under the [long gap](#vehicles) rule, so every vehicle is drawn at its newest position and the clock runs on. A step of loading that failed or was waiting for **Retry** is tried again at once.
+
+**Play and pause while loading.** Until the first moment is shown, **Step back**, **Step forward** and **Copy link** are disabled, and **Pause** is disabled only until the page's script has run. After that a press of **Pause**, or of Space, is kept: the button shows its new state at once, the status line says what it will do (`paused` or the speed), and it takes effect when the first moment is shown. A page loaded playing and paused while loading shows the first update's moment, rounded down to the step, paused. A page loaded paused and resumed while loading plays from its moment once it is shown. A press is never lost.
+
+**What the page exposes for its tests.** `window.__viewer.loading` is the loading line's words while it shows, else `null`; `window.__viewer.problem` is the failure message while it shows, else `null`; `window.__viewer.reconnecting` is `true` while `Reconnecting` shows; `window.__viewer.running` turns `true` when the loading line goes away for good. A test may shorten the limits above by setting `window.__viewerLimits` (`stall`, `poll`, `map` and `context`, in milliseconds) before the script runs.
 
 ## Actions
 
