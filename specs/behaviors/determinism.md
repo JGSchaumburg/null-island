@@ -27,7 +27,7 @@ The realtime service, the viewer (through the feeds), tests, and every disruptio
 - It keeps no state between calls, and the order of calls has no effect.
 - Computing the state at `t` must not require computing the state at any earlier time beyond the start of the service dates that are active at `t`. Any moment can be asked for directly.
 - Identical inputs give identical outputs, byte for byte once encoded, on any machine and any replica.
-- A request chooses only how the state is shown, never what it is: `format`, and the planned non-revenue flag, which adds to VehiclePositions vehicles the state already holds ([the non-revenue flag](non-revenue.md#the-non-revenue-flag)).
+- A request chooses only how the state is shown, never what it is: `format`, and the non-revenue flag, which adds to VehiclePositions vehicles the state already holds ([the non-revenue flag](non-revenue.md#the-non-revenue-flag)).
 
 ### Profiles
 
