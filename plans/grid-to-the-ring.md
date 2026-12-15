@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [more-depots, street-model]
 specs:
   - specs/world/streets.md
@@ -7,6 +7,8 @@ specs:
   - specs/world/validation.md
   - specs/behaviors/traffic.md
   - specs/screens/map-viewer.md
+  - specs/behaviors/non-revenue.md
+pr: 50
 ---
 
 # Plan: the downtown grid carried out to the ring, with four squares
@@ -37,19 +39,34 @@ Out: any route, stop, trip, time, alignment or shape change, and any realtime by
 
 ## Validation
 
-- [ ] `null-island validate` passes, with T9 and T10 each firing on a world broken that way.
-- [ ] Tests check the new and lengthened streets, their lines, names and classes, that every band street lies inside the ring, the 12th lines left out, the stub rule, the corners, the yard and Farebox Lane clearances, and that nothing new enters Datum Park.
-- [ ] Tests check the four squares' tags, size, place and clearances, and that the street between each square's blocks ends at the cross streets.
-- [ ] Tests check the 32 level crossings: two new on West 7th and West 8th Avenues, 30 where main's roads already crossed, none at Origin Terminal.
-- [ ] The street model is main's plus 24 roads, 218 intersections and 414 segments. Only route 1's runs change: the same ring cut at 56 more corners, its length and direction unchanged.
-- [ ] Every new segment takes its class's typical speed, and every midpoint and point lies more than 1 m inside one district.
-- [ ] Alignments and `shapes.txt` are byte-identical to main's. The schedule changes only in `feed_info.txt`, and realtime feeds are byte-identical at the moments tested. `tests/test_frozen_history.py` passes unedited.
-- [ ] Placeholder buildings fill the band inside the ring and keep off roads, tracks, yards, parks, water and surface rail stations, the same twice.
-- [ ] Both scripts reproduce the committed map, twice the same, and their `--check` passes.
-- [ ] The viewer's headless browser test shows the new streets, squares and buildings, and the default and ring-edge views reach idle.
-- [ ] `specops next` and `specops dag` are valid.
+- [x] `null-island validate` passes, with T9 and T10 each firing on a world broken that way.
+- [x] Tests check the new and lengthened streets, their lines, names and classes, that every band street lies inside the ring, the 12th lines left out, the stub rule, the corners, the yard and Farebox Lane clearances, and that nothing new enters Datum Park.
+- [x] Tests check the four squares' tags, size, place and clearances, and that the street between each square's blocks ends at the cross streets.
+- [x] Tests check the 32 level crossings: two new on West 7th and West 8th Avenues, 30 where main's roads already crossed, none at Origin Terminal.
+- [x] The street model is main's plus 24 roads, 218 intersections and 414 segments. Only route 1's runs change: the same ring cut at 56 more corners, its length and direction unchanged.
+- [x] Every new segment takes its class's typical speed, and every midpoint and point lies more than 1 m inside one district.
+- [x] Alignments and `shapes.txt` are byte-identical to main's. The schedule changes only in `feed_info.txt`, and realtime feeds are byte-identical at the moments tested. `tests/test_frozen_history.py` passes unedited.
+- [x] Placeholder buildings fill the band inside the ring and keep off roads, tracks, yards, parks, water and surface rail stations, the same twice.
+- [x] Both scripts reproduce the committed map, twice the same, and their `--check` passes.
+- [x] The viewer's headless browser test shows the new streets, squares and buildings, and the default and ring-edge views reach idle.
+- [x] `specops next` and `specops dag` are valid.
 
 ## Risks / unknowns
 
 - **Viewer performance.** The placeholder buildings grow by about two thirds. Load and idle are measured before and after.
 - **Route 1 on the ring.** It now crosses 56 more intersections. Traffic is neutral today, so nothing moves. A later signals record on the ring would make it wait at them.
+
+## Notes
+
+- Built in PR #50, rebased on the airport (PR #47) before it was pushed. Rule ids T9 and T10 are street rules, the next free T ids. The airport took M18 to M20.
+- Street model: main's 44 roads, 300 intersections and 568 segments became 68, 518 and 982. Segments with a scheduled bus went from 91 to 147, all of the 56 new ones route 1's on Radius Road. 65.6 km of street: 24 new features, 32.9 km, and 32 lengthened, 32.8 km.
+- Bearing Yard: a 20 m clearance left East 10th Avenue and North 3rd Street ending a few metres apart, and a dead end that crossed the Headway Line to reach the yard. 10 m, and a rule that no dead end crosses a rail line, gave clean corners and no new crossing there.
+- The district rule held: the nearest intersection to a district edge is 1.27 m inside, so no district moved.
+- Three planned deadheads from Waypoint Garage got shorter by the band's streets. The non-revenue table changed with them.
+- Placeholder buildings went from 914 to 1,510, and the old square's boxes took new numbers and heights. Viewer load and idle at the default view barely moved on this machine. Ring views took up to about a second longer to idle, all well under the tests' 60 s.
+- Datum Park's oddity, South 8th Street through it and East 1st and 2nd Avenues ending inside it, is left as it was.
+
+## Follow-ups
+
+- Draw level crossings in the viewer, and let traffic hold buses at them, when the traffic plans reach intersections.
+- Datum Park's oddity, if the owner wants the old grid's streets cleared out of the park.
