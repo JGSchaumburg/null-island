@@ -128,7 +128,9 @@ def test_weekday_morning_draws_every_vehicle_in_the_feed(base, browser):
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
     try:
         p.updates(1)
-        p.page.wait_for_timeout(1500)   # a few frames drawn
+        # A few frames drawn since the update, counted by the page rather than waited out.
+        p.page.evaluate("() => new Promise((done) => { let n = 0; const f = () => (++n >= 3 ? done() : requestAnimationFrame(f));"
+                        " requestAnimationFrame(f); })")
         drawn = p.js("window.__viewer.state.fleet.list.length")
         assert drawn == expected == p.js("window.__viewer.feedCount")
         assert p.js("window.__viewer.state.fleet.inService") == feed_count(base, WEEKDAY_0800)
@@ -172,7 +174,7 @@ def test_city_hall_is_drawn_by_its_parts_beside_the_station_label(base, browser)
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}#17/-0.0005/0.0009/-25/60")
     try:
         p.updates(1)
-        p.page.wait_for_timeout(1500)
+        jump(p, 17, pitch=60, at=(0.0009, -0.0005), bearing=-25)   # the same camera, drawn and its labels placed
         drawn = p.js("[...new Set(window.__viewer.state.map.queryRenderedFeatures({layers: ['buildings-world']})"
                      ".map((f) => f.properties.id))]")
         assert "building/city-hall" not in drawn, "a building with parts is drawn by its parts alone"
@@ -218,7 +220,8 @@ def rendered(p, layer, prop="id"):
 
 
 def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
-    """Move the camera and wait until the map has drawn and placed its labels there."""
+    """Move the camera and wait until the map has drawn and placed its labels there. Returns the seconds it took."""
+    started = time.monotonic()
     # A map that never goes idle there fails here, after 60 s, with what it was still doing, rather than holding the
     # whole run until CI stops it.
     idle = p.page.evaluate("""([lon, lat, zoom, pitch, bearing]) => new Promise((done) => {
@@ -229,6 +232,8 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
         const timer = setTimeout(async () => {
             map.off('render', count);
             const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
+            window.__stall = { frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources,
+                               center: map.getCenter().toArray(), zoom: map.getZoom(), bearing: map.getBearing() };
             // Which layer keeps it drawing: hide each in turn and see whether the map then settles.
             const settles = () => new Promise((ok) => { const t = setTimeout(() => ok(false), 4000); map.once('idle', () => { clearTimeout(t); ok(true); }); map.triggerRepaint(); });
             const culprits = [];
@@ -246,7 +251,12 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
         map.triggerRepaint();
     })""", [at[0], at[1], zoom, pitch, bearing])
     assert idle is True, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}: {idle}"
+    stall = p.js("window.__stall || null")
+    if stall:
+        print(f"\nthe map went idle at zoom {zoom}, {at}, bearing {bearing} only after 60 s and a layer hidden: {stall}")
+        p.js("window.__stall = null")
     p.page.wait_for_timeout(400)
+    return time.monotonic() - started
 
 
 def test_the_stadium_grounds_are_drawn_by_their_tags(base, browser):
@@ -613,11 +623,14 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
     runway, = by("runway")
     gates = by("gate")
     assert len(gates) == 16 and len(by("taxiway")) >= 2 and by("apron"), "the airport is served whole"
+    started = time.monotonic()   # the test is among the slowest on CI: it prints where its time goes
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
     try:
         p.updates(1)
+        loaded = time.monotonic()
         at = centre_of(site["geometry"]["coordinates"][0])
-        jump(p, 14.6, at=at, bearing=45)
+        moves = []
+        moves.append(jump(p, 14.6, at=at, bearing=45))
         assert rendered(p, "aeroway-apron") == [f["id"] for f in by("apron")]
         assert rendered(p, "aeroway-runway") == [runway["id"]]
         assert rendered(p, "aeroway-taxiway") == [f["id"] for f in by("taxiway")]
@@ -629,18 +642,18 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
         # Each runway number at its own end, facing an aircraft landing there.
         (a, b) = runway["geometry"]["coordinates"]
         for end, number in ((a, "14"), (b, "32")):
-            jump(p, 16, at=end, bearing=45)
+            moves.append(jump(p, 16, at=end, bearing=45))
             assert rendered(p, "aeroway-runway-numbers", "number") == [number]
         # Close in at the north-west pier: its gates, their refs, the taxiway centrelines.
         pier = [f for f in gates if f["properties"]["ref"].startswith("A")]
-        jump(p, 16.8, at=centre_of([g["geometry"]["coordinates"] for g in pier] + [pier[0]["geometry"]["coordinates"]]), bearing=45)
+        moves.append(jump(p, 16.8, at=centre_of([g["geometry"]["coordinates"] for g in pier] + [pier[0]["geometry"]["coordinates"]]), bearing=45))
         assert rendered(p, "aeroway-gates") == sorted(f["id"] for f in pier)
         assert rendered(p, "label-gate", "ref") == sorted(f["properties"]["ref"] for f in pier)
         assert rendered(p, "aeroway-taxiway-line") != []
-        jump(p, 11.5, at=at)
+        moves.append(jump(p, 11.5, at=at))
         assert rendered(p, "label-airport", "name") == [], "below zoom 12 the airport takes no label"
         # Last, as the stadium's test does, so no camera move follows with the pointer resting on the map.
-        jump(p, 14.6, at=at, bearing=45)
+        moves.append(jump(p, 14.6, at=at, bearing=45))
         # The label names the airport and gives its code; hovering over it gives the passengers and the gates.
         assert rendered(p, "label-airport", "name") == [site["properties"]["name"]]
         assert rendered(p, "label-airport", "iata") == ["NIL"]
@@ -648,12 +661,16 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
             const f = map.queryRenderedFeatures({layers: ['label-airport']})[0];
             const at = map.project(f.geometry.coordinates); return [at.x, at.y]; })()""")
         # A loaded machine can draw the hover late: move again until the card shows, for up to 10 s.
-        for _ in range(20):
+        hovering = time.monotonic()
+        for pointer in range(1, 21):
             p.page.mouse.move(x + 1, y)
             p.page.mouse.move(x, y)
             p.page.wait_for_timeout(500)
             if p.js("!document.getElementById('details').hidden"):
                 break
+        print(f"\nairport: page {loaded - started:.1f} s, camera {hovering - loaded:.1f} s "
+              f"({', '.join(f'{m:.1f}' for m in moves)} s for each move), card after {pointer} pointer moves in "
+              f"{time.monotonic() - hovering:.1f} s")
         card = p.js("document.getElementById('details-body').innerText")
         assert site["properties"]["name"] in card and "Airport, code NIL" in card
         assert "About 4,000,000 passengers a year, 11,000 a day" in card and "16 gates" in card
