@@ -9,12 +9,16 @@ fixed `at`, the viewer page and its files, and every file in the viewer's manife
 /viewer/vendor/. Each must answer 200 with its content type. The `baseline` VehiclePositions bytes
 must match --pinned, `realistic` must differ from them, and the default profile must be `realistic`.
 The page must be `no-cache` and name each of its own /viewer/ files with a `?v=` version, and a versioned
-file must be cached `immutable` (specs/api/endpoints.md#caching).
+file must be cached `immutable` (specs/api/endpoints.md#caching). Every request is sent with
+`Accept-Encoding: identity`, as urllib sends it, so each body and the pin are the uncompressed bytes. Then each
+feed is fetched again accepting gzip and must come back gzip-encoded, varying by Accept-Encoding, and decode to
+those bytes (specs/api/endpoints.md#compression).
 
 Prints one line per request, `<status> <content type> <bytes> <path>`, and an `::error::` line per
 failure, then exits 1 if there was any. Standard library only, so it also runs inside the image.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import re
@@ -31,10 +35,11 @@ GEOJSON = "application/geo+json"
 VENDOR_TYPES = {".js": "text/javascript", ".css": "text/css", ".proto": "text/plain", ".pbf": PROTOBUF}
 
 
-def fetch(base, path):
-    """(status, media type without parameters, headers, body) for a GET of base + path."""
+def fetch(base, path, headers=None):
+    """(status, media type without parameters, headers, body) for a GET of base + path, the body as sent."""
+    request = urllib.request.Request(base + path, headers={"Accept-Encoding": "identity", **(headers or {})})
     try:
-        with urllib.request.urlopen(base + path, timeout=30) as r:
+        with urllib.request.urlopen(request, timeout=30) as r:
             return r.status, r.headers.get_content_type(), r.headers, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get_content_type(), e.headers, e.read()
@@ -145,6 +150,18 @@ def main(argv=None):
         fail("the default profile's bytes differ from realistic's")
     if bodies[vp][0].get("Null-Island-Profile") != "realistic":
         fail("the default profile is not realistic")
+    # The feeds with gzip decode to the bytes sent without it.
+    for path in [f"/gtfs-rt/{feed}?at={AT}{fmt}" for feed in FEEDS for fmt in ("", "&format=json")]:
+        status, _, headers, wire = fetch(base, path, {"Accept-Encoding": "gzip"})
+        plain = bodies[path][1]
+        encoded = headers.get("Content-Encoding") == "gzip"
+        print(f"{status} gzip {len(wire)} of {len(plain)} {path}", flush=True)
+        if status != 200 or "Accept-Encoding" not in (headers.get("Vary") or ""):
+            fail(f"{path} with gzip answered {status} with Vary {headers.get('Vary')}")
+        elif len(plain) >= 1024 and not encoded:
+            fail(f"{path} was not sent with gzip to a client that accepts it")
+        elif (gzip.decompress(wire) if encoded else wire) != plain:
+            fail(f"{path} with gzip decodes to other bytes than without it")
     version = json.loads(bodies["/version"][1])
     print(f"version: feed {version['feed_version']}, service {version['service_version']}")
 
