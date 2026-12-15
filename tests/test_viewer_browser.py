@@ -232,6 +232,8 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
         const timer = setTimeout(async () => {
             map.off('render', count);
             const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
+            window.__stall = { frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources,
+                               center: map.getCenter().toArray(), zoom: map.getZoom(), bearing: map.getBearing() };
             // Which layer keeps it drawing: hide each in turn and see whether the map then settles.
             const settles = () => new Promise((ok) => { const t = setTimeout(() => ok(false), 4000); map.once('idle', () => { clearTimeout(t); ok(true); }); map.triggerRepaint(); });
             const culprits = [];
@@ -249,6 +251,10 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
         map.triggerRepaint();
     })""", [at[0], at[1], zoom, pitch, bearing])
     assert idle is True, f"the map did not go idle at zoom {zoom}, {at}, bearing {bearing}: {idle}"
+    stall = p.js("window.__stall || null")
+    if stall:
+        print(f"\nthe map went idle at zoom {zoom}, {at}, bearing {bearing} only after 60 s and a layer hidden: {stall}")
+        p.js("window.__stall = null")
     p.page.wait_for_timeout(400)
     return time.monotonic() - started
 
