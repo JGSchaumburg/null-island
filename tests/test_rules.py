@@ -711,7 +711,7 @@ def signal_names_a_corner_twice(w):
 def slowdown_on_a_segment_that_does_not_exist(w):
     w.write_record("world/disruptions/slowdowns/nowhere.toml", {
         "added": "2026-12-13", "high_kmh": 14, "id": "nowhere", "low_kmh": 11, "name": "Nowhere",
-        "profiles": [], "segments": ["grid-x-4/grid-y-9/grid-y-8"]})
+        "profiles": [], "segments": ["grid-x-4/grid-y-13/grid-y-12"]})   # the grid stops at the 11th streets
 
 
 @breaks("T6")

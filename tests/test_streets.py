@@ -346,7 +346,8 @@ def test_the_provisional_buildings_did_not_move(w):
 def test_streets_never_include_the_stadium(st):
     w = world.load(REPO)
     assert "equator-street-east--radius-road" in st.intersections
-    assert {"road/" + r for r in st.roads} == {f["id"] for f in w.map if f["id"].startswith("road/")}
+    full = streets.build(w)   # every road of the map is a street, and nothing else is
+    assert {"road/" + r for r in full.roads} == {f["id"] for f in w.map if f["id"].startswith("road/")}
 
 
 def test_alignments_unchanged_shape(st):

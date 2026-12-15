@@ -455,7 +455,7 @@ def test_the_grid_out_to_the_ring_its_squares_and_its_buildings_are_drawn(base, 
     streets_at = {"road/grid-x+3": (round(3 * step, 5), round(-10.5 * step, 5)),   # East 3rd Avenue, south of the grid
                   "road/grid-x-10": (round(-10 * step, 5), round(0.5 * step, 5)),   # West 10th Avenue, new
                   "road/grid-y+11": (round(0.5 * step, 5), round(11 * step, 5)),   # North 11th Street, new
-                  "road/grid-y-6": (round(10.5 * step, 5), round(-6 * step, 5))}   # South 6th Street, carried east
+                  "road/grid-y-6": (round(9.5 * step, 5), round(-6 * step, 5))}   # South 6th Street, carried east
     world = served_world(base)
     squares = {f["id"]: f for f in world["features"] if f["id"] in (
         "park/graticule-park", "park/scale-bar-square", "park/isoline-square", "park/compass-green")}
