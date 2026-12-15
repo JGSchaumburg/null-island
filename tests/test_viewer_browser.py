@@ -722,8 +722,9 @@ FRAMES_IN = """(ms) => new Promise((done) => {
 
 def test_a_paused_map_stops_drawing(base, browser):
     """Paused, with nothing moving, the map draws no frame: at the default view, and at the runway's 32 end, where on
-    CI it drew about 10 frames a second for a minute because the vehicle layer asked for a frame every frame."""
-    _, by = airport(served_world(base))
+    CI it drew about 10 frames a second for a minute. The vehicle layer asked for a frame every frame, and the label
+    fade let placement run on for ever there."""
+    site, by = airport(served_world(base))
     runway, = by("runway")
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
     try:
@@ -731,7 +732,11 @@ def test_a_paused_map_stops_drawing(base, browser):
         p.page.wait_for_function("window.__viewer.running", timeout=120000)
         p.page.evaluate("new Promise((done) => { const m = window.__viewer.state.map; m.once('idle', done); m.triggerRepaint(); })")
         assert p.page.evaluate(FRAMES_IN, 2000) == 0, "paused at the default view"
-        jump(p, 16, at=runway["geometry"]["coordinates"][1], bearing=45)
+        # The airport test's moves. With labels fading, the last of them kept drawing in about one load in five locally,
+        # and every time on CI: placement alternated the gate labels' copies in two tiles below their layer's minzoom.
+        jump(p, 14.6, at=centre_of(site["geometry"]["coordinates"][0]), bearing=45)
+        for end in runway["geometry"]["coordinates"]:
+            jump(p, 16, at=end, bearing=45)
         assert p.page.evaluate(FRAMES_IN, 2000) == 0, "paused at the runway's 32 end"
         # Played, the vehicles move and the map draws them.
         p.page.click("#play-pause")
