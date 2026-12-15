@@ -2940,6 +2940,10 @@ async function main() {
     container: 'map', style: style(world, alignments, buildings, state.schedule), hash: true,
     center: [0, 0], zoom: 12, pitch: PITCH, maxPitch: 70, attributionControl: false,
     maxBounds: [[-0.2, -0.2], [0.2, 0.2]], minZoom: 10,
+    // Labels come and go at once. With MapLibre's 300 ms fade its label placement can keep alternating a label's
+    // copies in two tiles below its layer's minzoom (the gate labels at zoom 16), and the map never goes idle
+    // (specs/screens/map-viewer.md#map).
+    fadeDuration: 0,
   });
   // The default camera before the first frame, so the map is laid out once, at the camera it shows.
   if (!HAD_HASH) defaultCamera(state.map);
