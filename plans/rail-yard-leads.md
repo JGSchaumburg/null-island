@@ -21,11 +21,13 @@ Out: the timeline ([vehicle-day](vehicle-day.md)).
 
 1. Build the graph from `world/alignments.geojson` and the depots' `track` features with `joins`.
 2. Paths and times, cached per build.
+3. Rule M23 counts deadhead times: each yard's longest pull-out and pull-in join its report and sign-off (deferred from [`depot-records`](depot-records.md)).
 
 ## Validation
 
 - [ ] Bearing Yard's and Antipode Yard's paths and times match the spec's table.
 - [ ] Subway trains of both lines reach their yard through City Hall.
+- [ ] M23 checks `a_n + D_in + sign_off_s < 86400 + d_1 - pull_out_s - D_out - report_s` with each yard's longest deadheads, and still passes (deferred from [`depot-records`](depot-records.md)).
 
 ## Risks / unknowns
 

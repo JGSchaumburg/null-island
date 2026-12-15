@@ -24,12 +24,14 @@ Out: the timeline ([vehicle-day](vehicle-day.md)).
 1. A graph of segments from `null_island.streets`, Dijkstra by length, ties by the bytes of the segment id list.
 2. Pieces and expected waits as the typical day gives them for trips (`traffic-schedule`).
 3. `null-island streets --depot <slug>` prints each deadhead's segments, length and time.
+4. Rule M23 counts deadhead times: each bus depot's longest pull-out and pull-in join its report and sign-off (deferred from [`depot-records`](depot-records.md)).
 
 ## Validation
 
 - [ ] Waypoint Garage's paths and times match the spec's table at 20 km/h, the downtown routes' over the roads of `more-depots` included.
 - [ ] A path's ends are within 15 m of the gate and the stop.
 - [ ] Paths and times are the same on every run and machine.
+- [ ] M23 checks `a_n + D_in + sign_off_s < 86400 + d_1 - pull_out_s - D_out - report_s` with each bus depot's longest deadheads, and still passes (deferred from [`depot-records`](depot-records.md)).
 
 ## Risks / unknowns
 
