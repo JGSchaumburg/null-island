@@ -23,7 +23,7 @@ Out: any other change to motion, detours or loading.
 1. 800.4 m is the distance from 0, 0 to the detour. `Fleet.adopt()` replaces the position arrays with empty ones and they stay at 0, 0 until the next frame. A test read between an update and a slow frame saw that.
 2. `Fleet.ingest` and `Fleet.place` interpolate once they have adopted the new list.
 3. Off path from 3 m: every reported position lies on its shape except a detoured bus's.
-4. The off-path test steps through fixed moments with bounded waits; loading waits get 120 s; a timed-out wait reports what the page showed.
+4. The off-path test steps through fixed moments with bounded waits; loading waits get 120 s; a timed-out wait reports what the page showed; every route a loading test depends on is set before the page opens.
 
 ## Validation
 
@@ -32,4 +32,7 @@ Out: any other change to motion, detours or loading.
 - [x] Reported positions over three days under `baseline` and `realistic` lie on their shapes (0.0 m), except detoured buses (up to 399.6 m).
 - [x] The three tests and the new one pass 20 runs of 20 under a load average of 12 to 18.
 - [x] The whole suite with `--viewer` and `--gtfs-rt-js`: 1072 passed, and one service test that this change does not touch failed once under load and passed alone three times.
-- [x] CI green on the pull request twice.
+
+## Notes
+
+- The first CI run of this pull request failed `test_a_stalled_file_times_out_into_its_message`: the new wait message showed the page running, because the test set its route after opening the page and the schedule request had already gone out. Routes are now set before the page opens in every loading test that depends on one, and the shortened stall limit is 5 s so no other file trips it on a busy runner.
