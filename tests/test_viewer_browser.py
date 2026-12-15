@@ -222,11 +222,20 @@ def jump(p, zoom, pitch=0, at=STADIUM_AT, bearing=0):
         let frames = 0;
         const count = () => { frames++; };
         map.on('render', count);
-        const timer = setTimeout(() => {
+        const timer = setTimeout(async () => {
             map.off('render', count);
             const sources = Object.keys(map.getStyle().sources).filter((id) => !map.isSourceLoaded(id));
-            done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources,
-                   placing: Boolean(map.style && map.style.placement && !map.style.placement.isDone && false) });
+            // Which layer keeps it drawing: hide each in turn and see whether the map then settles.
+            const settles = () => new Promise((ok) => { const t = setTimeout(() => ok(false), 4000); map.once('idle', () => { clearTimeout(t); ok(true); }); map.triggerRepaint(); });
+            const culprits = [];
+            for (const l of map.getStyle().layers) {
+                if (l.type === 'background' || map.getLayoutProperty(l.id, 'visibility') === 'none') continue;
+                map.setLayoutProperty(l.id, 'visibility', 'none');
+                if (await settles()) culprits.push(l.id);
+                map.setLayoutProperty(l.id, 'visibility', 'visible');
+                if (culprits.length >= 3) break;
+            }
+            done({ frames, loaded: map.loaded(), tiles: map.areTilesLoaded(), moving: map.isMoving(), sources, culprits });
         }, 60000);
         map.once('idle', () => { clearTimeout(timer); map.off('render', count); done(true); });
         map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
