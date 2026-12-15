@@ -19,7 +19,7 @@ import shapely
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from . import detours, fleet, geojson, streets, tracks, traffic
+from . import deadheads, detours, fleet, geojson, streets, tracks, traffic
 from .world import ALIGNMENTS, KIND, MAP, SHEETS
 
 # The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
@@ -1437,7 +1437,7 @@ def m23_no_unit_on_two_blocks(ctx):
     blocks = _depot_blocks(ctx)
     if blocks is None:
         return
-    deadheads = dict(_yard_deadheads(ctx))
+    yards = dict(_yard_deadheads(ctx))
     modes = by_id(ctx.w.records("modes"))
     services = [r for r in ctx.w.records("services") if isinstance(r.get("id"), str)]
     pairs = []
@@ -1451,7 +1451,7 @@ def m23_no_unit_on_two_blocks(ctx):
         pull_out = (modes.get(mode) or {}).get("pull_out_s")
         if not isinstance(pull_out, int):
             continue  # S5
-        d_out, d_in = deadheads.get(wid, (0, 0))
+        d_out, d_in = yards.get(wid) or _bus_deadhead_times(ctx, wid, mode)
         for a, b in pairs:
             if not per.get(a) or not per.get(b):
                 continue
@@ -1461,6 +1461,30 @@ def m23_no_unit_on_two_blocks(ctx):
                 yield wid, (f"its last sign-off of {a} service, {sign_off} s, is not before its first report of "
                             f"{b} service the next day, {report} s from the same midnight, with its longest "
                             f"pull-in of {d_in} s and pull-out of {d_out} s: a unit could be on two blocks at once")
+
+
+def _bus_deadheads(ctx):
+    """The bus deadheads of the world (null_island.deadheads), or None when a broken world cannot give them:
+    other rules report why."""
+    if "_deadheads" not in ctx.__dict__:
+        got = None
+        if ctx.places is not None and _schedule(ctx) is not None:
+            try:
+                got = deadheads.build(ctx.w, tr=traffic.Traffic(ctx.w, ctx.places.st), sched=_schedule(ctx))
+            except Exception:
+                got = None
+        ctx.__dict__["_deadheads"] = got
+    return ctx.__dict__["_deadheads"]
+
+
+def _bus_deadhead_times(ctx, wid, mode):
+    """(D_out, D_in): a bus depot's longest pull-out and pull-in, in whole seconds, from its deadhead paths over
+    the streets. (0, 0) for a depot that is not a bus depot, or whose deadheads cannot be planned."""
+    if mode == "bus":
+        d = _bus_deadheads(ctx)
+        if d is not None:
+            return d.longest(wid)
+    return 0, 0
 
 
 # ---------------------------------------------------------------- Network
