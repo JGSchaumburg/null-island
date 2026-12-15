@@ -22,15 +22,15 @@ The viewer reads only public endpoints of the same service, the same ones any cl
 | Data | From |
 |---|---|
 | Base map | `/world/map.geojson` |
-| Stations, stops and line colours | `/gtfs/schedule.zip` (`stops.txt`, `routes.txt`) |
+| Stations, stops and line colours | `/viewer/schedule-tables.zip` (`stops.txt`, `routes.txt`), the schedule's own tables ([Assets](#assets)) |
 | Line and route alignments | `/world/alignments.geojson` |
-| Trip shapes, headsigns and trip to shape lookups | `/gtfs/schedule.zip` (`trips.txt`, `shapes.txt`) |
+| Trip shapes, headsigns and trip to shape lookups | `/viewer/schedule-tables.zip` (`trips.txt`, `shapes.txt`) |
 | Vehicles | `/gtfs-rt/vehicle-positions` in protobuf, the public feed |
 | Delays, cancelled trips, skipped stops and detours | `/gtfs-rt/trip-updates` in protobuf, with its `TripModifications`, `Shape` and `Stop` entities ([Disruptions](#disruptions)) |
 | Alerts | `/gtfs-rt/alerts` in protobuf ([Disruptions](#disruptions)) |
 | Provisional buildings | `/viewer/buildings.geojson` ([Buildings](#buildings)) |
 
-The viewer reads the schedule zip in the browser and unpacks only the files above, plus `feed_info.txt` for the feed's first and last dates ([Time controls](#time-controls)). It never unpacks `stop_times.txt`, the largest file, which drawing does not need. It decodes all three realtime feeds with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets. It decodes a detour's `encoded_polyline` itself, by Google's polyline algorithm at precision 5, as the [detours spec](../behaviors/disruption.md#detours) writes it.
+The viewer reads the schedule's tables in the browser: the files above, plus `feed_info.txt` for the feed's first and last dates ([Time controls](#time-controls)). It reads them from `/viewer/schedule-tables.zip`, which holds exactly those five files of `/gtfs/schedule.zip`, each with the same bytes ([Assets](#assets)). It never reads `stop_times.txt`, which drawing does not need. That file is 325 kB of the published zip's 349 kB, so a phone would spend most of the schedule's download on it. It decodes all three realtime feeds with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets. It decodes a detour's `encoded_polyline` itself, by Google's polyline algorithm at precision 5, as the [detours spec](../behaviors/disruption.md#detours) writes it.
 
 It makes no request to any other host: no third-party basemap, tile server, font service or analytics. Map glyphs and every script it loads are served by the service.
 
@@ -42,12 +42,14 @@ It makes no request to any other host: no third-party basemap, tile server, font
 | `/viewer/<file>` | The page's own script and style sheet, from the `null_island` package |
 | `/viewer/vendor/<file>` | Pinned third-party files: MapLibre GL JS and its style sheet, the deck.gl core, layers and MapLibre modules, protobuf.js, fflate (to unzip), `gtfs-realtime.proto`, and the glyphs for the map labels |
 | `/viewer/buildings.geojson` | The provisional buildings ([Buildings](#buildings)) |
+| `/viewer/schedule-tables.zip` | The schedule's tables the map draws from: `stops.txt`, `routes.txt`, `trips.txt`, `shapes.txt` and `feed_info.txt` of `/gtfs/schedule.zip`, each with the same bytes, in that order, zipped the way the published zip is. It is built when the service starts, from the same texts as the published zip, so the same world gives the same bytes. It is not a feed: a consumer reads `/gtfs/schedule.zip`, which it leaves unchanged. |
 
 - Every third-party file is pinned to an exact version and a SHA-384 hash in one manifest in the package. The page loads each script and style sheet with that hash as its subresource integrity.
 - Third-party files are not committed. `null-island viewer-assets` downloads them from the URLs in the manifest into `dist/viewer/vendor/` under the repo root, checks every hash, and writes nothing that fails. The container image runs it when it is built, so the running service makes no network call ([architecture](../architecture.md#container-and-hosting)).
 - The service loads the vendor files at startup and serves only those whose hash matches. Without them `/` still answers, and the page says the viewer's libraries are not installed and how to install them. The feeds are not affected.
 - Unknown paths under `/viewer/` answer `404` like any unknown path.
-- The page is always revalidated, and every file it loads from `/viewer/` is addressed by its content, `/viewer/<file>?v=<version>`, and cached forever ([caching](../api/endpoints.md#caching)). The page links its scripts and style sheets with their versions. The script fetches three kinds of file itself: `gtfs-realtime.proto`, `buildings.geojson` and the glyphs. It reads their versioned addresses from a JSON block in the page, `<script type="application/json" id="viewer-assets">`, and falls back to the plain addresses without it.
+- The page is always revalidated, and every file it loads from `/viewer/` is addressed by its content, `/viewer/<file>?v=<version>`, and cached forever ([caching](../api/endpoints.md#caching)). The page links its scripts and style sheets with their versions. The script fetches four kinds of file itself: `gtfs-realtime.proto`, `buildings.geojson`, `schedule-tables.zip` and the glyphs. It reads their versioned addresses from a JSON block in the page, `<script type="application/json" id="viewer-assets">`, and falls back to the plain addresses without it.
+- The page asks for its data while its scripts download, not after they have run. After its scripts it lists a `<link rel="preload" as="fetch" crossorigin="anonymous">` for each file the first view needs: `/world/map.geojson`, `/world/alignments.geojson`, the buildings, the schedule tables, `gtfs-realtime.proto` and the glyphs the default view's labels use (`Noto Sans Medium`, 0 to 255), at the same addresses the script and the map read them from, so each is downloaded once. The other glyphs load when a label that needs them comes into view.
 
 ## Display Rules
 
@@ -198,9 +200,11 @@ A person on a slow phone must always be able to tell whether the map is loading,
 |---|---|
 | The page's scripts | `Loading the map viewer` |
 | The base map (`map.geojson` and `alignments.geojson`), the buildings, the schedule and the feed format (`gtfs-realtime.proto`), read together | `Loading the base map, the buildings, the schedule and the feed format`, naming only those still on their way |
-| MapLibre building the map from them | `Drawing the map` |
-| The first read of the feeds ([Reading the feeds](#reading-the-feeds)) | `Waiting for the first vehicle positions` |
+| MapLibre building the map from them, while the first read of the feeds goes out beside it | `Drawing the map` |
+| The first read of the feeds ([Reading the feeds](#reading-the-feeds)), when it is still on its way once the map is drawn | `Waiting for the first vehicle positions` |
 | While playing, the drawn time waiting for the second update before it can move ([the rule for smooth motion](#vehicles)) | `Starting the clock` |
+
+The first read of the feeds is sent as soon as the files are in, so it travels while the map is drawn rather than after. What it brings is decoded and drawn once the map is, so decoding takes no time from drawing: the vehicles, the detours and the alerts appear together. The map is set to its default camera before its first frame, so it is laid out once, at the view it shows. When it is in before the map is drawn, the line goes from `Drawing the map` to the next step, and `Waiting for the first vehicle positions` is not shown.
 
 The line goes away when the clock is running, that is when the drawn time has moved past the first update's moment, or, on a page that is paused, when the paused moment is shown. At 1 time the clock starts about one update interval (5 seconds) after the first vehicles are drawn: the drawn time runs one interval behind the newest update, so it can move only once a second update has come.
 
@@ -300,7 +304,7 @@ The target is 60 frames per second while animating a few hundred vehicles (the t
 
 ### Vehicle layer
 
-Vehicles are drawn with a deck.gl `IconLayer` interleaved in the MapLibre map (`MapboxOverlay` with `interleaved: true`), below the buildings. Each frame the viewer interpolates every vehicle along its shape on the CPU, by the rule for smooth motion above, and updates only the position and angle attributes. The drawn positions are worked out again whenever an update or a fixed moment is taken, before anything reads them, so no reader (the layer, picking, the page's own checks) ever sees a vehicle at a position these rules did not give. In particular a vehicle is never read at the array's empty value, longitude 0 and latitude 0, the middle of the island. It does not rebuild a MapLibre GeoJSON source per frame, and it does not use a path layer timed on the GPU.
+Vehicles are drawn with a deck.gl `IconLayer` interleaved in the MapLibre map (`MapboxOverlay` with `interleaved: true`), below the buildings. Each frame the viewer interpolates every vehicle along its shape on the CPU, by the rule for smooth motion above, and updates only the position and angle attributes. The drawn positions are worked out again whenever an update or a fixed moment is taken, before anything reads them, so no reader (the layer, picking, the page's own checks) ever sees a vehicle at a position these rules did not give. In particular a vehicle is never read at the array's empty value, longitude 0 and latitude 0, the middle of the island. It does not rebuild a MapLibre GeoJSON source per frame, and it does not use a path layer timed on the GPU. It gives the layer new positions only in a frame where something it draws has changed (a position, an angle, a colour, a size or the markers' scale), so the layer asks the map for a frame only then. A map that is paused, or whose vehicles wait for an update, draws nothing until the camera, a label or a vehicle moves, and goes idle. Before 2026-12-15 the layer was given new positions every frame and the map drew continuously, paused or not: about 8 frames a second at the default view in software WebGL with no vehicle moving.
 
 ### What the motion prototype measured
 
