@@ -237,10 +237,16 @@ jobs:
 
   viewer:
     # Check 9: the map viewer in headless Chromium against the real service, with the pinned viewer
-    # files. Playwright is pinned by the browser extra and installs the Chromium build it was released with.
-    name: Map viewer (headless browser)
+    # files. Playwright is pinned by the browser extra and installs the Chromium build it was released with. The tests
+    # run in parallel parts, each every Nth test from its own (tests/conftest.py, --viewer-part), so each part stays well
+    # inside its limit; publish needs this job, so it waits for every part. Each part prints its 15 slowest tests.
+    name: Map viewer (headless browser, part ${{ matrix.part }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -257,7 +263,7 @@ jobs:
       - name: Fetch and check the viewer's pinned files
         run: null-island viewer-assets
       - name: Run the headless check
-        run: pytest tests/test_viewer_browser.py --viewer -s
+        run: pytest tests/test_viewer_browser.py --viewer -s --durations=15 --viewer-part "${{ matrix.part }}/3"
 
   docs:
     # Check 8 (links, the plans graph) and the half of 7 that says no generated file is committed.
