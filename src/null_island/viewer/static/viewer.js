@@ -746,7 +746,7 @@ const STEER_INTERVALS = 2;                   // a clock error is closed over abo
 const RISE = 0.1;                            // how far the arrival estimate rises per earlier-than-expected update
 const SNAP_INTERVALS = 4;                    // a longer gap between drawn and newest is drawn at once
 const SLIDE_MS = 250;                        // a step or a pause slides every vehicle there in this much real time
-const OFF_PATH_M = 15;                       // a reported position farther than this from its shape is off every known path
+const OFF_PATH_M = 3;                        // a reported position farther than this from its shape is off every known path
 
 // A vehicle's distance along its shape at drawn time d: its slide from (t0, s0) to (t1, s1).
 function slideAt(v, d) {
@@ -940,6 +940,7 @@ class Fleet {
     this.steer(t, now, d, snap);
     if (snap) this.snaps++;
     this.updates++;
+    this.interpolate(now);   // adopt() emptied the positions: never leave them for a reader to see at 0, 0
     return true;
   }
 
@@ -1045,6 +1046,7 @@ class Fleet {
     this.setSpeed(0);
     this.tween = d0 !== null && ms > 0 ? { at: now, ms, d0, d1: t } : null;
     this.updates++;
+    this.interpolate(now);   // as in ingest
   }
 
   slide(v, t0, s0, t1, s1) {

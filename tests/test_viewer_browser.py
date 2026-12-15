@@ -794,18 +794,27 @@ def test_the_motion_rule_holds_through_a_detour(base, browser):
         p.updates(3)
         p.js("window.__viewer.state.fleet.check(performance.now())")
         p.js(SAMPLER)
-        seen, off = 0, 0.0
+        seen, off, worst = 0, 0.0, None
         for _ in range(12):
             p.page.wait_for_timeout(500)
             check = p.js("window.__viewer.state.fleet.check(performance.now())")
             assert check["aheadOfLatestUpdate"] == 0 and check["behindPreviousDrawn"] == 0
             assert check["fasterThanBound"] == 0 and check["maxOffShapeM"] < 0.5
-            bus = p.js("window.__viewer.state.fleet.snapshot().filter((v) => v.id === 'route/bus-7/weekday/2'"
-                       " && v.trip === 'route/bus-7/weekday/0/094500')")
+            # What is drawn for the bus, and why: its reported position, its shape, whether it is off every known path,
+            # and the viewer's trip updates state, so a failure on a busy machine names its cause.
+            bus = p.js("""(() => { const st = window.__viewer.state, f = st.fleet, D = st.disruptions;
+              return f.snapshot().map((x, i) => ({ ...x, v: f.list[i] })).filter((x) => x.id === 'route/bus-7/weekday/2'
+                && x.trip === 'route/bus-7/weekday/0/094500').map((x) => ({ lon: x.lon, lat: x.lat, s: x.s,
+                  free: Boolean(x.v.free), detourShape: x.v.shape !== st.schedule.shapes.get(x.v.trip.shape),
+                  reported: [x.v.vp.position.longitude, x.v.vp.position.latitude], feedT: x.v.feedT, tCur: f.tCur,
+                  tuTrouble: D.trouble['trip-updates'], tuAt: D.tuAt, updates: f.updates })); })()""")
             seen += len(bus)
-            off = max([off] + [distance_to_line(modified, b["lon"], b["lat"]) for b in bus])
+            for b in bus:
+                d = distance_to_line(modified, b["lon"], b["lat"])
+                if d > off:
+                    off, worst = d, b
         assert seen == 12
-        assert off < 2, f"the detoured bus was drawn {off:.1f} m off its detour"
+        assert off < 2, f"the detoured bus was drawn {off:.1f} m off its detour: {worst}"
         w = p.js("window.__jumps")
         assert w["jumps"] == [] and w["ahead"] == 0 and w["behind"] == 0 and w["fast"] == 0, w
         p.clean(base)
@@ -1282,8 +1291,8 @@ def test_a_detoured_bus_is_drawn_where_the_feed_puts_it(base, browser, speed, ev
               f"before, {after['between']:.2f} m after; {after['samples']} samples")
         # Without the detour's shape the bus is off every path the viewer knows. It used to be projected onto its
         # scheduled shape, about 400 m from where the feed puts it; it is drawn where reported instead.
-        # Within 15 m of its route, as where the detour turns off, it stays on its route, so never more than 15 m out.
-        assert before["offPath"] == 1 and before["atUpdate"] < 15 and before["between"] < 1.5, before
+        # Within 3 m of its route, as where the detour turns off, it stays on its route, so never more than 3 m out.
+        assert before["offPath"] == 1 and before["atUpdate"] < 3 and before["between"] < 1.5, before
         assert after["offPath"] == 0
         assert after["onTrip"] > 100
         assert after["atUpdate"] < 1.5 and after["between"] < 1.5
@@ -2055,7 +2064,7 @@ def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
         before = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, False, "route/bus-7/weekday/3",
                                                 "route/bus-7/weekday/0/100000", street, None])
         print(f"\nWest 5th Avenue at 60x: drawn against feed {before['atUpdate']:.1f} m before, {after['atUpdate']:.2f} m after")
-        assert before["offPath"] >= 1 and before["atUpdate"] < 15, before   # drawn where reported, not on its route
+        assert before["offPath"] >= 1 and before["atUpdate"] < 3, before   # drawn where reported, not on its route
         assert after["offPath"] == 0
         assert after["onTrip"] > 100 and after["atUpdate"] < 1.5 and after["between"] < 1.5 and after["jumps"] == []
         assert after["ahead"] == 0 and after["behind"] == 0 and after["fast"] == 0, after
@@ -2104,16 +2113,27 @@ class Loading:
         self.page.add_init_script(WATCH)
         if limits:
             self.page.add_init_script(f"window.__viewerLimits = {json.dumps(limits)};")
+        # Routes are set before the page is opened, so no request can slip past them. "hold" stalls the request.
         for pattern, handler in routes:
-            self.page.route(pattern, handler)
+            self.page.route(pattern, self.hold if handler == "hold" else handler)
         self.page.goto(f"{base}{path}", wait_until="commit")
 
     def js(self, expr):
         return self.page.evaluate(expr)
 
     def wait(self, expr, timeout=120000):
-        """Wait for a condition on window.__viewer, which exists once the script has run."""
-        self.page.wait_for_function(f"window.__viewer && ({expr})", timeout=timeout)
+        """Wait for a condition on window.__viewer, which exists once the script has run. On a timeout, say what the
+        page showed, so a failure on a busy machine names its cause."""
+        try:
+            self.page.wait_for_function(f"window.__viewer && ({expr})", timeout=timeout)
+        except Exception as e:
+            state = self.page.evaluate("""() => { const V = window.__viewer || {}; const f = V.state && V.state.fleet;
+              return { ready: V.ready, running: V.running, loading: V.loading, problem: V.problem, reconnecting: V.reconnecting,
+                errors: (V.errors || []).slice(-5), updates: V.updates, tCur: f ? f.tCur : null,
+                pending: V.time ? V.time.pending : null, moment: V.time ? V.time.moment : null,
+                status: (document.getElementById('status') || {}).textContent,
+                clock: (document.getElementById('clock') || {}).textContent }; }""")
+            raise AssertionError(f"waited {timeout} ms for {expr}; the page showed {state}") from e
 
     def hold(self, route):
         """A route handler that never answers: the request stalls."""
@@ -2217,12 +2237,13 @@ def test_a_file_that_fails_is_named_and_retry_reads_only_it(base, browser, patte
 
 
 def test_a_stalled_file_times_out_into_its_message(base, browser):
-    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", limits={"stall": 1500})
-    p.page.route("**/gtfs/schedule.zip*", p.hold)
+    # 5 s, not the real 20 s, to keep the test short; long enough that no other file stalls on a busy machine.
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", limits={"stall": 5000},
+                routes=[("**/gtfs/schedule.zip*", "hold")])
     try:
-        p.wait("window.__viewer.problem !== null", timeout=30000)
-        assert p.problem() == "Could not load the schedule: no answer for 1.5 seconds."
-        assert p.js("STALL_MS === 1500 && LIMITS.poll === 10000 && LIMITS.map === 60000 && LIMITS.context === 3000")
+        p.wait("window.__viewer.problem !== null", timeout=120000)
+        assert p.problem() == "Could not load the schedule: no answer for 5 seconds."
+        assert p.js("STALL_MS === 5000 && LIMITS.poll === 10000 && LIMITS.map === 60000 && LIMITS.context === 3000")
         p.page.unroute("**/gtfs/schedule.zip*")
         p.page.click("#retry")
         p.wait("window.__viewer.running")
@@ -2252,11 +2273,14 @@ def test_a_map_that_draws_late_clears_its_message(base, browser):
 
 @pytest.mark.parametrize("how", ["refused", "stalled"])
 def test_the_first_positions_read_failing_shows_retry_on_a_paused_page(base, browser, how):
-    p = Loading(browser, base, f"/?at={WEEKDAY_0800}", limits={"poll": 1500})
-    p.page.route("**/gtfs-rt/vehicle-positions*", fail_with(503) if how == "refused" else p.hold)
+    # The read's own 10 s limit: a shorter one could also give up the read after Retry on a busy machine.
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}",
+                routes=[("**/gtfs-rt/vehicle-positions*", fail_with(503) if how == "refused" else "hold")])
     try:
+        # Loading takes up to the 120 s every page here is given; the read's own failure follows within its limit.
+        p.wait("window.__viewer.ready", timeout=120000)
         p.wait("window.__viewer.problem !== null", timeout=60000)
-        reason = "the service answered 503" if how == "refused" else "no answer for 1.5 seconds"
+        reason = "the service answered 503" if how == "refused" else "no answer for 10 seconds"
         assert p.problem() == f"Could not read the first vehicle positions: {reason}."
         p.page.unroute("**/gtfs-rt/vehicle-positions*")
         p.page.click("#retry")
@@ -2339,7 +2363,7 @@ def test_a_press_of_resume_and_of_space_while_loading_is_kept(base, browser):
         for _ in range(2):
             p.page.keyboard.press(" ")
         assert p.js("document.getElementById('play-pause').getAttribute('aria-pressed')") == "false"
-        p.wait("window.__viewer.running", timeout=60000)
+        p.wait("window.__viewer.running", timeout=120000)
         assert p.js("window.__viewer.time.playing") is True
         p.wait("window.__viewer.state.fleet.drawnTime(performance.now()) > Date.parse('2027-03-01T08:00:30Z') / 1000",
                timeout=30000)
@@ -2386,6 +2410,7 @@ def test_coming_back_retries_a_failed_step(base, browser):
 
 
 # A detoured bus whose detour has not been read (specs/screens/map-viewer.md#vehicles, off every known path).
+SCHEDULED_SHAPE = "window.__viewer.state.schedule.shapes.get(window.__viewer.state.schedule.trips.get('%s').shape)"
 OFF_PATH_SAMPLE = """(id) => { const st = window.__viewer.state, f = st.fleet; f.interpolate(performance.now());
   const i = f.list.findIndex((v) => v.id === id); if (i < 0) return null; const v = f.list[i];
   return { lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], free: Boolean(v.free),
@@ -2393,35 +2418,45 @@ OFF_PATH_SAMPLE = """(id) => { const st = window.__viewer.state, f = st.fleet; f
            status: document.getElementById('status').textContent, check: f.check(performance.now()) }; }"""
 
 
+# Moments when route 7 bus #2 is on its East 6th Avenue detour (10:01:33 to 10:09:01 on 2026-12-17), far from its
+# route. The test steps through them as fixed moments, so nothing depends on how fast the page loads or polls.
+OFF_PATH_MOMENTS = ["2026-12-17T10:04:00Z", "2026-12-17T10:05:00Z", "2026-12-17T10:06:00Z", "2026-12-17T10:07:00Z"]
+
+
 @pytest.mark.parametrize("how", ["refused", "stalled"])
 def test_a_detoured_bus_is_never_drawn_off_its_detour_when_trip_updates_are_missing(base, browser, how):
-    """The trip updates read that carries the detour's shape fails or stalls past its limit: the bus is drawn where
-    the feed reports it, on its detour, never projected onto its regular route, and the status line says so. Once
-    the trip updates are read, it is back on its detour's shape."""
+    """The trip updates read that carries the detour's shape fails or stalls past its limit: at each moment the bus is
+    drawn where the feed reports it, on its detour and off its regular route, never projected onto the route, and
+    the status line says so. Once the trip updates are read, it is back on its detour's shape."""
     detour = modified_shape(base, DETOUR_MOMENT)
-    p = Loading(browser, base, "/?at=2026-12-17T10:01:00Z&speed=20", limits={"poll": 1500} if how == "stalled" else None)
-    held = []
-    p.page.route("**/gtfs-rt/trip-updates*", (lambda route: route.fulfill(status=503, body="{}"))
-                 if how == "refused" else (lambda route: held.append(route)))
+    route_shape = SCHEDULED_SHAPE % DETOUR_TRIP
+    # The read's own 10 s limit: a shorter one could also give up a slow positions read on a busy machine.
+    p = Loading(browser, base, f"/?at={OFF_PATH_MOMENTS[0]}&resume=60",
+                routes=[("**/gtfs-rt/trip-updates*", (lambda route: route.fulfill(status=503, body="{}"))
+                         if how == "refused" else "hold")])
     try:
-        p.wait("window.__viewer.updates >= 3", timeout=120000)
-        samples = []
-        for _ in range(24):
-            p.page.wait_for_timeout(500)
+        for k, at in enumerate(OFF_PATH_MOMENTS):
+            if k:
+                p.page.click("#step-forward")   # one minute: the next fixed moment
+            t = epoch_of(at)
+            # Bounded wait on what the viewer reports, not on samples landing in a window.
+            p.wait(f"window.__viewer.state.fleet && window.__viewer.state.fleet.tCur === {t} && !window.__viewer.time.pending"
+                   " && document.getElementById('status').textContent.includes('drawn where reported')", timeout=60000)
+            p.page.wait_for_timeout(300)   # past the step's slide
             s = p.js(f"({OFF_PATH_SAMPLE})('{DETOUR_BUS}')")
-            if s:
-                samples.append(s)
-                assert distance_to_line(detour, s["lon"], s["lat"]) < 1, s   # never off its detour
-                assert s["check"]["offPathNotAtFeed"] == 0 and s["check"]["maxOffShapeM"] < 0.5, s["check"]
-        free = [s for s in samples if s["free"]]
-        assert free, "the bus never left its route in the samples"
-        assert all("Trip updates not read" in s["status"] for s in free)
-        assert all("1 vehicle drawn where reported: its path is not known" in s["status"] for s in free)
-        # The trip updates come back: the bus is on its detour's shape again, and the line clears.
+            assert s and s["free"], (at, s)
+            assert distance_to_line(detour, s["lon"], s["lat"]) < 1, (at, s)          # on its detour
+            assert p.js(f"distanceToShape({route_shape}, {s['lon']}, {s['lat']})") > 3, (at, s)   # off its route
+            assert s["check"]["offPath"] == 1 and s["check"]["offPathNotAtFeed"] == 0, s["check"]
+            assert s["check"]["maxOffShapeM"] < 0.5, s["check"]
+            assert "Trip updates not read" in s["status"], s["status"]
+            assert "1 vehicle drawn where reported: its path is not known" in s["status"], s["status"]
+        # The trip updates come back: one step on, the bus is on its detour's shape again, and the lines clear.
         p.page.unroute("**/gtfs-rt/trip-updates*")
-        p.wait(f"(() => {{ const v = window.__viewer.state.fleet.byId.get('{DETOUR_BUS}'); return v && !v.free; }})()",
-               timeout=30000)
-        p.page.wait_for_timeout(1500)
+        p.page.click("#step-forward")
+        p.wait(f"(() => {{ const v = window.__viewer.state.fleet.byId.get('{DETOUR_BUS}'); return v && !v.free"
+               " && !document.getElementById('status').textContent.includes('not read'); })()", timeout=60000)
+        p.page.wait_for_timeout(300)
         s = p.js(f"({OFF_PATH_SAMPLE})('{DETOUR_BUS}')")
         assert not s["free"] and not s["scheduled"] and distance_to_line(detour, s["lon"], s["lat"]) < 1, s
         assert "drawn where reported" not in s["status"] and "Trip updates not read" not in s["status"]
@@ -2436,6 +2471,40 @@ def test_no_vehicle_is_off_its_path_when_the_feeds_are_read(base, browser):
         p.updates(4)
         check = p.js("window.__viewer.state.fleet.check(performance.now())")
         assert check["offPath"] == 0 and check["vehicles"] > 0, check
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_drawn_positions_are_never_read_empty_after_an_update(base, browser):
+    """Taking an update replaces the position arrays. Read before the next frame, as the page's checks and picking
+    may, every vehicle is where the rules put it, never at the empty value 0, 0, the middle of the island
+    (specs/screens/map-viewer.md#vehicle-layer). Under load, a read between an update and the next frame found the
+    detoured bus 800.4 m off its detour: the distance from 0, 0 to the detour."""
+    p = Page(browser, f"{base}/?at={DETOUR_MOMENT}")
+    try:
+        ready(p)
+        out = p.js("""async () => {
+          const st = window.__viewer.state;
+          const read = async (at) => { const r = await fetch(`/gtfs-rt/vehicle-positions?at=${at}`);
+            return FeedMessage.toObject(FeedMessage.decode(new Uint8Array(await r.arrayBuffer())), { longs: Number, enums: String, defaults: false }); };
+          const res = [];
+          const look = (f, how) => f.list.forEach((v, i) => {
+            const lon = f.positions[i * 2], lat = f.positions[i * 2 + 1];
+            // On its shape, or, off every known path, exactly where the feed reports it. A vehicle may truly stand at
+            // 0, 0: Origin station is there.
+            const r = v.vp.position;
+            res.push({ how, id: v.id, at: [lon, lat],
+                       off: v.free ? Math.hypot(lon - r.longitude, lat - r.latitude) * 111320 : distanceToShape(v.shape, lon, lat) });
+          });
+          const f = new Fleet(st.schedule, 60, st.disruptions);
+          f.ingest(await read('2026-12-17T10:05:00Z'), 1000); look(f, 'first update');
+          f.ingest(await read('2026-12-17T10:06:00Z'), 2000); look(f, 'next update');
+          f.place(await read('2026-12-17T10:07:00Z'), 3000, 250); look(f, 'fixed moment');
+          return res; }""")
+        assert len(out) > 100
+        bad = [r for r in out if r["off"] > 0.5]
+        assert bad == [], bad[:5]
         p.clean(base)
     finally:
         p.close()
