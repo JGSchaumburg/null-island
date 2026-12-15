@@ -7,9 +7,10 @@ here reads the clock, does I/O or keeps state between calls: the same inputs giv
 order, on any machine.
 
 Factors change how long vehicles dwell and how long they take between stops, cancel trips, skip stops and
-send trips on detours (specs/behaviors/disruption.md). Model.runs walks a block's trips on a service date and
-gives each one as it actually runs (Run); a detoured trip runs as its modified trip, a TripTimes of its own.
-The vehicle and the predictions at `t` are read from those runs. Alerts and the detours' TripModifications are
+send trips on detours (specs/behaviors/disruption.md). Model.walk walks a block's day on a service date and
+gives each trip as it actually runs (Run) and each deadhead around and between them (vehicle_day.Move); a
+detoured trip runs as its modified trip, a TripTimes of its own. The vehicle and the predictions at `t` are read
+from that walk (specs/behaviors/non-revenue.md#the-day-as-it-runs). Alerts and the detours' TripModifications are
 read from the records alone.
 
     from null_island import realtime, schedule, world
@@ -25,20 +26,23 @@ from dataclasses import dataclass
 from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
-from . import detours, profiles, schedule
+from . import detours, profiles, schedule, vehicle_day
 
 STEP = 5                  # the update step, in seconds (specs/feeds/gtfs-realtime.md#common-to-all-three-feeds)
 WINDOW = 3600             # TripUpdates reports trips that start no more than this many seconds after t
-MAX_TURNAROUND = 1200     # max_turnaround_s: a longer wait between trips is a vehicle parked, out of the feed
+MAX_TURNAROUND = vehicle_day.MAX_TURNAROUND   # max_turnaround_s: a longer wait is out of the feed
 
-# What a block's vehicle is doing at a moment. The model keeps all of them; only the GTFS Realtime
-# serializers decide which are public (IN_SERVICE), so other outputs can later report the rest.
-ON_TRIP = "on_trip"                 # running a trip: d_1 <= t < a_n
+# What a block's vehicle is doing at a moment (specs/behaviors/non-revenue.md#the-day-as-it-runs). The model
+# keeps all of them; only the GTFS Realtime serializers decide which are public (IN_SERVICE), so other outputs
+# can later report the rest.
+IN_DEPOT = "in_depot"               # before its first pull-out leaves, or between a mid-day pull-in and pull-out
+DEADHEAD = "deadhead"               # on a pull-out, a pull-in or a reposition: Vehicle.move says which
+LAID_OVER = "laid_over"             # at its next trip's first stop, out of service: a long gap, or arrived early
+WAITING = "waiting"                 # at a trip's first stop, within pull_out_s of its departure
 TURNAROUND = "turnaround"           # waiting at a terminal for its next trip, after a short gap
-PULLING_OUT = "pulling_out"         # waiting at a trip's first stop, within pull_out_s of its departure
-PARKED = "parked"                   # waiting for its next trip, after a long gap, before the pull-out
-OUT_OF_SERVICE = "out_of_service"   # before its block's pull-out or after its last arrival
-IN_SERVICE = (ON_TRIP, TURNAROUND, PULLING_OUT)
+ON_TRIP = "on_trip"                 # running a trip: d_1 <= t < a_n
+DONE = "done"                       # its last pull-in has reached the depot
+IN_SERVICE = (ON_TRIP, TURNAROUND, WAITING)
 DAY = 86400
 HORIZON = 7 * 86400       # TripModifications list service dates that start within this many seconds
 SEED_MAX = profiles.SEED_MAX
@@ -114,18 +118,20 @@ class Run:
 
 @dataclass(frozen=True)
 class Vehicle:
-    """A block's vehicle at a moment. Out of service, it has no trip and no position."""
+    """A block's vehicle at a moment. At a stop or on a trip it has the trip; on a deadhead it has the move and
+    a position along its path; in its depot or done it has neither."""
     block: Block
     date: int             # service date, proleptic ordinal
-    activity: str         # ON_TRIP, TURNAROUND, PULLING_OUT, PARKED or OUT_OF_SERVICE
+    activity: str         # IN_DEPOT, DEADHEAD, LAID_OVER, WAITING, TURNAROUND, ON_TRIP or DONE
     trip: TripTimes = None
     stop: int = None      # index of the stop in current_stop_sequence (0-based)
     status: int = None    # STOPPED_AT or IN_TRANSIT_TO
-    dist: float = None    # metres along the shape
+    dist: float = None    # metres along the shape, or along a deadhead's path
     lat: float = None
     lon: float = None
     bearing: float = None
     speed: float = None
+    move: object = None   # the vehicle_day.Move it is on, when on a deadhead
 
     @property
     def in_service(self):
@@ -176,6 +182,7 @@ class Perturbation:
         self.picked = frozenset(picked)
         self._active = {}
         self._bounds = {}
+        self._way_bounds = {}
 
     def active(self, date):
         """The parts that apply on a service date (ordinal), as a tuple of indices into parts."""
@@ -255,24 +262,88 @@ class Perturbation:
             self.parts[k][1].bound(x) for k in active if hasattr(self.parts[k][1], "bound"))
 
     def bounds(self, model, block, active):
-        """(bound, resets) for a block under the active parts, every draw taken at its cap.
+        """(bound, resets, tail) for a block under the active parts, every draw taken at its cap.
 
         bound is the most its vehicle can be late arriving at the end of its last trip. resets are the
-        indices of the trips that certainly start on time whatever the draws: the first, and each one
-        whose turnaround is at least the most the trip before it can be late. A walk may start at any of
-        them with no lateness carried in, and gives the same times as a walk from the first trip."""
+        indices of the trips that certainly start on time whatever the draws: the first, whose walk starts with
+        the pull-out, and each one whose gap, with the deadheads in it at their worst, is at least the most the
+        trip before it can be late. A walk may start at any of them with no lateness carried in, and gives the
+        same times as a walk from the first trip. A block that an active cancellation can touch is walked from
+        its first trip, since its repositions depend on which trips run. tail is the most its last pull-in can
+        take (specs/behaviors/non-revenue.md#factors-on-a-deadhead)."""
         got = self._bounds.get((block.block_id, active))
         if got is None:
-            b, prev, resets = 0, None, []
+            plan = model.plan
+            service = block.trips[0].service_id
+            ways, longest = plan.block_ways(block)
+            hb = max((self.way_bound(plan, w, active, service) for w in ways), default=0)
+            cancel = self.can_cancel(model, block, active)
+            b = bmax = 0
+            prev, resets = None, [0]
             for k, trip in enumerate(block.trips):
                 x = model.trip_times[trip.trip_id]
-                carry = 0 if prev is None else max(0, b - (x.dep[0] - prev.arr[-1]))
-                if carry == 0:
-                    resets.append(k)
+                if prev is None:
+                    carry = max(0, hb - block.pull_out)
+                else:
+                    g = x.dep[0] - prev.arr[-1]
+                    link = plan.link(prev.trip, trip)
+                    if link.kind == vehicle_day.DEPOT:
+                        carry = max(0, b + 2 * hb - (g - sum(link.planned)), hb - block.pull_out)
+                    elif link.kind == vehicle_day.REPOSITION:
+                        carry = max(0, b + hb - (g - link.planned[0]))
+                    else:
+                        carry = max(0, b - g)
+                    if cancel:
+                        carry = max(carry, bmax + hb + longest)
+                    elif carry == 0:
+                        resets.append(k)
                 b = carry + self.bound(x, active)
+                bmax = max(bmax, b)
                 prev = x
-            got = self._bounds[(block.block_id, active)] = (b, tuple(resets))
+            got = self._bounds[(block.block_id, active)] = (b, tuple(resets), longest + hb)
         return got
+
+    def way_bound(self, plan, way, active, service):
+        """The most the active parts can make one deadhead late, in whole seconds. It depends only on the parts'
+        records, so the plan keeps it across requests."""
+        key = ("way", way.key, tuple(id(self.parts[k][1]) for k in active), service)
+        got = plan.memo.get(key)
+        if got is None:
+            got = plan.memo[key] = vehicle_day.way_bound(plan, way, self, active, service)
+        return got
+
+    def can_cancel(self, model, block, active):
+        """Whether an active part can cancel a whole trip of the block, before its periods and draw."""
+        for k in active:
+            impl = self.parts[k][1]
+            if hasattr(impl, "cancels"):
+                key = ("cancel", id(impl), block.block_id)
+                got = model.plan.memo.get(key)
+                if got is None:
+                    got = model.plan.memo[key] = any(
+                        impl._match(model.trip_times[t.trip_id]) == () for t in block.trips)
+                if got:
+                    return True
+        return False
+
+
+@dataclass(frozen=True)
+class Span:
+    """A stretch of a vehicle's day in one state, seconds after its service date's midnight."""
+    activity: str
+    start: int
+    end: int
+    item: object = None   # the Run of a trip, or the vehicle_day.Move of a deadhead
+
+
+@dataclass(frozen=True)
+class Day:
+    """A block's vehicle day on a service date (specs/behaviors/non-revenue.md#the-day-as-it-runs)."""
+    block: Block
+    date: int             # proleptic ordinal
+    report: int           # the first pull-out's planned departure less the depot's report_s, or None
+    sign_off: int         # the last pull-in's arrival plus the depot's sign_off_s, or None
+    spans: tuple          # Span, in time order, from the first pull-out's departure to the last pull-in's arrival
 
 
 @dataclass(frozen=True)
@@ -288,7 +359,8 @@ class DetourAt:
 @dataclass(frozen=True)
 class State:
     t: int
-    vehicles: tuple       # Vehicle of every block between its pull-out and its last arrival, any activity, by id
+    vehicles: tuple       # Vehicle of every block from its first pull-out's departure to its last pull-in's
+                          # arrival, any activity, by block id
     trips: tuple          # Prediction, sorted by entity id
     alerts: tuple = ()    # (disruptions.AlertRecord, [(start, end or None), ...]) in force or coming, by id
     detours: tuple = ()   # DetourAt in force or coming within seven days
@@ -345,6 +417,18 @@ class Model:
         # Service dates whose blocks can be on the road at a moment: from `back` days before it to `ahead` after.
         self.back = hi // DAY
         self.ahead = -(lo // DAY) if lo < 0 else 0
+        self._plan = None
+
+    @property
+    def plan(self):
+        """The vehicle day's deadheads (vehicle_day.Plan), planned from the world on first use."""
+        if self._plan is None:
+            plan = vehicle_day.Plan(self.schedule.world, self.schedule)
+            # A pull-in runs on past its block's last arrival: the dates to look back on grow with it.
+            self._tail_back = max([self.back] + [(b.end + plan.block_ways(b)[1]) // DAY
+                                                 for bs in self.blocks.values() for b in bs])
+            self._plan = plan
+        return self._plan
 
     # -- the calendar
 
@@ -384,12 +468,14 @@ class Model:
             raise ValueError(f"t={t} is not a multiple of the update step")
         seed = profile.pinned_seed if seed is None else seed
         perturb = self.perturbation(profile, seed)
-        back = None
+        plan = self.plan
+        back, trips_back = self._tail_back, self.back
         if perturb is not None:
-            # Late vehicles can still be on the road after the schedule's last arrival.
+            # Late vehicles can still be on the road after the schedule's last arrival, and pulling in after it.
             every = tuple(range(len(perturb.parts)))
-            latest = max(b.end + perturb.bounds(self, b, every)[0] for bs in self.blocks.values() for b in bs)
-            back = max(self.back, latest // DAY)
+            got = [(b.end, perturb.bounds(self, b, every)) for bs in self.blocks.values() for b in bs]
+            trips_back = max(self.back, max(end + bd[0] for end, bd in got) // DAY)
+            back = max(back, max(end + bd[0] + bd[2] for end, bd in got) // DAY)
         vehicles, preds = [], []
         for date, s, sid in self.dates(t, back):
             # The factors whose entries apply on this service date; none is the schedule exactly.
@@ -397,8 +483,9 @@ class Model:
             for block in self.blocks.get(sid, ()):
                 if block.start > s + WINDOW:
                     continue                     # no trip of it starts within the window, and it is not out yet
-                if block.end + (on[0].bounds(self, block, on[1])[0] if on else 0) <= s:
-                    continue                     # done for certain, without walking it
+                done = sum(on[0].bounds(self, block, on[1])[::2]) if on else plan.block_ways(block)[1]
+                if block.end + done <= s:
+                    continue                     # done for certain, pulled in, without walking it
                 v, ps = self.block_at(block, date, s, on)
                 if v is not None:
                     vehicles.append(v)
@@ -408,7 +495,7 @@ class Model:
         alerts, dets = (), ()
         if perturb is not None and self.disruptions is not None:
             alerts = tuple(self.disruptions.alerts_at(t, perturb.picked, self.active))
-            dets = tuple(self.detours_at(t, perturb, self.back if back is None else back))
+            dets = tuple(self.detours_at(t, perturb, trips_back))
         return State(t, tuple(vehicles), tuple(preds), alerts, dets)
 
     def detours_at(self, t, perturb, back):
@@ -454,30 +541,74 @@ class Model:
             return None
         return Perturbation(profile, seed, records=records)
 
-    def runs(self, block, date, on=None, start=0):
-        """A block's trips as they actually run on a service date, in order (specs/behaviors/dwell-scatter.md).
+    def walk(self, block, date, on=None, start=0):
+        """A block's day as it actually runs on a service date, in order: each trip as a Run and each deadhead
+        as a vehicle_day.Move (specs/behaviors/non-revenue.md#the-day-as-it-runs).
 
         Lateness grows by the extra running time on each segment and the extra dwell at each intermediate
         stop, and shrinks by a short dwell, never below zero: no vehicle leaves a stop before its scheduled
-        departure (specs/behaviors/disruption.md#the-actual-timeline). The turnaround before the next trip
-        absorbs lateness up to the scheduled gap; the rest carries into it. on is (Perturbation, its parts active on the date), or None for the schedule.
-        A cancelled trip is given with cancelled set and the schedule's times: it has no timeline, and the
-        next trip that runs takes its carry from the last one that ran, over the whole gap. A skipped stop
-        has no dwell: the vehicle passes it at its arrival, and its lateness may be below zero until the next
-        stop it serves.
-        start is the index of the first trip to give, which must be a reset (Perturbation.bounds): it
-        starts with no lateness carried in."""
+        departure (specs/behaviors/disruption.md#the-actual-timeline). After a turnaround or a layover the gap
+        absorbs lateness up to its length, and the rest carries into the next trip. After a deadhead (the
+        pull-out, a mid-day pull-in and pull-out, or a reposition after a cancelled trip) the trip leaves at the
+        later of its scheduled departure and the deadhead's arrival. on is (Perturbation, its parts active on
+        the date), or None for the schedule.
+        A cancelled trip is given with cancelled set and the schedule's times: it has no timeline, and the next
+        trip that runs is reached from the last one that ran. A skipped stop has no dwell: the vehicle passes
+        it at its arrival, and its lateness may be below zero until the next stop it serves.
+        start is the index of the first trip to give, which must be a reset (Perturbation.bounds): it starts
+        with no lateness carried in, and the deadheads before it are not given. From the first trip, the
+        pull-out comes first, and after the last trip that runs, the pull-in."""
         ymd = start_date(date)
-        prev = None                              # the last trip that ran
+        iso = datetime.date.fromordinal(date).isoformat()
+        plan = self.plan
+        depot = plan.depot(block.trips[0].route_id)
+        service = block.trips[0].service_id
+        prev = None                              # the last trip that ran, as it ran
         for trip in block.trips[start:]:
             x = self.trip_times[trip.trip_id]
-            if on is None:
-                yield Run(x, x.arr, x.dep, (0,) * len(x.arr))
-                continue
             n = len(x.arr)
-            cancelled, skip, y = on[0].trip(x, ymd, on[1])
+            if on is None:
+                cancelled, skip, y = False, None, x
+            else:
+                cancelled, skip, y = on[0].trip(x, ymd, on[1])
             if cancelled:
                 yield Run(x, x.arr, x.dep, (0,) * n, True)
+                continue
+            ready = None                         # when a deadhead brings the vehicle to the first stop
+            if prev is None:
+                if start == 0 and depot is not None:
+                    first = trip.stop_times[0].stop.place
+                    way = plan.way(vehicle_day.PULL_OUT, depot, depot.id, first)
+                    if way is not None:
+                        arrive = x.dep[0] - block.pull_out
+                        planned = plan.planned(way, service, arrive).planned
+                        m = vehicle_day.move(plan, vehicle_day.PULL_OUT, way, x, block.block_id, ymd, iso, service,
+                                             arrive, arrive - planned, arrive - planned, on)
+                        yield m
+                        ready = m.arr
+            else:
+                link = plan.link(prev.x.trip, trip)
+                if link.kind == vehicle_day.DEPOT:
+                    win, wout = link.ways
+                    a = prev.x.trip.arrival
+                    pin = vehicle_day.move(plan, vehicle_day.PULL_IN, win, prev.x, block.block_id, ymd, iso,
+                                           service, a, a, prev.arr[-1], on)
+                    yield pin
+                    arrive = x.dep[0] - block.pull_out
+                    planned_dep = arrive - link.planned[1]
+                    pout = vehicle_day.move(plan, vehicle_day.PULL_OUT, wout, x, block.block_id, ymd, iso, service,
+                                            arrive, planned_dep, max(planned_dep, pin.arr), on)
+                    yield pout
+                    ready = pout.arr
+                elif link.kind == vehicle_day.REPOSITION:
+                    a = prev.x.trip.arrival
+                    m = vehicle_day.move(plan, vehicle_day.REPOSITION, link.ways[0], x, block.block_id, ymd, iso,
+                                         service, a, a, prev.arr[-1], on)
+                    yield m
+                    ready = m.arr
+            if on is None:
+                prev = Run(x, x.arr, x.dep, (0,) * n)
+                yield prev
                 continue
             extra = on[0].extra(x, ymd, on[1])
             run = on[0].running(x, ymd, on[1])
@@ -487,7 +618,10 @@ class Model:
                 extra = [extra[i] if i is not None else 0 for i in o]
                 run = [run[o[k]] if o[k] is not None and o[k + 1] == o[k] + 1 else 0 for k in range(len(o) - 1)]
                 x, n = y, len(y.arr)
-            late = [0 if prev is None else max(0, prev.late[-1] - (x.dep[0] - prev.x.arr[-1]))]
+            if ready is not None:
+                late = [max(0, ready - x.dep[0])]
+            else:
+                late = [0 if prev is None else max(0, prev.late[-1] - (x.dep[0] - prev.x.arr[-1]))]
             alpha = [late[0]]                    # lateness arriving at each stop
             for i in range(1, n - 1):
                 alpha.append(late[-1] + run[i - 1])
@@ -501,17 +635,74 @@ class Model:
             dep = tuple(x.dep[i] + late[i] for i in range(n))
             prev = Run(x, arr, dep, tuple(late), False, skip)
             yield prev
+        if prev is not None and depot is not None:
+            last = prev.x.trip.stop_times[-1].stop.place
+            way = plan.way(vehicle_day.PULL_IN, depot, last, depot.id)
+            if way is not None:
+                a = prev.x.trip.arrival
+                yield vehicle_day.move(plan, vehicle_day.PULL_IN, way, prev.x, block.block_id, ymd, iso, service,
+                                       a, a, prev.arr[-1], on)
 
-    def block_at(self, block, date, s, on=None):
-        """The block's vehicle at s seconds after its service date's midnight (None before its pull-out or
-        after its last arrival), and the predictions for its trips not yet finished that start within the
-        window. A cancelled trip is predicted while s is before its scheduled last arrival."""
+    def day(self, block, date, profile="baseline", seed=None):
+        """The block's vehicle day on a service date (ordinal) under a profile, as Spans from its first pull-out
+        to its last pull-in, with its report and sign-off. The states are those of vehicle_at at every moment."""
+        if isinstance(profile, str):
+            profile = profiles.parse(profile, self.factors)
+        perturb = self.perturbation(profile, profile.pinned_seed if seed is None else seed)
+        on = (perturb, perturb.active(date)) if perturb is not None and perturb.active(date) else None
+        spans, t, prev, moves = [], None, None, []
+        first = last = None
+        for it in self.walk(block, date, on):
+            if not isinstance(it, Run):
+                if t is not None and it.dep > t:
+                    spans.append(Span(IN_DEPOT, t, it.dep))
+                spans.append(Span(DEADHEAD, it.dep, it.arr, it))
+                first = it if first is None else first
+                last, t = it, it.arr
+                moves.append(it)
+                continue
+            if it.cancelled:
+                prev = None
+                continue
+            at = t if t is not None else it.dep[0] - block.pull_out
+            if not moves and prev is not None and it.dep[0] - prev.arr[-1] <= MAX_TURNAROUND:
+                spans.append(Span(TURNAROUND, at, it.dep[0], it))
+            else:
+                ready = it.dep[0] - block.pull_out
+                if at < ready:
+                    spans.append(Span(LAID_OVER, at, ready, it))
+                spans.append(Span(WAITING, max(at, ready), it.dep[0], it))
+            spans.append(Span(ON_TRIP, it.dep[0], it.arr[-1], it))
+            t, prev, moves, last = it.arr[-1], it, [], it
+        depot = self.plan.depot(block.trips[0].route_id)
+        report = sign_off = None
+        if depot is not None and isinstance(first, vehicle_day.Move) and first.kind == vehicle_day.PULL_OUT \
+                and spans and spans[0].item is first:
+            report = first.planned_dep - depot.report_s
+        if depot is not None and isinstance(last, vehicle_day.Move) and last.kind == vehicle_day.PULL_IN:
+            sign_off = last.arr + depot.sign_off_s
+        return Day(block, date, report, sign_off, tuple(sp for sp in spans if sp.end > sp.start))
+
+    def runs(self, block, date, on=None, start=0):
+        """A block's trips as they actually run on a service date, in order: the Runs of its walk."""
+        return (r for r in self.walk(block, date, on, start) if isinstance(r, Run))
+
+    def _situation(self, block, date, s, on, preds=None):
+        """(run, prev, moves, k, walk): run is the first trip of the walk whose actual last arrival is after s,
+        or None; prev the trip that ran just before it with no cancelled trip between, or None; moves the
+        deadheads since the last trip that ran before s, in order; k the index after run's. preds, when a list,
+        gets the predictions of the cancelled trips passed."""
         prev = run = None
-        preds = []
+        moves = []
         k = self.walk_start(block, s, on)
-        for r in self.runs(block, date, on, k):
+        start = k
+        items = self.walk(block, date, on, k)
+        for r in items:
+            if not isinstance(r, Run):
+                moves.append(r)
+                continue
             if r.cancelled:
-                if r.x.arr[-1] > s and r.x.dep[0] <= s + WINDOW:
+                if preds is not None and r.x.arr[-1] > s and r.x.dep[0] <= s + WINDOW:
                     preds.append(Prediction(r.x, date, 0, cancelled=True))
                 prev = None                      # no turnaround across a cancelled trip
             elif r.arr[-1] > s:
@@ -519,16 +710,35 @@ class Model:
                 break
             else:
                 prev = r
+                moves = []
             k += 1
         if run is None:
-            return None, preds
-        vehicle = self._vehicle(block, date, s, run, prev) if block.start <= s else None
+            moves.extend(r for r in items if not isinstance(r, Run))   # the pull-in, after the last trip
+        return run, prev, moves, k, start
+
+    def block_at(self, block, date, s, on=None):
+        """The block's vehicle at s seconds after its service date's midnight (None in its depot before its
+        first pull-out leaves, or after its last pull-in arrives), and the predictions for its trips not yet
+        finished that start within the window. A cancelled trip is predicted while s is before its scheduled
+        last arrival."""
+        preds = []
+        run, prev, moves, k, start = self._situation(block, date, s, on, preds)
+        vehicle = self._vehicle(block, date, s, run, prev, moves, start)
+        if vehicle.activity == DONE or (vehicle.activity == IN_DEPOT and not (moves and moves[0].kind == vehicle_day.PULL_IN)):
+            vehicle = None                       # in its depot before its day, or done: not out
+        if run is None:
+            return vehicle, preds
         x = run.x
         n = len(x.arr)
         first = bisect.bisect_right(run.dep, s)
         stopped = 0 < first < n and run.arr[first] <= s
         if first == 0:
-            delay = run.late[0]                  # waiting at the first stop: it leaves when it is ready
+            # Waiting at the first stop: it leaves when it is ready. Still on its way there, it is projected
+            # from where it is at the planned speeds, never from its draws.
+            delay = run.late[0]
+            ready = self._expected_ready(moves, s)
+            if ready is not None:
+                delay = max(0, ready - x.dep[0])
         elif stopped:
             # Stopped at an intermediate stop: the scheduled dwell from its arrival, never before the
             # scheduled departure, and never before now.
@@ -553,26 +763,46 @@ class Model:
             if cancelled:
                 preds.append(Prediction(nx, date, 0, cancelled=True))
                 continue
-            delay = max(0, end - (nx.dep[0] - x.arr[-1]))
+            delay = self._carry(x, nx, end)
             arr, dep, end = project(nx, skip, 0, delay)
             preds.append(Prediction(nx, date, 0, None, delay, tuple(arr), tuple(dep), skip=skip))
             x = nx
         return vehicle, preds
 
-    def vehicle_at(self, block, date, s, on=None):
-        """What a block's vehicle is doing at s seconds after its service date's midnight, whether or not
-        it is in service (specs/feeds/gtfs-realtime.md#vehicles-in-service)."""
-        if s < block.start:
-            return Vehicle(block, date, OUT_OF_SERVICE)
-        prev = None
-        for run in self.runs(block, date, on, self.walk_start(block, s, on)):
-            if run.cancelled:
-                prev = None
-            elif run.arr[-1] > s:
-                return self._vehicle(block, date, s, run, prev)
+    def _carry(self, x, nx, end):
+        """The predicted delay of trip nx's first departure, from trip x's predicted lateness `end` at its last
+        stop, by the plan of the gap between them: carried through a turnaround or a layover, or through the
+        planned deadheads."""
+        link = self.plan.link(x.trip, nx.trip)
+        gap = nx.dep[0] - x.arr[-1]
+        if link.kind == vehicle_day.DEPOT:
+            ready = max(nx.dep[0] - nx.block.pull_out - link.planned[1], x.arr[-1] + end + link.planned[0])
+            return max(0, ready + link.planned[1] - nx.dep[0])
+        if link.kind == vehicle_day.REPOSITION:
+            return max(0, end + link.planned[0] - gap)
+        return max(0, end - gap)
+
+    @staticmethod
+    def _expected_ready(moves, s):
+        """When the deadheads still under way at s are expected at the next trip's first stop: the rest of the
+        current one at its planned speeds, then the rest on their planned times. None when it is already there."""
+        if not moves or moves[-1].arr <= s:
+            return None
+        t = s
+        for m in moves:
+            if m.arr <= s:
+                continue
+            if m.dep <= s:
+                t = s + m.rest(s)
             else:
-                prev = run
-        return Vehicle(block, date, OUT_OF_SERVICE)
+                t = max(t, m.planned_dep) + (m.planned_arr - m.planned_dep)
+        return vehicle_day.round_half_up(t)
+
+    def vehicle_at(self, block, date, s, on=None):
+        """What a block's vehicle is doing at s seconds after its service date's midnight, whatever it is doing
+        (specs/behaviors/non-revenue.md#the-day-as-it-runs)."""
+        run, prev, moves, k, start = self._situation(block, date, s, on)
+        return self._vehicle(block, date, s, run, prev, moves, start)
 
     def walk_start(self, block, s, on=None):
         """Where a walk of the block for the moment s may start: the last reset that departs by s.
@@ -589,17 +819,29 @@ class Model:
             k = r
         return k
 
-    def _vehicle(self, block, date, s, run, prev):
-        """The vehicle on run, the first trip of its block whose actual last arrival is after s; prev is the
-        trip before it, if any."""
+    def _vehicle(self, block, date, s, run, prev, moves, start=0):
+        """The vehicle at s. run is the first trip of its block whose actual last arrival is after s, or None
+        after its last; prev the trip before it with no cancelled trip between; moves the deadheads since the
+        last trip that ran before s."""
+        for m in moves:
+            if s < m.dep:
+                return Vehicle(block, date, IN_DEPOT)             # before a pull-out leaves
+            if s < m.arr:
+                dist, speed = m.at(s)
+                lon, lat, bearing = point_along(m.way, dist)
+                return Vehicle(block, date, DEADHEAD, None, None, None, dist, lat, lon, bearing, speed, m)
+        if run is None:
+            return Vehicle(block, date, DONE if moves or prev is not None else IN_DEPOT)
         x = run.x
         if s < run.dep[0]:
-            if prev is not None and run.dep[0] - prev.arr[-1] <= MAX_TURNAROUND:
+            if not moves and prev is not None and run.dep[0] - prev.arr[-1] <= MAX_TURNAROUND:
                 activity = TURNAROUND
             elif run.dep[0] - block.pull_out <= s:
-                activity = PULLING_OUT
+                activity = WAITING
+            elif not moves and prev is None and start == 0 and not self._out(block):
+                return Vehicle(block, date, IN_DEPOT)             # no deadhead: it appears at its first stop
             else:
-                activity = PARKED
+                activity = LAID_OVER
             i, status, dist, speed = 0, STOPPED_AT, x.dist[0], 0.0
         else:
             i = bisect.bisect_right(run.arr, s) - 1      # the last stop arrived at
@@ -613,6 +855,13 @@ class Model:
             activity = ON_TRIP
         lon, lat, bearing = point_along(x.path, dist)
         return Vehicle(block, date, activity, x, i, status, dist, lat, lon, bearing, speed)
+
+    def _out(self, block):
+        """Whether the block has a pull-out to its first stop: a depot that serves it and a path."""
+        depot = self.plan.depot(block.trips[0].route_id)
+        return depot is not None and self.plan.way(
+            vehicle_day.PULL_OUT, depot, depot.id, block.trips[0].stop_times[0].stop.place) is not None
+
 
 
 def project(x, skip, first, delay):

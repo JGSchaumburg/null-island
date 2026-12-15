@@ -198,9 +198,11 @@ def test_the_vehicle_leaves_the_feed_for_a_cancelled_trip_and_comes_back_for_the
                 v = model.vehicle_at(block, TUESDAY, s, on)
                 assert v.trip is not r.x, "never on the cancelled trip"
                 if s < back:
-                    assert not v.in_service and v.activity == realtime.PARKED, (block.block_id, s)
+                    # On its way to the next trip's first stop, by the depot or a reposition, or laid over there.
+                    assert not v.in_service and v.activity in (
+                        realtime.DEADHEAD, realtime.IN_DEPOT, realtime.LAID_OVER), (block.block_id, s)
                 else:
-                    assert v.in_service and v.trip is after.x and v.activity in (realtime.PULLING_OUT, realtime.ON_TRIP)
+                    assert v.in_service and v.trip is after.x and v.activity in (realtime.WAITING, realtime.ON_TRIP)
             v = model.vehicle_at(block, TUESDAY, back, on)
             assert v.stop == 0 and (v.lon, v.lat) == realtime.point_along(after.x.trip.pattern, after.x.dist[0])[:2]
             checked += 1

@@ -193,6 +193,14 @@ class TrafficRecord:
         return self.window.periods
 
 
+class OnStreets:
+    """A slowdowns or waits record as a part of a profile: it acts on bus deadheads (specs/behaviors/non-revenue.md
+    #factors-on-a-deadhead), resolved with the other records by traffic.Traffic. It does nothing to a trip yet."""
+
+    def __init__(self, rec):
+        self.rec = rec
+
+
 @dataclass(frozen=True)
 class AlertRecord:
     id: str
@@ -273,11 +281,13 @@ class Disruptions:
         self.impls = {r.id: running_time.Delay(r) for r in delays}
         self.impls.update({r.id: cancellations.Cancel(r) for r in cancels})
         self.impls.update({r.id: detours.Detour(r) for r in detours_})
+        self.impls.update({r.id: OnStreets(r) for r in [*slowdowns, *waits]})
 
     def timeline(self, rid):
-        """The delays, cancellations or detours record with this id, or None: the records that change the
-        timeline."""
-        return self.delays.get(rid) or self.cancellations.get(rid) or self.detours.get(rid)
+        """The delays, cancellations, detours, slowdowns or waits record with this id, or None: the records that
+        change the timeline. A slowdown or wait acts only on bus deadheads so far (null_island.vehicle_day)."""
+        return (self.delays.get(rid) or self.cancellations.get(rid) or self.detours.get(rid)
+                or self.slowdowns.get(rid) or self.waits.get(rid))
 
     def records(self):
         """Every record but an attached alert: the ones a profile picks."""

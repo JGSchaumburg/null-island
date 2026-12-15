@@ -1,5 +1,6 @@
 first_unit = 201
 id = "bearing-yard"
 report_s = 900
+reverse_s = 300
 serves = ["rail-r1", "rail-r2"]
 sign_off_s = 600

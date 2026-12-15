@@ -538,6 +538,11 @@ def route_served_by_no_depot(w):
 
 
 @breaks("M21")
+def bus_depot_that_changes_ends(w):
+    w.edit_record(depot_record("waypoint-garage"), lambda r: r.update(reverse_s=300))
+
+
+@breaks("M21")
 def yard_serves_a_line_of_another_mode(w):
     w.edit_record(depot_record("bearing-yard"), lambda r: r["serves"].append("subway-c"))
 

@@ -16,7 +16,7 @@ There are two sources of factors:
 
 Both kinds of factor share the window rule, the frozen-history rule and the composition order below.
 
-**Traffic** is a disruption-family factor input too ([traffic](traffic.md)). Its `slowdowns` and `waits` records are disruption records with the common fields, windows and guard of every record, and its typical day reaches `realistic` as the `traffic` rule factor. The owner's ruling of 2026-12-13 sets their scope: "I don't think we want to get into actually simulating traffic and queuing, those can just be baked into factor inputs that can apply slowdowns to segments and waits to intersections with durations+frequencies". Their records are read, windowed, picked by profiles, checked and can carry an attached alert. What they do to the timeline is planned. [traffic.md](traffic.md#what-is-built) says which plan builds each part.
+**Traffic** is a disruption-family factor input too ([traffic](traffic.md)). Its `slowdowns` and `waits` records are disruption records with the common fields, windows and guard of every record, and its typical day reaches `realistic` as the `traffic` rule factor. The owner's ruling of 2026-12-13 sets their scope: "I don't think we want to get into actually simulating traffic and queuing, those can just be baked into factor inputs that can apply slowdowns to segments and waits to intersections with durations+frequencies". Their records are read, windowed, picked by profiles, checked and can carry an attached alert. They act on bus deadheads ([factors on a deadhead](non-revenue.md#factors-on-a-deadhead), built by `vehicle-day`). What they do to trips is planned. [traffic.md](traffic.md#what-is-built) says which plan builds each part.
 
 **History is frozen.** A factor never changes what a feed said about a service date before the day the factor was added. As a testable sentence: for every disruption record `r` and every service date `D` before `r.start` (or `r.added` when there is no `start`), the feeds of every profile at every moment whose service dates are all before `r.start` are byte-identical with and without `r`.
 
@@ -36,8 +36,8 @@ The realtime state and the three GTFS Realtime feeds under every profile, the wo
 | Detour | `detours` records | A bus trip leaves its shape after one stop, follows another path, does not serve the stops before it rejoins, may serve replacement stops (existing bus stops or temporary stops), and runs later by a set delay | Yes |
 | Service alert | `alerts` records | Nothing in the timeline. A rider-facing notice in the Alerts feed, alone or attached to a record of another kind | Yes |
 | Typical traffic | rule factor `traffic` | A bus leg's running time from its segments' typical speeds and its signals' typical waits ([traffic](traffic.md#the-motion-model)) | No |
-| Slowdown | `slowdowns` records | The speed of buses on chosen street segments, for a share of passes ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)) | The records only: read, windowed, picked, checked and alerted. Not yet in the timeline |
-| Wait | `waits` records | A wait at chosen intersections, for a share of passes ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)) | The records only, as for slowdowns |
+| Slowdown | `slowdowns` records | The speed of buses on chosen street segments, for a share of passes ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)) | The records: read, windowed, picked, checked and alerted, and on bus deadheads ([factors on a deadhead](non-revenue.md#factors-on-a-deadhead)). Not yet on trips |
+| Wait | `waits` records | A wait at chosen intersections, for a share of passes ([traffic](traffic.md#the-factor-inputs-slowdowns-and-waits)) | As for slowdowns |
 
 Dwell scatter keeps its spec, its draws, its settings and its bytes. This framework only moves its window and composition onto the shared rules, which give the same results it gave before.
 
@@ -122,6 +122,8 @@ A `delays` record makes vehicles take longer between stops: a slow zone, a conge
 
 Every other segment gets `e_i = 0`.
 
+**On a deadhead.** A record adds its seconds to each leg of its stretch that a pull-out, pull-in or reposition runs end to end, in the deadhead's own period, with the draw keyed by the deadhead and the leg's first stop instead of the trip and the stop sequence ([factors on a deadhead](non-revenue.md#factors-on-a-deadhead)). A train runs `r1-slow-zone` from Transfer Hill to Peak Hour on its way between Bearing Yard and Headway Heights.
+
 **Test vectors.** Computed by the reference module, `null_island.running_time`, and checked by its tests:
 
 | Seed | Record | Trip id | Date | Stop sequence | Low | High | u0 | Seconds |
@@ -195,7 +197,7 @@ The trip is affected when its uniform 0 is below the rate: `u0 < rate`, with `ra
 - A skipped stop's update has `stop_sequence`, `stop_id` and `schedule_relationship SKIPPED`, and no `arrival` or `departure`.
 - **Predictions with skipped stops.** The prediction projects as usual, with one change: the skip is known, so a skipped stop has no dwell in it. From the predicted delay `P` at the first stop not yet departed, stop by stop: a served stop is predicted to arrive at `a_i + P`, and departs at `d_i + max(0, P)`, after which `P` is `max(0, P)`. A skipped stop lowers `P` by its scheduled dwell `w_i`. The last stop arrives and departs at `a_n + P` and `d_n + P`. So a vehicle with no other factor is predicted to the second, a predicted `arrival.delay` may be below zero at the first served stop after a skipped one, and a predicted `departure.delay` at a served intermediate stop never is. Predicted times still never go backwards along a trip. The block's next trips carry `max(0, P_n - g)`, as for every factor.
 
-**What the vehicle's block does next**, in short: the trips before a cancelled trip run as they would, the vehicle leaves the feed when the last of them ends, and the next trip that runs starts from its own first stop at its own scheduled time, with only the carry above. A cancelled trip leaves a gap in service, and nothing covers it. Planned: the vehicle repositions in that gap to the next trip's first stop, or pulls in to its depot when the gap is long enough, out of the feed either way, and always arrives by the moment above ([non-revenue movement](non-revenue.md#what-each-public-feed-shows)).
+**What the vehicle's block does next**, in short: the trips before a cancelled trip run as they would, the vehicle leaves the feed when the last of them ends, and the next trip that runs starts from its own first stop at its own scheduled time, with only the carry above. A cancelled trip leaves a gap in service, and nothing covers it. Since `vehicle-day` the vehicle repositions in that gap to the next trip's first stop, or pulls in to its depot when the gap is long enough, out of the feed either way, and arrives by the moment above ([non-revenue movement](non-revenue.md#what-each-public-feed-shows)).
 
 Example, `world/disruptions/cancellations/bus-3-operator-shortage.toml`:
 

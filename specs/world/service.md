@@ -96,7 +96,7 @@ Vehicles are assigned to trips by one fixed rule, per line or route and service:
 
 A block id is `<route_id>/<service id>/<n>`, for example `route/bus-7/weekday/3`. Blocks do not cross service dates.
 
-Each block is one vehicle's day. Planned: the day starts with a pull-out from the block's depot and ends with a pull-in to it, with mid-day pull-ins in long gaps ([the vehicle day](../behaviors/non-revenue.md#the-vehicle-day)). That changes no trip, time or block.
+Each block is one vehicle's day. Since `vehicle-day` the day starts with a pull-out from the block's depot and ends with a pull-in to it, with mid-day pull-ins in long gaps ([the vehicle day](../behaviors/non-revenue.md#the-vehicle-day)). That changes no trip, time or block.
 
 ### The seed service
 

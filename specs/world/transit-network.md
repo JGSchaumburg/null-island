@@ -97,6 +97,7 @@ Records are ordered by `sequence`, not by file name. Sequences are written in st
 | `report_s` | integer | yes | 0 or more: seconds from an operator's report to the pull-out |
 | `sign_off_s` | integer | yes | 0 or more: seconds from the pull-in's arrival to the operator's sign-off |
 | `first_unit` | integer | yes | 1 or more: the number of the depot's first unit |
+| `reverse_s` | integer | no | 0 or more, on a rail or subway yard only: seconds a train stands where its deadhead reverses, while the driver changes ends ([the vehicle day](../behaviors/non-revenue.md#the-vehicle-day)). Without it, 0. Both yards have 300, a starting value for the owner to adjust |
 
 The record holds no fleet size and no name. The fleet follows from the blocks, and the name and capacity are on the map feature ([the fleet](../behaviors/non-revenue.md#the-fleet)). Rules [M21 to M23](validation.md#map) check the records against the map and the schedule.
 
