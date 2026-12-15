@@ -1,8 +1,9 @@
 ---
-status: planned
+status: done
 depends: [named-places, grid-to-the-ring]
 specs:
   - specs/world/base-map.md
+pr: 62
 ---
 
 # Plan: Wylie Way, Schrayer Street and Four Square Park
@@ -25,12 +26,19 @@ Out: any stop, station, line, route or headsign name, any change to a time, any 
 
 ## Validation
 
-- [ ] `null-island validate` passes with every rule.
-- [ ] The tests above pass, and every existing test passes.
-- [ ] `null-island gtfs` differs from `main`'s only in `feed_version`, which hashes the world files by design. `tests/test_frozen_history.py` passes unedited and no pin moves.
-- [ ] The viewer draws the labels Wylie Way, Schrayer Street and Four Square Park at the crossing, seen in a screenshot.
+- [x] `null-island validate` passes with every rule (79).
+- [x] The tests above pass, and every existing test passes.
+- [x] `null-island gtfs` differs from `main`'s only in `feed_version`, which hashes the world files by design. `tests/test_frozen_history.py` passes unedited and no pin moves.
+- [x] The viewer draws the labels Wylie Way, Schrayer Street and Four Square Park at the crossing, seen in a screenshot.
 
 ## Risks / unknowns
 
 - **feed_version.** Any map change gives a new `feed_version` and so a new zip digest. That is the spec working, as it was for named places.
 - **Label room.** A small park's label may be hidden where the street labels take the room. The screenshot shows it.
+
+## Notes
+
+- The schedule zip changed only in `feed_version`, `f4006826e3cc` to `d22ad277ba60` before the rebase on the compressed feeds. No realtime pin moved.
+- The level crossing `level-crossing/rail-r2-grid-x-1` takes the new street name by its own script: "Wylie Way level crossing of the Epsilon Line".
+- The park took one provisional box off its quarter block, so the count in `tests/test_grid.py` went from 1,510 to 1,509.
+- At 1280 by 800 and at 390 by 800, `#17.4/0.0085/-0.0013/-45/30` looks north-west over the park to the crossing, and all three labels read.
