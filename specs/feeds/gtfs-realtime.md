@@ -18,7 +18,7 @@ The realtime service, the viewer, tests, and every consumer of the `/gtfs-rt/` e
 - `header.gtfs_realtime_version` is `2.0`, `header.incrementality` is `FULL_DATASET`, `header.timestamp` is `t`.
 - Every `timestamp` inside the feed is also `t`.
 - `t` is the effective time: the requested time rounded down to a whole multiple of the **update step**, 5 seconds. A feed therefore changes at most once per 5 simulated seconds, like a real feed that updates on a cadence.
-- Ids in the feed are the GTFS ids from [gtfs-schedule.md](gtfs-schedule.md). `start_date` is the service date, `YYYYMMDD`. `start_time` is the trip's first departure, `HH:MM:SS`.
+- Trip, route and stop ids in the feed are the GTFS ids from [gtfs-schedule.md](gtfs-schedule.md). A vehicle id is a unit of the fleet, which the schedule feed does not list ([vehicles in service](#vehicles-in-service)), and it is the same under every profile. `start_date` is the service date, `YYYYMMDD`. `start_time` is the trip's first departure, `HH:MM:SS`.
 - Entities are sorted by entity id, compared as UTF-8 bytes, whatever their kind.
 
 ### Vehicles in service
