@@ -18,9 +18,9 @@ MAP = "world/map.geojson"
 ALIGNMENTS = "world/alignments.geojson"
 GEOJSON_FILES = (MAP, ALIGNMENTS)
 
-# The sheets of specs/world/transit-network.md#sheets, specs/world/service.md#sheets,
+# The sheets of specs/world/transit-network.md#sheets (depots among them), specs/world/service.md#sheets,
 # specs/behaviors/traffic.md#the-typical-day and specs/behaviors/disruption.md#the-record-sheets.
-SHEETS = ("stations", "stops", "lines", "routes", "line-stations", "route-stops",
+SHEETS = ("stations", "stops", "lines", "routes", "line-stations", "route-stops", "depots",
           "services", "periods", "modes", "headways", "street-speeds", "signals",
           "delays", "cancellations", "detours", "slowdowns", "waits", "alerts")
 # The kind each sheet gives its records' world ids (specs/world/format.md#ids).

@@ -186,6 +186,8 @@ def without_the_new_routes(w):
     w.remove_feature(ALIGNMENTS, "route/bus-9")
     w.remove_feature(ALIGNMENTS, "route/bus-10")
     w.remove_feature(ALIGNMENTS, "route/bus-11")
+    w.edit_record("world/transit/depots/waypoint-garage.toml",
+                  lambda r: r.update(serves=[x for x in r["serves"] if x not in NEW]))
 
 
 def test_the_world_without_them_is_valid(w):

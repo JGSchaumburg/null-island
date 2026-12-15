@@ -19,7 +19,7 @@ import shapely
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from . import detours, geojson, streets, traffic
+from . import detours, fleet, geojson, streets, traffic
 from .world import ALIGNMENTS, KIND, MAP, SHEETS
 
 # The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
@@ -61,6 +61,7 @@ DEPOT_ALLOWANCE_M = 1        # M14, M16, M17
 DEPOT_CLEAR_OF_STOPS_M = 20  # M15
 GATE_TO_ROAD_M = 15          # M16
 LEAD_TO_LINE_M = 1           # M17
+ALIGNMENTS_JOIN_M = 1        # M21: two alignments of a mode join where they come this near
 AEROWAY_ALLOWANCE_M = 1      # M18, M19: how far an aeroway may stand outside its site, or from what it touches
 RUNWAY_HEADING_DEG = 5       # M18: a runway number is its heading in tens of degrees, rounded
 IATA = re.compile(r"[A-Z]{3}\Z")
@@ -1232,6 +1233,220 @@ def m20_water_and_labels(ctx):
             continue  # F5
         if not g.covers(Point(lp[0] * M_PER_DEG, lp[1] * M_PER_DEG)):
             yield f["id"], "label_point lies outside the feature it labels"
+
+
+def _depot_records(ctx):
+    """(record path, record, depot site feature or None) for each depots record well formed enough to read. R3
+    reports the rest."""
+    out = []
+    for path, r in ctx.w.record_files("depots"):
+        serves = r.get("serves")
+        if not (isinstance(r.get("id"), str) and isinstance(serves, list) and all(isinstance(x, str) for x in serves)
+                and all(isinstance(r.get(k), int) and not isinstance(r.get(k), bool)
+                        for k in ("report_s", "sign_off_s", "first_unit"))):
+            continue
+        site = ctx.map_by_id.get(f"depot/{r['id']}")
+        out.append((path, r, site if site is not None and ctx.kind(site) == "depot" else None))
+    return out
+
+
+def _unit_mode(site):
+    return fleet.UNIT_MODE.get((site.get("properties") or {}).get("depot"))
+
+
+def _served(ctx, mode, ident):
+    """The world id of the line or route a depot of a mode may serve, or None when it may not."""
+    if mode == "bus":
+        return f"route/{ident}" if ident in ctx.routes else None
+    line = ctx.lines.get(ident)
+    return f"line/{ident}" if line is not None and line.get("mode") == mode else None
+
+
+def _schedule(ctx):
+    """The schedule of the world, or None when a broken world cannot build one: other rules report why."""
+    if "_schedule" not in ctx.__dict__:
+        try:
+            from . import schedule
+            ctx.__dict__["_schedule"] = schedule.build(ctx.w)
+        except Exception:
+            ctx.__dict__["_schedule"] = None
+    return ctx.__dict__["_schedule"]
+
+
+def _depot_blocks(ctx):
+    """depot world id -> (record, unit mode, service id -> [fleet.Block]) for each depot with a record, or None
+    when the schedule cannot be built."""
+    sched = _schedule(ctx)
+    if sched is None:
+        return None
+    by_route = fleet.blocks(sched)
+    out = {}
+    for _, r, site in _depot_records(ctx):
+        if site is None or (mode := _unit_mode(site)) is None:
+            continue
+        per = {}
+        for ident in r["serves"]:
+            rid = _served(ctx, mode, ident)
+            for sid, bs in by_route.get(rid, {}).items():
+                per.setdefault(sid, []).extend(bs)
+        out[site["id"]] = (r, mode, per)
+    return out
+
+
+def _road_groups(ctx):
+    """road slug -> the slug that names its network, joined through the street model's intersections (as T8)."""
+    parent = {slug: slug for slug in ctx.roads}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for i in ctx.places.st.intersections.values():
+        for r in i.roads[1:]:
+            if r in parent and i.roads[0] in parent:
+                parent[find(r)] = find(i.roads[0])
+    return {slug: find(slug) for slug in parent}
+
+
+@rule("M21")
+def m21_depots_serve_every_route(ctx):
+    records = _depot_records(ctx)
+    named = set()
+    servers = {}
+    for path, r, site in records:
+        if site is None:
+            yield path, f"names depot/{r['id']}, which is not a depot on the map"
+            continue
+        named.add(site["id"])
+        mode = _unit_mode(site)
+        if mode is None:
+            continue  # F5
+        for ident in r["serves"]:
+            rid = _served(ctx, mode, ident)
+            if rid is None:
+                what = "route" if mode == "bus" else f"{mode} line"
+                yield path, f"serves {ident!r}, which is not a {what}: a {site['properties']['depot']} depot serves only those"
+            else:
+                servers.setdefault(rid, []).append(site["id"])
+    for f in ctx.of_kind("depot"):
+        if f["id"] not in named:
+            yield f["id"], "has no depots record"
+    for wid in [f"line/{i}" for i in ctx.lines] + [f"route/{i}" for i in ctx.routes]:
+        got = servers.get(wid, [])
+        if not got:
+            yield wid, "is served by no depot"
+        elif len(got) > 1:
+            yield wid, f"is served by {len(got)} depots: {', '.join(sorted(got, key=str.encode))}"
+    yield from _m21_reach(ctx, records)
+
+
+def _m21_reach(ctx, records):
+    """A depot reaches both terminals of every line or route it serves over its mode's network."""
+    sites = _depots(ctx)
+    gates = [(f, g) for f in ctx.of_kind("gate") if (g := ctx.geom(f)) is not None]
+    groups = _road_groups(ctx) if ctx.places is not None and ctx.roads else None
+    for path, r, site in records:
+        mode = _unit_mode(site) if site is not None else None
+        sg = ctx.geom(site) if site is not None else None
+        if mode is None or sg is None:
+            continue
+        if mode == "bus":
+            if groups is None:
+                continue  # the street model cannot be built: T rules report why
+            mine = [f for f, g in gates if sg.exterior.distance(g) <= DEPOT_ALLOWANCE_M]
+            if not mine:
+                continue  # M16: a bus depot has no gate on its outline
+            reach = {groups.get(streets.nearest_road(ctx.places.st, *f["geometry"]["coordinates"])[1]) for f in mine}
+            for ident in r["serves"]:
+                if _served(ctx, mode, ident) is None:
+                    continue
+                rows = ctx.stop_rows("route-stops", "route", ident)
+                ends = [rows[0][1].get("stop"), rows[-1][1].get("stop")] if rows else []
+                for stop in dict.fromkeys(ends):
+                    rec = ctx.stops.get(stop)
+                    if rec is None or not (is_number(rec.get("lon")) and is_number(rec.get("lat"))):
+                        continue  # N3, F6
+                    net = groups.get(streets.nearest_road(ctx.places.st, rec["lon"], rec["lat"])[1])
+                    if net not in reach:
+                        yield site["id"], (f"no gate of it is on the road network of stop/{stop}, a terminal of "
+                                           f"route/{ident}, so its buses cannot reach it")
+        else:
+            lines = {f"line/{i}": ctx.geom(a) for i, rec in ctx.lines.items() if rec.get("mode") == mode
+                     and (a := ctx.alignment_by_id.get(f"line/{i}")) is not None and ctx.geom(a) is not None}
+            start = set()
+            for f in ctx.of_kind("track"):
+                props, g = f.get("properties") or {}, ctx.geom(f)
+                joins = props.get("joins")
+                if g is None or joins not in lines:
+                    continue
+                if any(sg.buffer(DEPOT_ALLOWANCE_M).covers(Point(c)) for c in (g.coords[0], g.coords[-1])):
+                    start.add(joins)
+            if not start:
+                continue  # M17: a yard has no lead, or its lead joins no line of its mode
+            seen, todo = set(start), list(start)
+            while todo:
+                a = todo.pop()
+                for b, bg in lines.items():
+                    if b not in seen and lines[a].distance(bg) <= ALIGNMENTS_JOIN_M:
+                        seen.add(b)
+                        todo.append(b)
+            for ident in r["serves"]:
+                rid = _served(ctx, mode, ident)
+                if rid is not None and rid in lines and rid not in seen:
+                    yield site["id"], (f"no lead of it joins an alignment from which {rid} is reachable over the "
+                                       f"{mode} alignments, so its trains cannot reach the line")
+
+
+@rule("M22")
+def m22_capacity_holds_the_fleet(ctx):
+    blocks = _depot_blocks(ctx)
+    if blocks is None:
+        return
+    ranges = []
+    for wid, (r, mode, per) in blocks.items():
+        peak = max((len(b) for b in per.values()), default=0)
+        n = fleet.size(peak)
+        cap = (ctx.map_by_id[wid].get("properties") or {}).get("capacity")
+        if isinstance(cap, int) and not isinstance(cap, bool) and 0 < cap < n:   # M15 reports the rest
+            yield wid, (f"capacity {cap} does not hold its fleet of {n}: a peak of {peak} blocks and "
+                        f"{n - peak} spares")
+        ranges.append((wid, mode, r["first_unit"], r["first_unit"] + n - 1))
+    for i, (a, mode, lo, hi) in enumerate(ranges):
+        for b, mode_b, lo_b, hi_b in ranges[i + 1:]:
+            if mode == mode_b and lo <= hi_b and lo_b <= hi:
+                yield a, (f"its units {mode}/{lo} to {mode}/{hi} share numbers with {b}'s, "
+                          f"{mode}/{lo_b} to {mode}/{hi_b}")
+
+
+@rule("M23")
+def m23_no_unit_on_two_blocks(ctx):
+    blocks = _depot_blocks(ctx)
+    if blocks is None:
+        return
+    modes = by_id(ctx.w.records("modes"))
+    services = [r for r in ctx.w.records("services") if isinstance(r.get("id"), str)]
+    pairs = []
+    for i, day in enumerate(DAYS):
+        nxt = DAYS[(i + 1) % 7]
+        for a in services:
+            for b in services:
+                if a.get(day) is True and b.get(nxt) is True and (a["id"], b["id"]) not in pairs:
+                    pairs.append((a["id"], b["id"]))
+    for wid, (r, mode, per) in blocks.items():
+        pull_out = (modes.get(mode) or {}).get("pull_out_s")
+        if not isinstance(pull_out, int):
+            continue  # S5
+        for a, b in pairs:
+            if not per.get(a) or not per.get(b):
+                continue
+            sign_off = max(x.last_arrival for x in per[a]) + r["sign_off_s"]
+            report = 86400 + min(x.first_departure for x in per[b]) - pull_out - r["report_s"]
+            if sign_off >= report:
+                yield wid, (f"its last sign-off of {a} service, {sign_off} s, is not before its first report of "
+                            f"{b} service the next day, {report} s from the same midnight: a unit could be on two "
+                            f"blocks at once")
 
 
 # ---------------------------------------------------------------- Network

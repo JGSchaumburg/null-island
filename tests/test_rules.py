@@ -17,8 +17,9 @@ def _script(name):
 
 BREAKS = {}
 # Rules a break also fires because one rule implies another (specs/world/validation.md): a stop off every road is
-# off its alignment (T4 and N4), a bus alignment off land is off the streets (N2 and T3), and a detour path far from
-# every road is not along one (D11 and D16).
+# off its alignment (T4 and N4), a bus alignment off land is off the streets (N2 and T3), a detour path far from
+# every road is not along one (D11 and D16), and a downtown cut off from the ring is out of its garage's reach (T8
+# and M21).
 ALSO = {}
 
 
@@ -511,6 +512,75 @@ def sea_label_on_land(w):
     w.edit_feature(MAP, "place/gulf-of-origin", lambda f: f["geometry"].update(coordinates=[0.03, 0.03]))
 
 
+
+DEPOTS = "world/transit/depots"
+
+
+def depot_record(slug):
+    return f"{DEPOTS}/{slug}.toml"
+
+
+@breaks("M21")
+def depot_without_a_record(w):
+    """Epsilon Outstation's record removed: the depot has none, and route 8 is served by no depot."""
+    w.remove(depot_record("epsilon-outstation"))
+
+
+@breaks("M21")
+def record_without_a_depot(w):
+    w.write_record(depot_record("nowhere-garage"), {"first_unit": 9001, "id": "nowhere-garage", "report_s": 900,
+                                                    "serves": ["bus-8"], "sign_off_s": 600})
+
+
+@breaks("M21")
+def route_served_by_no_depot(w):
+    w.edit_record(depot_record("waypoint-garage"), lambda r: r["serves"].remove("bus-11"))
+
+
+@breaks("M21")
+def yard_serves_a_line_of_another_mode(w):
+    w.edit_record(depot_record("bearing-yard"), lambda r: r["serves"].append("subway-c"))
+
+
+@breaks("M21")
+def garage_serves_a_route_it_cannot_reach(w):
+    """Waypoint Garage also given route 8, on Epsilon Isle, which no road joins to the main island: route 8 has two
+    depots, and the garage's gates are on another road network."""
+    w.edit_record(depot_record("waypoint-garage"), lambda r: r["serves"].append("bus-8"))
+
+
+@breaks("M21")
+def rail_lines_no_longer_meet(w):
+    """The Epsilon Line made to start 2.2 m south of Origin Terminal's point, still within reach of its platform: it
+    no longer shares a point with the Headway Line, so Bearing Yard's lead, which joins the Headway Line, cannot
+    reach it."""
+    w.edit_feature(ALIGNMENTS, "line/rail-r2", lambda f: f["geometry"]["coordinates"].__setitem__(0, [0.00719, -0.00164]))
+
+
+@breaks("M22")
+def yard_too_small_for_its_fleet(w):
+    """Bearing Yard's peak is 8 trains, a fleet of 10: room for 9 does not hold it."""
+    w.edit_feature(MAP, "depot/bearing-yard", lambda f: f["properties"].update(capacity=9))
+
+
+@breaks("M22")
+def two_depots_share_unit_numbers(w):
+    """Epsilon Outstation numbered from 1050, inside Waypoint Garage's bus/1001 to bus/1071."""
+    w.edit_record(depot_record("epsilon-outstation"), lambda r: r.update(first_unit=1050))
+
+
+@breaks("M23")
+def operators_report_before_the_last_sign_off(w):
+    """Waypoint Garage's operators report 3 h 30 min before the pull-out: the first report of a day falls before
+    the last sign-off of the day before, so a unit could be on two blocks at once."""
+    w.edit_record(depot_record("waypoint-garage"), lambda r: r.update(report_s=12600))
+
+
+@breaks("M23")
+def sign_off_runs_into_the_next_day(w):
+    w.edit_record(depot_record("bearing-yard"), lambda r: r.update(sign_off_s=20000))
+
+
 # ---------------------------------------------------------------- Network
 
 
@@ -759,10 +829,11 @@ def a_road_joined_to_no_other(w):
         "geometry": {"type": "LineString", "coordinates": [[0.008, -0.0235], [0.0095, -0.0235]]}})
 
 
-@breaks("T8")
+@breaks("T8", also={"M21"})
 def downtown_cut_off_again(w):
     """The five roads out of downtown taken back to Radius Road and the grid taken back to its old square, with the two
-    level crossings of its band: the grid is a network of its own again."""
+    level crossings of its band: the grid is a network of its own again (and M21: Waypoint Garage no longer reaches
+    the downtown routes' terminals)."""
     grid = _script("grid")
     w.write_features(MAP, [f for f in grid.without(w.features(MAP)) if f["id"] not in (
         "level-crossing/rail-r2-grid-x-7", "level-crossing/rail-r2-grid-x-8")])
@@ -984,4 +1055,4 @@ def test_rule_fires_alone(w, code, brk):
 
 def test_every_rule_has_a_break():
     assert set(BREAKS) == set(validate.RULES)
-    assert len(validate.RULES) == 76
+    assert len(validate.RULES) == 79
