@@ -114,13 +114,16 @@ class Page:
         self.page.close()
 
 
-def feed_count(base, at, prefix=""):
-    with urllib.request.urlopen(f"{base}{prefix}/gtfs-rt/vehicle-positions?at={at}&format=json", timeout=30) as r:
+def feed_count(base, at, prefix="", non_revenue=False):
+    flag = "&non_revenue=1" if non_revenue else ""
+    with urllib.request.urlopen(f"{base}{prefix}/gtfs-rt/vehicle-positions?at={at}&format=json{flag}", timeout=30) as r:
         return len(json.load(r).get("entity", []))
 
 
 def test_weekday_morning_draws_every_vehicle_in_the_feed(base, browser):
-    expected = feed_count(base, WEEKDAY_0800)
+    # The page reads the feed with the non-revenue flag by default, so it draws every vehicle in that feed, and counts
+    # those in service, the public feed's, apart.
+    expected = feed_count(base, WEEKDAY_0800, non_revenue=True)
     assert expected > 0
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
     try:
@@ -128,6 +131,7 @@ def test_weekday_morning_draws_every_vehicle_in_the_feed(base, browser):
         p.page.wait_for_timeout(1500)   # a few frames drawn
         drawn = p.js("window.__viewer.state.fleet.list.length")
         assert drawn == expected == p.js("window.__viewer.feedCount")
+        assert p.js("window.__viewer.state.fleet.inService") == feed_count(base, WEEKDAY_0800)
         layers = p.js("window.__viewer.state.map.getStyle().layers.map((l) => l.id)")
         assert set(NETWORK_LAYERS) <= set(layers)
         assert p.js("window.__viewer.state.map.queryRenderedFeatures({layers: ['stations']}).length") > 0
@@ -846,7 +850,7 @@ DRAWN = """([id, now]) => {
   const v = f.list[i], lon = f.positions[i * 2], lat = f.positions[i * 2 + 1];
   const sch = window.__viewer.state.schedule;
   const line = sch.shapes.get(sch.trips.get('%s').shape);
-  return { trip: v.trip.id, s: v.drawnS, len: v.shape.length, off: distanceToShape(line, lon, lat), lon, lat };
+  return { trip: v.trip ? v.trip.id : null, s: v.drawnS, len: v.shape.length, off: distanceToShape(line, lon, lat), lon, lat };
 }""" % R1_INBOUND
 
 
@@ -1366,7 +1370,7 @@ def test_the_detour_is_drawn_from_its_first_service_date(base, browser):
                   for m in range(9)]
         out = p.page.evaluate(DRIVE, [events, 20, 2000, True])
         assert_motion_rule(out)
-        late = p.js("window.__viewer.state.fleet.list.filter((v) => v.trip.id.startsWith('route/bus-7/'))"
+        late = p.js("window.__viewer.state.fleet.list.filter((v) => v.trip && v.trip.id.startsWith('route/bus-7/'))"
                     ".map((v) => [v.vp.trip.startDate, v.shape === window.__viewer.state.schedule.shapes.get(v.trip.shape)])")
         assert late and all(on_sched for date, on_sched in late if date == "20261215"), late
         p.clean(base)
@@ -1520,7 +1524,7 @@ def test_cancelled_trips_are_counted_in_the_alerts_list(base, browser):
         p.page.click("#alerts-toggle")
         text = p.js("document.querySelector('#alerts li[data-id=\"bus-3-operator-shortage-alert\"] .alert-cancel').textContent")
         assert text == "Route 3: 1 trip cancelled now, 3 more in the next hour"
-        drawn = set(p.js("window.__viewer.state.fleet.list.map((v) => v.trip.id)"))
+        drawn = set(p.js("window.__viewer.state.fleet.list.filter((v) => v.trip).map((v) => v.trip.id)"))
         assert not drawn & {c["trip_id"] for c in cancelled}
         p.clean(base)
     finally:
@@ -1682,7 +1686,7 @@ def test_the_alerts_list_fits_a_phone(base, browser):
         p.close()
 
 def test_the_island_is_empty_at_three_in_the_morning(base, browser):
-    assert feed_count(base, WEEKDAY_0300) == 0
+    assert feed_count(base, WEEKDAY_0300) == 0 == feed_count(base, WEEKDAY_0300, non_revenue=True)
     p = Page(browser, f"{base}/?at={WEEKDAY_0300}")
     try:
         p.updates(1)
@@ -1697,7 +1701,7 @@ def test_the_page_under_a_profile_prefix_reads_that_profile(base, browser):
     p = Page(browser, f"{base}/p/baseline/?at={WEEKDAY_0800}")
     try:
         p.updates(1)
-        assert p.js("window.__viewer.state.fleet.list.length") == feed_count(base, WEEKDAY_0800, "/p/baseline")
+        assert p.js("window.__viewer.state.fleet.list.length") == feed_count(base, WEEKDAY_0800, "/p/baseline", True)
         assert any("/p/baseline/gtfs-rt/vehicle-positions" in u for u in p.requests)
         p.clean(base)
     finally:
@@ -2426,7 +2430,7 @@ SCHEDULED_SHAPE = "window.__viewer.state.schedule.shapes.get(window.__viewer.sta
 OFF_PATH_SAMPLE = """(id) => { const st = window.__viewer.state, f = st.fleet; f.interpolate(performance.now());
   const i = f.list.findIndex((v) => v.id === id); if (i < 0) return null; const v = f.list[i];
   return { lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], free: Boolean(v.free),
-           scheduled: v.shape === st.schedule.shapes.get(v.trip.shape),
+           scheduled: Boolean(v.trip) && v.shape === st.schedule.shapes.get(v.trip.shape),
            status: document.getElementById('status').textContent, check: f.check(performance.now()) }; }"""
 
 
@@ -2515,6 +2519,339 @@ def test_drawn_positions_are_never_read_empty_after_an_update(base, browser):
           f.place(await read('2026-12-17T10:07:00Z'), 3000, 250); look(f, 'fixed moment');
           return res; }""")
         assert len(out) > 100
+        bad = [r for r in out if r["off"] > 0.5]
+        assert bad == [], bad[:5]
+        p.clean(base)
+    finally:
+        p.close()
+
+
+# Vehicles not in service, drawn ghosted (specs/behaviors/non-revenue.md#the-viewer). Every test sets its moments
+# before the page opens and waits on what the page reports, never on the wall clock.
+
+DEADHEAD_AT = "2027-03-01T04:43:00Z"   # a Monday: buses have just left Waypoint Garage, and nothing is in service yet
+MOVING_AT = "2027-03-01T04:44:00Z"     # the same buses on the roads at 20 km/h
+WAYPOINT_GARAGE = (0.02432, 0.00066)   # the middle of its site
+
+# Every vehicle as drawn: whether it is ghosted, its look and its position.
+DRAWN_ALL = """() => { const f = window.__viewer.state.fleet; f.interpolate(performance.now());
+  return f.list.map((v, i) => ({ id: v.id, ghost: f.ghostly(v), trip: v.trip ? v.trip.id : null, mode: v.mode,
+    lon: f.positions[i * 2], lat: f.positions[i * 2 + 1], rgba: Array.from(f.colors.slice(i * 4, i * 4 + 4)),
+    halo: f.halos[i], size: f.sizes[i], grey: GHOST[v.mode], px: ICON_PX[v.mode] })); }"""
+
+
+def flagged(base, at, prefix=""):
+    return feed_json(base, "vehicle-positions", f"{at}&non_revenue=1", prefix)
+
+
+def position_reads(p):
+    return [u for u in p.requests if "/gtfs-rt/vehicle-positions" in u]
+
+
+def metres(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1]) * 111320
+
+
+def test_ghosted_pull_outs_leave_waypoint_garage_by_default(base, browser):
+    feed = flagged(base, DEADHEAD_AT)
+    out = {e["id"]: e["vehicle"] for e in feed["entity"] if "trip" not in e["vehicle"]}
+    near = [i for i, v in out.items() if i.startswith("bus/")
+            and metres((v["position"]["longitude"], v["position"]["latitude"]), WAYPOINT_GARAGE) < 300]
+    assert near and len(out) == len(feed["entity"]), "no pull-out leaving Waypoint Garage, or a vehicle in service"
+    p = Page(browser, f"{base}/?at={DEADHEAD_AT}")
+    try:
+        p.updates(1)
+        drawn = p.page.evaluate(DRAWN_ALL)
+        assert {d["id"] for d in drawn} == set(out)
+        for d in drawn:
+            # Ghosted: its mode's marker and size, from the id, in its mode's grey, translucent, with a fainter outline.
+            assert d["ghost"] and d["trip"] is None and d["mode"] == d["id"].split("/")[0]
+            assert d["rgba"][:3] == d["grey"] and 0 < d["rgba"][3] < 255 and 0 < d["halo"] < 255 and d["size"] == d["px"]
+            r = out[d["id"]]["position"]
+            assert metres((d["lon"], d["lat"]), (r["longitude"], r["latitude"])) < 0.5
+        reads = position_reads(p)
+        assert reads and all("non_revenue=1" in u for u in reads)
+        assert not [u for u in p.requests if "non_revenue" in u and "/gtfs-rt/vehicle-positions" not in u]
+        assert "non_revenue" not in p.js("location.href") and "non_revenue" not in p.js("window.__viewer.link()")
+        # Counted apart: none is in service.
+        status = p.js("document.getElementById('status').textContent")
+        assert status.startswith(f"No vehicles in service at this time · {len(out)} not in service"), status
+        assert p.js("window.__viewer.state.fleet.inService") == 0
+        assert p.js("document.getElementById('deadheads-toggle').checked") is True
+        p.clean(base)
+    finally:
+        p.close()
+    q = Page(browser, f"{base}/?at={DEADHEAD_AT}&deadheads=0")
+    try:
+        q.updates(1)
+        assert q.js("window.__viewer.state.fleet.list.length") == 0
+        assert not [u for u in q.requests if "non_revenue" in u]
+        assert q.js("document.getElementById('deadheads-toggle').checked") is False
+        assert "not in service" not in q.js("document.getElementById('status').textContent")
+        q.clean(base)
+    finally:
+        q.close()
+
+
+def test_the_deadheads_control_hides_them_and_a_copied_link_keeps_it_off(base, browser):
+    p = Page(browser, f"{base}/?at={DEADHEAD_AT}&seed=7")
+    try:
+        p.updates(1)
+        settle(p)
+        assert p.js("window.__viewer.state.fleet.notInService") > 0
+        reads = len(position_reads(p))
+        p.page.uncheck("#deadheads-toggle")
+        # Off at once, without waiting for a read.
+        assert p.js("window.__viewer.state.fleet.list.length") == 0
+        assert "not in service" not in p.js("document.getElementById('status').textContent")
+        link = p.js("window.__viewer.link()")
+        assert p.js("location.href") == link
+        assert re.fullmatch(re.escape(base) + r"/\?at=2027-03-01T04:43:00Z&seed=7&deadheads=0(#.*)?", link), link
+        # Reads from here on carry no flag: the moment read again, and a step.
+        p.page.click("#step-forward")
+        settle(p)
+        later = position_reads(p)[reads:]
+        assert later and not [u for u in later if "non_revenue" in u], later
+        assert p.js("window.__viewer.state.fleet.list.length") == 0
+        assert "deadheads=0" in p.js("location.href")
+        # The copied link opens with the control off.
+        q = Page(browser, p.js("window.__viewer.link()"))
+        try:
+            q.updates(1)
+            assert q.js("document.getElementById('deadheads-toggle').checked") is False
+            assert q.js("window.__viewer.state.fleet.list.length") == 0
+            assert not [u for u in q.requests if "non_revenue" in u]
+            q.clean(base)
+        finally:
+            q.close()
+        # On again: the paused moment is read again with the flag, and the ghosts come back.
+        reads = len(position_reads(p))
+        p.page.check("#deadheads-toggle")
+        p.page.wait_for_function("window.__viewer.state.fleet.notInService > 0", timeout=60000)
+        assert all("non_revenue=1" in u for u in position_reads(p)[reads:])
+        assert "deadheads" not in p.js("location.href")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_deadheading_vehicle_card_says_it_is_not_in_service(base, browser):
+    feed = flagged(base, MOVING_AT)
+    spots = {}
+    for e in feed["entity"]:
+        pos = e["vehicle"]["position"]
+        spots.setdefault((round(pos["longitude"], 5), round(pos["latitude"], 5)), []).append(e)
+    # A bus on the move, alone where it is, so a click finds it.
+    alone = [es[0] for es in spots.values() if len(es) == 1 and es[0]["id"].startswith("bus/")
+             and "trip" not in es[0]["vehicle"] and es[0]["vehicle"]["position"].get("speed", 0) > 1]
+    assert alone
+    bus = alone[0]
+    speed = round(bus["vehicle"]["position"]["speed"] * 3.6)
+    p = Page(browser, f"{base}/?at={MOVING_AT}")
+    try:
+        p.updates(1)
+        card = click_vehicle(p, bus["id"])
+        assert card.splitlines()[0] == bus["vehicle"]["vehicle"]["label"], card
+        assert "Bus · Not in service" in card and f"Moving at {speed} km/h" in card and f"vehicle {bus['id']}" in card
+        assert "trip" not in card.lower() and "To " not in card and "Route" not in card
+        p.clean(base)
+    finally:
+        p.close()
+
+
+# A fresh Fleet fed real snapshots of the flagged feed arriving at given real times, sampled every `stepMs`. The bound
+# comes from the feed alone: for each vehicle the fastest it travels between two reports, along its trip's shape on
+# one trip, along the rest of its trip and on in a straight line when its trip ends, else in a straight line. It
+# returns every vehicle's states over time, so a test sees a pull-out become a trip.
+GHOST_DRIVE = """async ([events, speed, stepMs]) => {
+  const sch = window.__viewer.state.schedule;
+  const feeds = [];
+  for (const [at, arrival] of events) {
+    const r = await fetch(`/gtfs-rt/vehicle-positions?at=${at}&non_revenue=1`);
+    feeds.push([FeedMessage.toObject(FeedMessage.decode(new Uint8Array(await r.arrayBuffer())),
+                                     { longs: Number, enums: String, defaults: false }), arrival]);
+  }
+  const vmax = new Map(), feedAt = new Map(), M = 111320;
+  for (const [feed] of feeds) {
+    const t = Number(feed.header.timestamp);
+    for (const e of feed.entity || []) {
+      const vp = e.vehicle, id = vp.vehicle.id, pt = [vp.position.longitude, vp.position.latitude];
+      const trip = vp.trip ? sch.trips.get(vp.trip.tripId) : null, shape = trip ? sch.shapes.get(trip.shape) : null;
+      const p = feedAt.get(id);
+      let s = shape ? projectForward(shape, pt[0], pt[1], p && p.trip === trip ? p.s : 0) : 0, along = null;
+      if (p && trip && p.trip === trip) along = s - p.s;
+      else if (p && p.trip && !trip) {
+        const end = onRestOfShape(p.shape, pt[0], pt[1], p.s) ? projectForward(p.shape, pt[0], pt[1], p.s) : p.shape.length;
+        const q = pointAt(p.shape, end, 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+        along = end - p.s + Math.hypot(q.lon - pt[0], q.lat - pt[1]) * M;
+      } else if (p && trip && p.trip && onRestOfShape(p.shape, pt[0], pt[1], p.s)) along = projectForward(p.shape, pt[0], pt[1], p.s) - p.s;
+      else if (p) along = Math.hypot(p.pt[0] - pt[0], p.pt[1] - pt[1]) * M;
+      if (along !== null && t > p.t) vmax.set(id, Math.max(vmax.get(id) || 0, along / (t - p.t)));
+      feedAt.set(id, { trip, shape, s, t, pt });
+    }
+  }
+  const f = new Fleet(sch, speed, null);
+  const out = { samples: 0, overBound: [], states: {}, empty: 0, offPath: 0, dup: 0, ahead: 0, behind: 0, fast: 0,
+                inService: [], notInService: [] };
+  let k = 0, prev = new Map();
+  const end = feeds[feeds.length - 1][1] + 2000;
+  for (let now = feeds[0][1]; now <= end; now += stepMs) {
+    while (k < feeds.length && feeds[k][1] <= now) {
+      const feed = feeds[k][0];
+      f.ingest(feed, feeds[k][1]);
+      out.inService.push([f.inService, (feed.entity || []).filter((e) => e.vehicle.trip).length]);
+      out.notInService.push([f.notInService, (feed.entity || []).filter((e) => !e.vehicle.trip).length]);
+      k++;
+    }
+    const c = f.check(now);
+    out.ahead += c.aheadOfLatestUpdate; out.behind += c.behindPreviousDrawn; out.fast += c.fasterThanBound;
+    if (c.maxOffShapeM > 0.5) out.offPath++;
+    if (new Set(f.list.map((v) => v.id)).size !== f.list.length) out.dup++;
+    const cur = new Map();
+    f.list.forEach((v, i) => {
+      const lon = f.positions[i * 2], lat = f.positions[i * 2 + 1];
+      // The array's empty value, where the rules put no vehicle. A vehicle may truly stand at 0, 0: Origin is there.
+      if (lon === 0 && lat === 0 && distanceToShape(v.drawShape || v.shape, 0, 0) > 0.5) out.empty++;
+      const state = f.ghostly(v) ? 'ghost' : 'trip';
+      const seq = out.states[v.id] || (out.states[v.id] = []);
+      if (seq[seq.length - 1] !== state) seq.push(state);
+      const p = prev.get(v.id);
+      if (p) {
+        const moved = Math.hypot(lon - p[0], lat - p[1]) * M;
+        const bound = 2 * speed * (vmax.get(v.id) || 0) * stepMs / 1000 + 0.5;
+        if (moved > bound) out.overBound.push({ id: v.id, now, moved, bound, from: p[2], to: state });
+      }
+      cur.set(v.id, [lon, lat, state]);
+    });
+    prev = cur;
+    out.samples++;
+  }
+  out.final = f.list.map((v, i) => ({ id: v.id, trip: v.trip ? v.trip.id : null, lon: f.positions[i * 2],
+    lat: f.positions[i * 2 + 1], off: v.trip ? distanceToShape(v.shape, f.positions[i * 2], f.positions[i * 2 + 1]) : null }));
+  out.overBoundCount = out.overBound.length;
+  out.overBound = out.overBound.slice(0, 10);
+  return out;
+}"""
+
+
+def early(m):
+    """Minutes from 04:00 on Monday 2027-03-01."""
+    return f"2027-03-01T{4 + m // 60:02d}:{m % 60:02d}:00Z"
+
+
+def test_a_pull_out_becomes_a_trip_on_screen_without_a_jump(base, browser):
+    """Pull-outs from 04:48 to 05:25, one update a simulated minute arriving unevenly, as at 60 times, sampled every
+    20 ms: each vehicle is one marker from the depot to its first stop and on into service, ghosted, then in its
+    route's colour, never two markers, never moving faster than the bound, and never read at 0, 0."""
+    feeds = [flagged(base, early(m)) for m in (54, 55)]
+    was = {e["id"] for e in feeds[0]["entity"] if "trip" not in e["vehicle"]}
+    now = {e["id"] for e in feeds[1]["entity"] if "trip" in e["vehicle"]}
+    assert "bus/1017" in was & now   # a pull-out reaching its first stop at 04:55
+    p = Page(browser, f"{base}/?at={early(48)}&deadheads=0")
+    try:
+        p.updates(1)
+        out = p.page.evaluate(GHOST_DRIVE, [[[early(m), 1000.0 * (1 + i) + 300 * (i % 3)]
+                                             for i, m in enumerate(range(48, 86))], 60, 20])
+        assert out["overBoundCount"] == 0, f"{out['overBoundCount']} jumps beyond the bound, e.g. {out['overBound']}"
+        assert out["ahead"] == 0 and out["behind"] == 0 and out["fast"] == 0, out
+        assert out["offPath"] == 0 and out["dup"] == 0 and out["empty"] == 0, out
+        # The panel's counts are the feed's: in service, and apart from it, not in service.
+        assert all(a == b for a, b in out["inService"]) and all(a == b for a, b in out["notInService"])
+        into = [i for i, s in out["states"].items() if s[:2] == ["ghost", "trip"]]
+        back = [i for i, s in out["states"].items() if "trip" in s and s.index("trip") < len(s) - 1]
+        assert "bus/1017" in into and len(into) >= 20, out["states"]
+        assert back, "no vehicle went out of service after a trip"
+        final = {v["id"]: v for v in out["final"]}
+        assert final["bus/1017"]["trip"] and final["bus/1017"]["off"] < 0.5
+        p.clean(base)
+    finally:
+        p.close()
+
+
+# Counts, each frame of the page itself, the vehicles that change from ghosted to in service, and jumps as SAMPLER does.
+INTO_SERVICE = """() => {
+  const st = window.__viewer.state, w = window.__ghosts = { into: [], jumps: [], ahead: 0, behind: 0, fast: 0, ghosts: 0, frames: 0 };
+  let last = new Map();
+  const frame = () => {
+    const f = st.fleet, now = performance.now(), c = f.check(now);
+    w.ahead += c.aheadOfLatestUpdate; w.behind += c.behindPreviousDrawn; w.fast += c.fasterThanBound;
+    w.ghosts = Math.max(w.ghosts, c.notInService);
+    const cur = new Map();
+    f.list.forEach((v, i) => {
+      const lon = f.positions[i * 2], lat = f.positions[i * 2 + 1], g = f.ghostly(v), p = last.get(v.id);
+      if (p) {
+        const d = Math.hypot(lon - p[0], lat - p[1]) * 111320, dt = (now - p[2]) / 1000;
+        if (d > 150 && d / dt > 3000) w.jumps.push({ id: v.id, d, dt, ghost: g });
+        if (p[3] && !g) w.into.push(v.id);
+      }
+      cur.set(v.id, [lon, lat, now, g]);
+    });
+    last = cur;
+    w.frames++;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}"""
+
+
+def test_the_motion_check_holds_with_deadheads_showing(base, browser):
+    """The page at 60 times from 04:52 until three vehicles have gone into service from a pull-out: nothing jumps, and
+    Fleet.check finds nothing ahead, behind or too fast."""
+    p = Page(browser, f"{base}/?at=2027-03-01T04:52:00Z&speed=60")
+    try:
+        p.updates(2)
+        p.js(INTO_SERVICE)
+        p.page.wait_for_function("window.__ghosts.into.length >= 3", timeout=180000)
+        w = p.js("window.__ghosts")
+        assert w["ghosts"] > 0 and w["frames"] > 10
+        assert w["jumps"] == [], w["jumps"][:10]
+        assert w["ahead"] == 0 and w["behind"] == 0 and w["fast"] == 0, w
+        assert all("non_revenue=1" in u for u in position_reads(p))
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_a_page_showing_deadheads_reconnects_by_itself(base, browser):
+    """The loading line, the read limits and Reconnecting are the same with the flag in the request."""
+    p = Loading(browser, base, "/?at=2027-03-01T04:50:00Z&speed=60")
+    reads = []
+    p.page.on("request", lambda r: reads.append(r.url) if "/gtfs-rt/vehicle-positions" in r.url else None)
+    try:
+        p.wait("window.__viewer.running")
+        p.page.route("**/gtfs-rt/vehicle-positions*", lambda route: route.abort("failed"))
+        p.wait("window.__viewer.reconnecting", timeout=30000)
+        assert "Reconnecting" in p.js("document.getElementById('status').textContent")
+        updates = p.js("window.__viewer.updates")
+        p.page.unroute("**/gtfs-rt/vehicle-positions*")
+        p.wait("!window.__viewer.reconnecting", timeout=30000)
+        p.wait(f"window.__viewer.updates > {updates} && window.__viewer.state.fleet.notInService > 0", timeout=30000)
+        assert reads and all("non_revenue=1" in u for u in reads)
+        assert p.js("window.__viewer.errors") == []
+    finally:
+        p.close()
+
+
+def test_drawn_deadheads_are_never_read_empty_after_an_update(base, browser):
+    """As test_drawn_positions_are_never_read_empty_after_an_update, through pull-outs reaching their first stops."""
+    p = Page(browser, f"{base}/?at={early(54)}")
+    try:
+        p.updates(1)
+        out = p.js("""async () => {
+          const st = window.__viewer.state;
+          const read = async (at) => { const r = await fetch(`/gtfs-rt/vehicle-positions?at=${at}&non_revenue=1`);
+            return FeedMessage.toObject(FeedMessage.decode(new Uint8Array(await r.arrayBuffer())), { longs: Number, enums: String, defaults: false }); };
+          const res = [];
+          const look = (f, how) => f.list.forEach((v, i) => {
+            const lon = f.positions[i * 2], lat = f.positions[i * 2 + 1];
+            res.push({ how, id: v.id, ghost: f.ghostly(v), off: distanceToShape(v.drawShape || v.shape, lon, lat) });
+          });
+          const f = new Fleet(st.schedule, 60, st.disruptions);
+          f.ingest(await read('2027-03-01T04:54:00Z'), 1000); look(f, 'first update');
+          f.ingest(await read('2027-03-01T04:55:00Z'), 2000); look(f, 'next update');
+          f.place(await read('2027-03-01T04:56:00Z'), 3000, 250); look(f, 'fixed moment');
+          return res; }""")
+        assert len(out) > 50 and any(r["ghost"] for r in out)
         bad = [r for r in out if r["off"] > 0.5]
         assert bad == [], bad[:5]
         p.clean(base)
