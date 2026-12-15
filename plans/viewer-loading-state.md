@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [map-viewer, viewer-time-controls, viewer-cache-busting]
 specs:
   - specs/screens/map-viewer.md
   - specs/api/endpoints.md
+pr: 52
 ---
 
 # Plan: The map shows when it is loading and when something failed
@@ -42,14 +43,26 @@ Out:
 
 ## Validation
 
-- [ ] Measurements of the live site under the four profiles recorded, as numbers, in the pull request.
-- [ ] Browser tests: the loading line names each step and goes when the clock runs, and when a paused moment is shown; its ring is a running CSS animation of `transform` only.
-- [ ] Browser tests: each of the five files failing names what failed, and Retry reads only it; a stalled file times out into its message; the first positions read refused or stalled shows Retry on a paused page and recovers by itself while playing; the map drawing late clears its message.
-- [ ] Browser tests: a failed or stalled poll once running shows Reconnecting, the clock stops at the newest update, and both clear by themselves when the feed comes back.
-- [ ] Browser tests: a press of Pause, of Resume and of Space while loading is kept.
-- [ ] Browser tests: a read held while hidden is given up when the page is shown and the clock runs on at once; a failed step is retried on return.
-- [ ] Service tests: gzip and its headers on the page, `/viewer/` and `/world/` files, `q` values read, the feeds, `/version`, the zip and error bodies sent as they are, `HEAD` as `GET`.
-- [ ] The branch measured locally under the same four profiles, before and after compared in the pull request.
-- [ ] Every feed byte, header and pinned digest unchanged.
-- [ ] `null-island validate`, `pytest`, the `--viewer` and `--gtfs-rt-js` tests, `null-island gtfs`, `check_links.py`, `specops next` and `dag` pass after the last change; the checkout is clean after the tests.
-- [ ] Nothing private in the added lines.
+- [x] Measurements of the live site under the four profiles recorded, as numbers, in the pull request.
+- [x] Browser tests: the loading line names each step and goes when the clock runs, and when a paused moment is shown; its ring is a running CSS animation of `transform` only.
+- [x] Browser tests: each of the five files failing names what failed, and Retry reads only it; a stalled file times out into its message; the first positions read refused or stalled shows Retry on a paused page and recovers by itself while playing; the map drawing late clears its message.
+- [x] Browser tests: a failed or stalled poll once running shows Reconnecting, the clock stops at the newest update, and both clear by themselves when the feed comes back.
+- [x] Browser tests: a press of Pause, of Resume and of Space while loading is kept.
+- [x] Browser tests: a read held while hidden is given up when the page is shown and the clock runs on at once; a failed step is retried on return.
+- [x] Service tests: gzip and its headers on the page, `/viewer/` and `/world/` files, `q` values read, the feeds, `/version`, the zip and error bodies sent as they are, `HEAD` as `GET`.
+- [x] The branch measured locally under the same four profiles, before and after compared in the pull request.
+- [x] Every feed byte, header and pinned digest unchanged.
+- [x] `null-island validate`, `pytest`, the `--viewer` and `--gtfs-rt-js` tests, `null-island gtfs`, `check_links.py`, `specops next` and `dag` pass after the last change; the checkout is clean after the tests.
+- [x] Nothing private in the added lines.
+
+## Notes
+
+- Live, before (medians, seconds to the clock moving): 16.0 on 4G with 4x CPU, 18.7 with 6x, 95.3 on slow 3G with 4x, 101.8 with 6x. This branch served locally: 14.6, 16.7, 44.6, 46.3. A cold load fell from about 3.73 MB on the wire to 1,161,112 bytes.
+- A stall that never ends was not reproduced on a real network. Holding a positions read froze the clock silently for as long as it was held, and holding the first trip updates read kept the page on `Reading the feed`; both now give up after 10 s.
+- The feeds stay uncompressed: compressing them changes feed headers the spec fixes and its tests check (plan compressed-feeds).
+- `test_the_motion_rule_holds_through_a_detour` failed once in a full run on a heavily loaded machine and passed alone twice and in the final full run.
+
+## Follow-ups
+
+- [compressed-feeds](compressed-feeds.md)
+- [viewer-lighter-start](viewer-lighter-start.md)
