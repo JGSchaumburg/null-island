@@ -219,7 +219,16 @@ def entities(model, name, iso, prof):
     out = {}
     for e in msg.entity:
         rid = e.vehicle.trip.route_id or e.trip_update.trip.route_id
-        out[e.id] = (rid in NEW_IDS or e.id.startswith(NEW_IDS), e.SerializeToString(deterministic=True))
+        key = e.id
+        if e.HasField("vehicle"):
+            # A vehicle is named by its unit, and adding a depot's routes deals its units out again
+            # (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds): key it by its trip, without the unit.
+            key = f"{e.vehicle.trip.trip_id}@{e.vehicle.trip.start_date}"
+            e.id = ""
+            e.vehicle.vehicle.Clear()
+        elif e.trip_update.HasField("vehicle"):
+            e.trip_update.vehicle.Clear()
+        out[key] = (rid in NEW_IDS or key.startswith(NEW_IDS), e.SerializeToString(deterministic=True))
     return msg.header.SerializeToString(deterministic=True), out
 
 
