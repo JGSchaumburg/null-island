@@ -1608,8 +1608,9 @@ def test_pause_and_copy_link_reopen_the_same_disruptions(base, browser):
             # Every detoured bus is drawn on its detour's shape, as in the page the link came from.
             street = modified_shape(base, DETOUR_MOMENT)
             buses = q.js("(() => { const f = window.__viewer.state.fleet, D = window.__viewer.state.disruptions;"
-                         " f.interpolate(performance.now()); return f.list.map((v, i) => [v.shape === D.shapeFor(v.vp.trip.tripId,"
-                         " v.vp.trip.startDate), f.positions[i * 2], f.positions[i * 2 + 1]]).filter((x) => x[0]); })()")
+                         " f.interpolate(performance.now()); return f.list.map((v, i) => [Boolean(v.trip) && v.shape === D.shapeFor("
+                         " v.vp.trip.tripId, v.vp.trip.startDate), f.positions[i * 2], f.positions[i * 2 + 1]])"
+                         ".filter((x) => x[0]); })()")
             assert buses and all(distance_to_line(street, lon, lat) < 1.5 for _, lon, lat in buses), buses
             q.clean(base)
         finally:
