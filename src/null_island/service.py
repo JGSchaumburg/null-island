@@ -13,6 +13,7 @@ null-island-profile cookie, in that order (specs/api/endpoints.md#choosing-the-p
 import calendar
 import datetime
 import functools
+import gzip
 import re
 import time
 import urllib.parse
@@ -340,6 +341,102 @@ class Edges:
         return await self.app(scope, receive, send_cors)
 
 
+COMPRESS_MIN = 1024
+COMPRESS_TYPES = ("text/html", "text/css", "text/javascript", "text/plain", "application/javascript",
+                  "application/json", "application/geo+json", "application/x-protobuf")
+COMPRESS_CACHE_MAX = 256
+
+
+def compressed_path(path):
+    """The paths sent with gzip when the client accepts it: the page, /viewer/ and /world/ (specs/api/endpoints.md#compression)."""
+    rest = path
+    m = re.match(r"/p/[^/]+", path)
+    if m:
+        rest = path[m.end():] or "/"
+    return rest == "/" or path.startswith("/viewer/") or rest.startswith("/world/")
+
+
+def accepts_gzip(header):
+    """Whether an Accept-Encoding value accepts gzip: named, or covered by *, with a q above 0."""
+    found = {}
+    for part in header.split(","):
+        token, *params = [p.strip() for p in part.split(";")]
+        q = 1.0
+        for p in params:
+            if p.lower().startswith("q="):
+                try:
+                    q = float(p[2:])
+                except ValueError:
+                    q = 0.0
+        found[token.lower()] = q
+    for name in ("gzip", "x-gzip", "*"):
+        if name in found:
+            return found[name] > 0
+    return False
+
+
+def gzip_bytes(body):
+    """gzip with no file name and no time in the header, so the same body always gives the same bytes."""
+    return gzip.compress(body, compresslevel=9, mtime=0)
+
+
+class Compress:
+    """ASGI wrapper: gzip for the page, /viewer/ and /world/ files (specs/api/endpoints.md#compression).
+
+    Those bodies are fixed for the life of the service, so each is compressed once and kept. A HEAD is answered as
+    its GET would be, encoding and length included.
+    """
+
+    def __init__(self, app):
+        self.app = app
+        self.state = app.state   # the Starlette app's state, reached through the wrappers as before
+        self.cache = {}
+
+    def encode(self, body):
+        z = self.cache.get(body)
+        if z is None:
+            z = gzip_bytes(body)
+            if len(self.cache) >= COMPRESS_CACHE_MAX:
+                self.cache.pop(next(iter(self.cache)))
+            self.cache[body] = z
+        return z
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not compressed_path(scope["path"]):
+            return await self.app(scope, receive, send)
+        head = scope["method"] == "HEAD"
+        headers = dict((k.lower(), v) for k, v in scope.get("headers", []))
+        gz = accepts_gzip(headers.get(b"accept-encoding", b"").decode("latin-1"))
+        inner = dict(scope, method="GET") if head else scope
+        start, chunks = None, []
+
+        async def collect_send(message):
+            nonlocal start
+            if message["type"] == "http.response.start":
+                start = message
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        await self.app(inner, receive, collect_send)
+        body = b"".join(chunks)
+        raw = [(k, v) for k, v in start.get("headers", [])]
+        ctype = next((v.decode("latin-1") for k, v in raw if k.lower() == b"content-type"), "").split(";")[0].strip()
+        kind = ctype in COMPRESS_TYPES
+        has_encoding = any(k.lower() == b"content-encoding" for k, v in raw)
+        out = [(k, v) for k, v in raw if k.lower() not in (b"content-length", b"vary")]
+        vary = [v.decode("latin-1") for k, v in raw if k.lower() == b"vary"]
+        if kind and start["status"] == 200:
+            vary.append("Accept-Encoding")
+            if gz and not has_encoding and len(body) >= COMPRESS_MIN:
+                body = self.encode(body)
+                out.append((b"content-encoding", b"gzip"))
+        if vary:
+            out.append((b"vary", ", ".join(vary).encode("latin-1")))
+        out.append((b"content-length", str(len(body)).encode("latin-1")))
+        await send({**start, "headers": out})
+        await send({"type": "http.response.body", "body": b"" if head else body})
+
+
 def create_app(root=None, clock=time.time_ns):
     svc = Service(root, clock)
     data = [
@@ -358,4 +455,4 @@ def create_app(root=None, clock=time.time_ns):
     ]
     app = Starlette(routes=routes, exception_handlers={404: _not_found})
     app.state.service = svc
-    return Edges(app)
+    return Edges(Compress(app))
