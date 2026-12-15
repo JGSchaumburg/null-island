@@ -184,15 +184,20 @@ class LoadError extends Error {
 // Fetch a URL and read its body, giving up when it stalls: no answer within `stallMs`, or no new bytes for
 // `stallMs` once the body is coming. A slow answer that keeps arriving is never cut off. `signal` aborts it
 // from outside. Returns { response, bytes }; throws LoadError, or the AbortError of `signal`.
+// The answers the page asked for before this script ran (specs/screens/map-viewer.md#assets), each taken once.
+const EARLY = window.__viewerEarly || {};
+
 async function fetchBytes(url, { signal = null, stallMs = STALL_MS, init = {} } = {}) {
-  const ctl = new AbortController();
+  const early = EARLY[url];
+  delete EARLY[url];
+  const ctl = early ? early.controller : new AbortController();
   const onAbort = () => ctl.abort();
   if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
   let timer = null, stalled = false;
   const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ctl.abort(); }, stallMs); };
   arm();
   try {
-    const response = await fetch(url, { ...init, signal: ctl.signal });
+    const response = await (early ? early.response : fetch(url, { ...init, signal: ctl.signal }));
     arm();
     let bytes;
     if (response.body && response.body.getReader) {

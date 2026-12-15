@@ -186,12 +186,15 @@ class Viewer:
         return {"proto": self.url("vendor/gtfs-realtime.proto"), "buildings": self.url("buildings.geojson"),
                 "schedule": self.url("schedule-tables.zip"), "glyphs": self.glyphs_url()}
 
-    def preloads(self):
-        """What the page asks for early: the world files, the buildings, the schedule tables, the feed format and
-        the glyphs the first view draws with, at the addresses the script and the map library will read them from."""
-        out = ["/world/map.geojson", "/world/alignments.geojson", self.url("buildings.geojson"),
-               self.url("schedule-tables.zip"), self.url("vendor/gtfs-realtime.proto")]
-        return out + [self.url(GLYPHS + path) for path in FIRST_GLYPHS if GLYPHS + path in self.versions]
+    def early(self):
+        """The files the script reads before it can draw, asked for by the page itself as soon as it is parsed: the
+        world files, the buildings, the schedule tables and the feed format, at the addresses the script reads."""
+        return ["/world/map.geojson", "/world/alignments.geojson", self.url("buildings.geojson"),
+                self.url("schedule-tables.zip"), self.url("vendor/gtfs-realtime.proto")]
+
+    def first_glyphs(self):
+        """The glyphs the map draws its first view with, preloaded for the map library."""
+        return [self.url(GLYPHS + path) for path in FIRST_GLYPHS if GLYPHS + path in self.versions]
 
     def _page(self, template):
         """The page with the vendor and own files linked, each with its integrity hash."""
@@ -202,13 +205,18 @@ class Viewer:
             if path.endswith(".css"):
                 styles.append(f'<link rel="stylesheet" href="{self.url("vendor/" + path)}" integrity="{sri}">')
             elif path.endswith(".js"):
-                scripts.append(f'<script src="{self.url("vendor/" + path)}" integrity="{sri}"></script>')
+                scripts.append(f'<script src="{self.url("vendor/" + path)}" integrity="{sri}" defer></script>')
         css, js = self.files["viewer.css"], self.files["viewer.js"]
         styles.append(f'<link rel="stylesheet" href="{self.url("viewer.css")}" integrity="{integrity(css)}">')
-        scripts.append(f'<script src="{self.url("viewer.js")}" integrity="{integrity(js)}"></script>')
-        # The data the script reads, asked for beside the scripts rather than after them, so it arrives while they
-        # download and run (specs/screens/map-viewer.md#assets). After the scripts, so they come first.
-        scripts += [f'<link rel="preload" href="{href}" as="fetch" crossorigin="anonymous">' for href in self.preloads()]
+        scripts.append(f'<script src="{self.url("viewer.js")}" integrity="{integrity(js)}" defer></script>')
+        # The data the script reads, asked for beside the scripts rather than after they have run, so it downloads while
+        # they do (specs/screens/map-viewer.md#assets). The scripts are deferred, so this runs as soon as it is parsed,
+        # after they have been asked for. viewer.js takes each answer once; a Retry reads afresh.
+        urls = json.dumps(self.early()).replace("</", "<\\/")
+        scripts.append("<script>(function () { var early = window.__viewerEarly = {}; " + urls + ".forEach(function (url) { "
+                       "var c = new AbortController(); var r = fetch(url, { signal: c.signal }); r.catch(function () {}); "
+                       "early[url] = { controller: c, response: r }; }); })();</script>")
+        scripts += [f'<link rel="preload" href="{href}" as="fetch" crossorigin="anonymous">' for href in self.first_glyphs()]
         page = template.replace("<!--styles-->", "\n".join(styles)).replace("<!--scripts-->", "\n".join(scripts))
         return page.encode("utf-8")
 
