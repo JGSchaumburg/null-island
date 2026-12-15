@@ -1,6 +1,7 @@
 """The roads out of downtown (specs/world/streets.md#roads-out-of-downtown): five roads carried from Radius Road to
 the downtown grid's edge by tools/world/roads.py, measured against the same map with the five stretches taken off,
-so the checks hold whatever other road a later change adds."""
+so the checks hold whatever other road a later change adds. The grid carried out to the ring and the level crossings
+(tests/test_grid.py) are taken off first by their own scripts, so these checks see the roads as they were added."""
 import hashlib
 import heapq
 import importlib.util
@@ -9,7 +10,7 @@ import subprocess
 import sys
 
 import pytest
-from shapely.geometry import LineString, shape
+from shapely.geometry import LineString, box, shape
 
 from conftest import REPO
 from null_island import geojson, gtfs, streets, traffic, validate, world
@@ -67,9 +68,9 @@ RENAMED_SEGMENTS = {
 # (specs/behaviors/non-revenue.md#the-vehicle-day).
 GARAGE_TO_DOWNTOWN = {
     "Compass Row Station": 1161,
-    "East 4th Avenue & North 4th Street": 2661,
-    "Zero Market Station": 3210,
-    "Eichler Station": 3808,
+    "East 4th Avenue & North 4th Street": 2587,
+    "Zero Market Station": 3067,
+    "Eichler Station": 3775,
     "Longitude Station": 4360,
 }
 
@@ -82,14 +83,28 @@ def tool():
     return mod
 
 
+def _script(name):
+    spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "world" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def main_world():
+    """The committed world with the grid's band, its squares and the level crossings taken off."""
+    w0 = world.load(REPO)
+    w0.geo[world.MAP].features = _script("level_crossings").without(_script("grid").without(w0.map))
+    return w0
+
+
 @pytest.fixture(scope="module")
 def w():
-    return world.load(REPO)
+    return main_world()
 
 
 def taken_off(tool):
     """The committed world with the five stretches taken off: main's roads before this change."""
-    w0 = world.load(REPO)
+    w0 = main_world()
     w0.geo[world.MAP].features = tool.apply(w0.map, tool.without)
     return w0
 
@@ -155,8 +170,12 @@ def test_no_new_stretch_crosses_a_surface_rail_line_or_anything_off_the_street(w
                 assert not g.intersects(shape(f["geometry"])), (slug, f["id"])
 
 
-def test_no_provisional_building_moves(w, tool):
-    assert buildings.provisional(w) == buildings.provisional(taken_off(tool))
+def test_no_provisional_building_in_the_old_grid_moves(w, tool):
+    """The placeholder buildings fill out to the ring (specs/screens/map-viewer.md#buildings), so the five stretches
+    keep boxes off their own ground in the band. In the old square, which they never entered, nothing moves."""
+    old = box(-EDGE, -EDGE, EDGE, EDGE)
+    inside = lambda fs: [f for f in fs if old.contains(shape(f["geometry"]))]  # noqa: E731
+    assert inside(buildings.features(w)) == inside(buildings.features(taken_off(tool)))
 
 
 # ---------------------------------------------------------------- the street model
@@ -187,7 +206,7 @@ def main_roads_only(w):
 
 def test_the_counts_main_had_plus_these(tool):
     """Main's 42 roads, 299 intersections and 560 segments, and 91 segments with a bus, plus five segments."""
-    for w_, want in ((taken_off(tool), (42, 299, 560, 91)), (world.load(REPO), (42, 299, 565, 91))):
+    for w_, want in ((taken_off(tool), (42, 299, 560, 91)), (main_world(), (42, 299, 565, 91))):
         st = streets.build(main_roads_only(w_))
         used = {s for p in st.patterns.values() for s in p.segments}
         assert (len(st.roads), len(st.intersections), len(st.segments), len(used)) == want
@@ -281,7 +300,10 @@ def _road_distance(st, a, b):
     return min(best, dist.get("to", math.inf))
 
 
-def test_the_garage_reaches_every_downtown_blocks_first_stop(w, after):
+def test_the_garage_reaches_every_downtown_blocks_first_stop():
+    """Over the whole street model as committed, the grid's band included (specs/behaviors/non-revenue.md)."""
+    w = world.load(REPO)
+    after = streets.build(w)
     from null_island import schedule
     gates = [f["geometry"]["coordinates"] for f in w.map if f["id"].startswith("gate/waypoint-garage-")]
     first = {}

@@ -447,6 +447,47 @@ def test_the_roads_out_of_downtown_and_antipode_yard_are_drawn_by_their_tags(bas
         p.close()
 
 
+def test_the_grid_out_to_the_ring_its_squares_and_its_buildings_are_drawn(base, browser):
+    """The streets carried out to Radius Road and the new ones are drawn as grid streets, the four squares as parks,
+    and placeholder buildings stand in the new blocks, at the default pitch too (specs/world/streets.md
+    #the-grid-to-the-ring, specs/screens/map-viewer.md#buildings)."""
+    step = 200 / 111_320
+    streets_at = {"road/grid-x+3": (round(3 * step, 5), round(-10.5 * step, 5)),   # East 3rd Avenue, south of the grid
+                  "road/grid-x-10": (round(-10 * step, 5), round(0.5 * step, 5)),   # West 10th Avenue, new
+                  "road/grid-y+11": (round(0.5 * step, 5), round(11 * step, 5)),   # North 11th Street, new
+                  "road/grid-y-6": (round(10.5 * step, 5), round(-6 * step, 5))}   # South 6th Street, carried east
+    world = served_world(base)
+    squares = {f["id"]: f for f in world["features"] if f["id"] in (
+        "park/graticule-park", "park/scale-bar-square", "park/isoline-square", "park/compass-green")}
+    assert len(squares) == 4
+    with urllib.request.urlopen(f"{base}/viewer/buildings.geojson", timeout=60) as r:
+        boxes = json.load(r)["features"]
+    edge = 8 * step
+    band = [b for b in boxes if any(abs(c) > edge for c in b["geometry"]["coordinates"][0][0])]
+    assert len(band) > 500
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        for ident, at in streets_at.items():
+            jump(p, 15, at=at)
+            assert drawn_at(p, "road-grid", *at) == [ident], ident
+        for ident, f in squares.items():
+            ring = f["geometry"]["coordinates"][0]
+            centre = ((ring[0][0] + ring[2][0]) / 2, (ring[0][1] + ring[2][1]) / 2)
+            jump(p, 15, at=centre)
+            assert ident in drawn_at(p, "park", *centre), ident
+        some = band[len(band) // 2]
+        c = some["geometry"]["coordinates"][0]
+        centre = ((c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2)
+        jump(p, 15.5, at=centre)
+        assert some["id"] in drawn_at(p, "buildings", *centre)
+        jump(p, 14, pitch=50, at=(round(-9 * step, 5), round(-9 * step, 5)))   # a ring corner, tilted
+        assert any(i.startswith("building/provisional-") for i in rendered(p, "buildings"))
+        p.clean(base)
+    finally:
+        p.close()
+
+
 def test_parking_is_drawn_by_its_tags_with_stall_rows_close_in(base, browser):
     world, parking = served_world(base), lots(base)
     assert len(parking) >= 2, "the stadium's lots are served"

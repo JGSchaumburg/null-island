@@ -444,7 +444,9 @@ def alert_record(**over):
     return r
 
 
-REPLACED_PATH = [[0, -0.02201], [0, -0.02664], [0.00596, -0.02771], [0.0108, -0.01874]]
+# The last point is where East 6th Avenue meets Radius Road, 2.5 m from the rejoin stop, so the test road meets the
+# ring at that corner and leaves no stub of the ring shorter than 60 m (T10).
+REPLACED_PATH = [[0, -0.02201], [0, -0.02664], [0.00596, -0.02771], [0.01078, -0.01875]]
 
 
 def replacement_world(w, **over):

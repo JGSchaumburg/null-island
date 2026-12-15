@@ -2,6 +2,7 @@
 bus pattern and detour path matched to them, and the 4th Street cleanup of 2026-12-13 that removed the ring
 features lying on the grid streets."""
 import hashlib
+import importlib.util
 import json
 import subprocess
 import sys
@@ -43,10 +44,20 @@ OUTSIDE = ("airport-way", "epsilon-loop-road", "equator-street-east", "equator-s
            "meridian-avenue-south", "nanosecond-way", "northeast-boulevard", "radius-road", "shore-road")
 
 
+def _script(name):
+    spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "world" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def counted(w, *extra):
-    """A loaded world with only the grid streets, the roads in OUTSIDE and any extra road slugs."""
+    """A loaded world with only the grid streets, the roads in OUTSIDE and any extra road slugs. The grid carried out
+    to the ring is taken off first by its own script, so the grid streets are the 34 of the old square: the band's
+    numbers are main's plus these, in tests/test_grid.py."""
     keep = {f"road/{s}" for s in (*GRID, *OUTSIDE, *extra)}
-    w.geo[world.MAP].features = [f for f in w.map if not f["id"].startswith("road/") or f["id"] in keep]
+    feats = _script("level_crossings").without(_script("grid").without(w.map))
+    w.geo[world.MAP].features = [f for f in feats if not f["id"].startswith("road/") or f["id"] in keep]
     return w
 
 
@@ -268,7 +279,7 @@ def test_the_command():
     grid = sum(1 for i in full.intersections.values() if all(r.startswith("grid-") for r in i.roads))
     assert out.stdout.splitlines()[0] == (f"streets: {len(full.roads)} roads; {len(full.intersections)} intersections, "
                                           f"{grid} on the downtown grid; {len(full.segments)} segments; "
-                                          "91 with a scheduled bus, 15 more on detour paths")
+                                          f"{91 + 56} with a scheduled bus, 15 more on detour paths")   # route 1 on the ring's 56 new cuts
     assert "  route/bus-7/0: 32 segments, 31 intersections mid-trip, 6403 m" in out.stdout
     assert "     200.4 m  segment grid-y+4/grid-x+2/grid-x+3 (against its coordinates)" in out.stdout
 
