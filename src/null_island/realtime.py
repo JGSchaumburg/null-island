@@ -43,6 +43,9 @@ TURNAROUND = "turnaround"           # waiting at a terminal for its next trip, a
 ON_TRIP = "on_trip"                 # running a trip: d_1 <= t < a_n
 DONE = "done"                       # its last pull-in has reached the depot
 IN_SERVICE = (ON_TRIP, TURNAROUND, WAITING)
+# Out of the depot and not in service: what the non-revenue flag adds to VehiclePositions
+# (specs/behaviors/non-revenue.md#the-non-revenue-flag).
+NON_REVENUE = (DEADHEAD, LAID_OVER)
 DAY = 86400
 HORIZON = 7 * 86400       # TripModifications list service dates that start within this many seconds
 SEED_MAX = profiles.SEED_MAX
@@ -935,12 +938,29 @@ def _vehicle_desc(desc, block):
     desc.label = block.label
 
 
-def vehicle_positions(model, st):
+def _non_revenue(e, v, t):
+    """A vehicle out of its depot and not in service, as the non-revenue flag adds it: vehicle, position and
+    timestamp, and no trip (specs/behaviors/non-revenue.md#the-non-revenue-flag)."""
+    vp = e.vehicle
+    _vehicle_desc(vp.vehicle, v.block)
+    vp.position.latitude = v.lat
+    vp.position.longitude = v.lon
+    vp.position.bearing = v.bearing
+    vp.position.speed = v.speed
+    vp.timestamp = t
+
+
+def vehicle_positions(model, st, non_revenue=False):
+    """VehiclePositions: the vehicles in service, and with non_revenue those deadheading or laid over too."""
     msg = rt.FeedMessage()
     _header(msg, st.t)
     for v in st.vehicles:
         if not v.in_service:
-            continue                     # the feed is public service only; the state keeps the rest
+            if non_revenue and v.activity in NON_REVENUE:
+                e = msg.entity.add()
+                e.id = v.block.block_id
+                _non_revenue(e, v, st.t)
+            continue                     # the public feed is service only; the state keeps the rest
         e = msg.entity.add()
         e.id = v.block.block_id
         vp = e.vehicle
@@ -1137,6 +1157,10 @@ def encode(msg, fmt="pb"):
     return msg.SerializeToString(deterministic=True)
 
 
-def feed(model, name, t, profile="baseline", seed=None, fmt="pb"):
-    """The bytes of one feed at effective time t: the pure function the service calls."""
-    return encode(FEEDS[name](model, model.state(t, profile, seed)), fmt)
+def feed(model, name, t, profile="baseline", seed=None, fmt="pb", non_revenue=False):
+    """The bytes of one feed at effective time t: the pure function the service calls. non_revenue adds the
+    vehicles out of service to VehiclePositions; TripUpdates and Alerts ignore it."""
+    st = model.state(t, profile, seed)
+    if name == "vehicle-positions":
+        return encode(vehicle_positions(model, st, non_revenue), fmt)
+    return encode(FEEDS[name](model, st), fmt)

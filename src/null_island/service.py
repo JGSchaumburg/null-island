@@ -33,7 +33,7 @@ GEOJSON = "application/geo+json"
 FIXED_MAX_AGE = 86400
 FILE_MAX_AGE = 300
 SPEED_MAX = 1000
-TIME_PARAMS = ("at", "from", "speed", "profile", "seed", "format")
+TIME_PARAMS = ("at", "from", "speed", "profile", "seed", "format", "non_revenue")
 VERSION_PARAMS = ("profile", "seed")
 COOKIE = "null-island-profile"
 PREFIX = "/p/{profile}"
@@ -82,6 +82,7 @@ class Resolved:
     source: str             # where the profile came from: query, path, cookie or default
     seed: int
     fmt: str                # "pb" or "json"
+    non_revenue: bool       # the non-revenue flag (specs/api/endpoints.md#the-non-revenue-flag)
     fixed: bool             # True when t does not depend on the clock
     max_age: int
 
@@ -176,6 +177,9 @@ def resolve_time(params, now_ns, model, prefix=None, cookie=None):
     fmt = given.get("format", "pb")
     if fmt not in ("pb", "json"):
         raise BadParameter("format", "format must be json, or absent for protobuf")
+    flag = given.get("non_revenue", "0")
+    if flag not in ("0", "1"):
+        raise BadParameter("non_revenue", "non_revenue must be 1 to add vehicles out of service, or 0 or absent")
 
     now = Fraction(now_ns, 1_000_000_000)
     if speed is not None:
@@ -192,7 +196,7 @@ def resolve_time(params, now_ns, model, prefix=None, cookie=None):
         max_age = FIXED_MAX_AGE
     else:
         max_age = max(0, int((t + realtime.STEP - sim) / speed))
-    return Resolved(t, profile, source, seed, fmt, fixed, max_age)
+    return Resolved(t, profile, source, seed, fmt, flag == "1", fixed, max_age)
 
 
 def error(status, body, headers=None):
@@ -237,8 +241,9 @@ class Service:
         self.feed = functools.lru_cache(maxsize=64)(self._feed)
         self.viewer = viewer.Viewer(w)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
 
-    def _feed(self, name, t, profile, seed, fmt):
-        return realtime.feed(self.model, name, t, profiles.parse(profile, self.model.factors), seed, fmt)
+    def _feed(self, name, t, profile, seed, fmt, non_revenue=False):
+        return realtime.feed(self.model, name, t, profiles.parse(profile, self.model.factors), seed, fmt,
+                             non_revenue)
 
     # -- handlers
 
@@ -275,12 +280,14 @@ class Service:
             r = resolve_time(request.query_params.multi_items(), self.clock(), self.model, *request_profile(request))
         except (BadParameter, UnknownFactor) as e:
             return error(400, e.body())
-        body = self.feed(name, r.t, r.profile.canonical, r.seed, r.fmt)
+        # The flag changes only VehiclePositions: the other feeds share their cache and ETag without it.
+        flagged = r.non_revenue and name == "vehicle-positions"
+        body = self.feed(name, r.t, r.profile.canonical, r.seed, r.fmt, flagged)
         visibility = "private" if r.source == "cookie" else "public"
         headers = {"Cache-Control": f"{visibility}, max-age={r.max_age}", **produced_by(r.profile, r.source, r.seed)}
         if r.fixed:
             headers["ETag"] = (f'"{self.feed_version}-{self.service_version}-{name}-{r.profile.canonical}-{r.seed}'
-                               f'-{r.fmt}-{r.t}"')
+                               f'-{r.fmt}{"-non_revenue" if flagged else ""}-{r.t}"')
         return Response(body, media_type="application/json" if r.fmt == "json" else PROTOBUF, headers=headers)
 
     async def version_handler(self, request):
