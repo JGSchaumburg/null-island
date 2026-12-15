@@ -8,7 +8,7 @@ The street model is what [traffic](../behaviors/traffic.md) attaches speeds and 
 
 ## Applies To
 
-The `road` features of `world/map.geojson`, the bus alignments in `world/alignments.geojson`, the paths of `detours` records, the `level-crossing` points, the validator (rules [T1 to T4, T8 to T10 and D16](validation.md#streets)), the road scripts [`tools/world/roads.py`](../../tools/world/roads.py), [`tools/world/grid.py`](../../tools/world/grid.py) and [`tools/world/level_crossings.py`](../../tools/world/level_crossings.py), the `null_island.streets` module, the `null-island streets` command, and `/world/streets.geojson` ([endpoints](../api/endpoints.md#endpoint)).
+The `road` features of `world/map.geojson`, the bus alignments in `world/alignments.geojson`, the paths of `detours` records, the `level-crossing` points, the validator (rules [T1 to T4, T8 to T10 and D16](validation.md#streets)), the road scripts [`tools/world/roads.py`](../../tools/world/roads.py), [`tools/world/grid.py`](../../tools/world/grid.py) and [`tools/world/level_crossings.py`](../../tools/world/level_crossings.py), the `null_island.streets` module, bus deadhead paths (`null_island.deadheads`), the `null-island streets` command, and `/world/streets.geojson` ([endpoints](../api/endpoints.md#endpoint)).
 
 ## Details
 
@@ -50,6 +50,7 @@ A **path** is a bus alignment in the direction a trip runs it, or a detour's `pa
 - It lists, in path order, the **crossings**: each intersection the path passes through or touches, with its distance along the path, the intersection's point projected onto the path. An intersection at the first or last point of a path is a crossing at its start or end. A crossing strictly inside the path, more than 1 m from either end, is **mid-trip**.
 - A loop's start and end are one place, so it lists that intersection twice, at 0 and at its length.
 - A **stop line** is 10 m before an intersection's point, in the direction of travel. [Traffic](../behaviors/traffic.md#a-leg-of-a-trip) holds buses there. It is planned with the motion model.
+- A bus deadhead's path is not drawn: it is found over the segments as the shortest path from a depot's gate to a stop, or back, and listed the same way, its runs and its crossings ([paths](../behaviors/non-revenue.md#the-vehicle-day)).
 - Rail and subway alignments are not matched. They do not run on streets.
 
 ### Published
@@ -63,7 +64,7 @@ A **path** is a bus alignment in the direction a trip runs it, or a detour's `pa
 
 These ids name derived things. They are not world ids and appear in no world file.
 
-The `null-island streets` command prints the counts, and with `--route` a route's runs and crossings in each direction.
+The `null-island streets` command prints the counts, with `--route` a route's runs and crossings in each direction, and with `--depot` each pull-out and pull-in of a bus depot: its gate and stop, its length, its planned time and its runs and crossings ([the vehicle day](../behaviors/non-revenue.md#the-vehicle-day)).
 
 ### Roads out of downtown
 
