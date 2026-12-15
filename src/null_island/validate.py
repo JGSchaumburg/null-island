@@ -19,7 +19,7 @@ import shapely
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from . import detours, fleet, geojson, streets, traffic
+from . import detours, fleet, geojson, streets, tracks, traffic
 from .world import ALIGNMENTS, KIND, MAP, SHEETS
 
 # The distance rule (specs/world/format.md#the-distance-rule): metres per degree on both axes.
@@ -1420,11 +1420,24 @@ def m22_capacity_holds_the_fleet(ctx):
                           f"{mode}/{lo_b} to {mode}/{hi_b}")
 
 
+def _yard_deadheads(ctx):
+    """depot world id -> (D_out, D_in), the running times of each rail or subway yard's longest pull-out and
+    pull-in, for the yards whose deadheads can be planned. A broken world plans none: other rules report why."""
+    if "_yard_deadheads" not in ctx.__dict__:
+        try:
+            t = tracks.build(ctx.w)
+            ctx.__dict__["_yard_deadheads"] = {d: t.longest(d) for d in {k[0] for k in t.deadheads}}
+        except Exception:
+            ctx.__dict__["_yard_deadheads"] = {}
+    return ctx.__dict__["_yard_deadheads"]
+
+
 @rule("M23")
 def m23_no_unit_on_two_blocks(ctx):
     blocks = _depot_blocks(ctx)
     if blocks is None:
         return
+    deadheads = dict(_yard_deadheads(ctx))
     modes = by_id(ctx.w.records("modes"))
     services = [r for r in ctx.w.records("services") if isinstance(r.get("id"), str)]
     pairs = []
@@ -1438,15 +1451,16 @@ def m23_no_unit_on_two_blocks(ctx):
         pull_out = (modes.get(mode) or {}).get("pull_out_s")
         if not isinstance(pull_out, int):
             continue  # S5
+        d_out, d_in = deadheads.get(wid, (0, 0))
         for a, b in pairs:
             if not per.get(a) or not per.get(b):
                 continue
-            sign_off = max(x.last_arrival for x in per[a]) + r["sign_off_s"]
-            report = 86400 + min(x.first_departure for x in per[b]) - pull_out - r["report_s"]
+            sign_off = max(x.last_arrival for x in per[a]) + d_in + r["sign_off_s"]
+            report = 86400 + min(x.first_departure for x in per[b]) - pull_out - d_out - r["report_s"]
             if sign_off >= report:
                 yield wid, (f"its last sign-off of {a} service, {sign_off} s, is not before its first report of "
-                            f"{b} service the next day, {report} s from the same midnight: a unit could be on two "
-                            f"blocks at once")
+                            f"{b} service the next day, {report} s from the same midnight, with its longest "
+                            f"pull-in of {d_in} s and pull-out of {d_out} s: a unit could be on two blocks at once")
 
 
 # ---------------------------------------------------------------- Network
