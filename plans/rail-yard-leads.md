@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 depends: [depot-records]
 specs:
   - specs/behaviors/non-revenue.md
