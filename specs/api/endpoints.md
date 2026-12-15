@@ -161,18 +161,21 @@ So any response can be reproduced from its URL and these headers, whatever chose
   - A request for a `/viewer/` file whose `v` is the current version carries `Cache-Control: public, max-age=31536000, immutable`.
   - A request with no `v`, or with any other `v`, still answers `200` with the current bytes and `Cache-Control: public, max-age=300`, so a page loaded before a deploy keeps working. An old version is never a `404`.
   - Every `/viewer/` file also carries an `ETag` of its bytes. These rules do not change the caching of the feeds or the world files above.
-- The page, `/viewer/` and `/world/` responses also carry `Vary: Accept-Encoding` ([Compression](#compression)).
+- The page, `/viewer/` and `/world/` responses, and every `200` from the three `/gtfs-rt/` paths, also carry `Vary: Accept-Encoding` ([Compression](#compression)). A feed response that varies by the cookie carries `Vary: Cookie, Accept-Encoding`.
 
 ### Compression
 
-The viewer page, every `/viewer/` file and every `/world/` file are sent compressed with gzip to a client that accepts it, so a phone downloads a fraction of the bytes. Before this, on 2026-12-15, a phone downloaded the base map at 268,885 bytes, the buildings at 447,804 and MapLibre at 1,058,059, exactly as stored.
+The viewer page, every `/viewer/` file, every `/world/` file and the three GTFS Realtime feeds, in protobuf and JSON, are sent compressed with gzip to a client that accepts it, so a phone downloads a fraction of the bytes. Before this, on 2026-12-15, a phone downloaded the base map at 268,885 bytes, the buildings at 447,804 and MapLibre at 1,058,059, exactly as stored. Under `realistic` on a weekday at 08:01, TripUpdates was 151,401 bytes and VehiclePositions 13,578, also as computed.
 
-- A response is compressed when the request's `Accept-Encoding` accepts `gzip` (a `q` of 0 refuses it), its status is `200`, its body is at least 1,024 bytes and its type is HTML, CSS, JavaScript, JSON, GeoJSON, plain text or protobuf (the map's glyphs). It then carries `Content-Encoding: gzip` and the compressed `Content-Length`.
-- Every response on those paths carries `Vary: Accept-Encoding`, compressed or not, so a shared cache keys on it.
-- The compressed bytes are the same every time for the same body (no file name and no time in the gzip header). They are made once per body and kept.
-- The `ETag` and `Cache-Control` stay as [Caching](#caching) says. The `ETag` names the content, not its encoding. The service never answers a conditional request with `304`, so no validator is reused across encodings.
+- A response is compressed when the request's `Accept-Encoding` accepts `gzip` (a `q` of 0 refuses it), its status is `200`, its body is at least 1,024 bytes and its type is HTML, CSS, JavaScript, JSON, GeoJSON, plain text or protobuf (the map's glyphs and the feeds). It then carries `Content-Encoding: gzip` and the compressed `Content-Length`.
+- Every `200` on those paths carries `Vary: Accept-Encoding`, compressed or not, so a shared cache keys on it. A small body, such as an empty Alerts feed, carries it too.
+- The compressed bytes are the same every time for the same body (no file name and no time in the gzip header).
+- The page, `/viewer/` and `/world/` bodies are fixed for the life of the service. Each is compressed once at level 9 and kept.
+- A feed body changes every update step, so it is compressed at level 6 and kept in its own cache of the 64 most recently sent feed bodies, beside the feed cache of the same size. Clients that read the same feed at the same step share one compression. Level 6 makes TripUpdates about a sixth of its size in about 5 ms. Level 9 makes it 8% smaller again for five times the time ([compressed-feeds](../../plans/compressed-feeds.md)).
+- The decoded bytes are exactly the bytes sent without compression. A client that sends no `Accept-Encoding`, or refuses gzip, gets the bytes and headers it got before, but for `Vary`.
+- The `ETag` and `Cache-Control` stay as [Caching](#caching) says. The `ETag` names the content, not its encoding, so the compressed and the plain response of one feed at one fixed moment carry the same `ETag`. The service never answers a conditional request with `304`: a request with `If-None-Match` gets the `200` and the full body it would get without it. So no validator is reused across encodings.
 - A `HEAD` carries the headers its `GET` would, the encoding and the length included.
-- The GTFS Realtime feeds, `/version`, `/healthz`, error bodies and `/gtfs/schedule.zip` are sent as they are. The zip is already compressed. Compressing the feeds is the plan [compressed-feeds](../../plans/compressed-feeds.md): it adds `Vary: Accept-Encoding` to every feed response, which changes the feed headers this spec fixes and its tests check, so it is its own change.
+- `/version`, `/healthz`, error bodies and `/gtfs/schedule.zip` are sent as they are. The zip is already compressed.
 
 ### Statelessness
 

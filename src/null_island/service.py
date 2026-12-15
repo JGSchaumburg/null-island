@@ -352,15 +352,27 @@ COMPRESS_MIN = 1024
 COMPRESS_TYPES = ("text/html", "text/css", "text/javascript", "text/plain", "application/javascript",
                   "application/json", "application/geo+json", "application/x-protobuf")
 COMPRESS_CACHE_MAX = 256
+FILE_GZIP_LEVEL = 9       # the page, /viewer/ and /world/ bodies, compressed once for the life of the service
+FEED_GZIP_LEVEL = 6       # a feed body, new every update step (specs/api/endpoints.md#compression)
+FEED_GZIP_CACHE_MAX = 64  # the feed bodies most recently sent, as many as the feed cache keeps
+
+
+def unprefixed(path):
+    """The path without its /p/<profile> prefix."""
+    m = re.match(r"/p/[^/]+", path)
+    return (path[m.end():] or "/") if m else path
+
+
+def feed_path(path):
+    """Whether a path is one of the GTFS Realtime feeds, with or without the profile prefix."""
+    return unprefixed(path).startswith("/gtfs-rt/")
 
 
 def compressed_path(path):
-    """The paths sent with gzip when the client accepts it: the page, /viewer/ and /world/ (specs/api/endpoints.md#compression)."""
-    rest = path
-    m = re.match(r"/p/[^/]+", path)
-    if m:
-        rest = path[m.end():] or "/"
-    return rest == "/" or path.startswith("/viewer/") or rest.startswith("/world/")
+    """The paths sent with gzip when the client accepts it: the page, /viewer/, /world/ and the three feeds
+    (specs/api/endpoints.md#compression)."""
+    rest = unprefixed(path)
+    return rest == "/" or path.startswith("/viewer/") or rest.startswith("/world/") or rest.startswith("/gtfs-rt/")
 
 
 def accepts_gzip(header):
@@ -382,22 +394,26 @@ def accepts_gzip(header):
     return False
 
 
-def gzip_bytes(body):
+def gzip_bytes(body, level=FILE_GZIP_LEVEL):
     """gzip with no file name and no time in the header, so the same body always gives the same bytes."""
-    return gzip.compress(body, compresslevel=9, mtime=0)
+    return gzip.compress(body, compresslevel=level, mtime=0)
 
 
 class Compress:
-    """ASGI wrapper: gzip for the page, /viewer/ and /world/ files (specs/api/endpoints.md#compression).
+    """ASGI wrapper: gzip for the page, /viewer/ and /world/ files and the feeds (specs/api/endpoints.md#compression).
 
-    Those bodies are fixed for the life of the service, so each is compressed once and kept. A HEAD is answered as
-    its GET would be, encoding and length included.
+    The files are fixed for the life of the service, so each is compressed once and kept. A feed body is new every
+    update step, so the feeds have their own smaller cache, the most recently sent kept, and never push the files
+    out. The feed cache hands back the same bytes object for the same feed, step, profile, seed, format and flag,
+    so keying on the body is keying on the feed's own cache key. A HEAD is answered as its GET would be, encoding
+    and length included.
     """
 
     def __init__(self, app):
         self.app = app
         self.state = app.state   # the Starlette app's state, reached through the wrappers as before
         self.cache = {}
+        self.feed_cache = {}
 
     def encode(self, body):
         z = self.cache.get(body)
@@ -406,6 +422,15 @@ class Compress:
             if len(self.cache) >= COMPRESS_CACHE_MAX:
                 self.cache.pop(next(iter(self.cache)))
             self.cache[body] = z
+        return z
+
+    def encode_feed(self, body):
+        z = self.feed_cache.pop(body, None)
+        if z is None:
+            z = gzip_bytes(body, FEED_GZIP_LEVEL)
+            if len(self.feed_cache) >= FEED_GZIP_CACHE_MAX:
+                self.feed_cache.pop(next(iter(self.feed_cache)))
+        self.feed_cache[body] = z   # (re)inserted last: the least recently sent is first
         return z
 
     async def __call__(self, scope, receive, send):
@@ -430,16 +455,26 @@ class Compress:
         ctype = next((v.decode("latin-1") for k, v in raw if k.lower() == b"content-type"), "").split(";")[0].strip()
         kind = ctype in COMPRESS_TYPES
         has_encoding = any(k.lower() == b"content-encoding" for k, v in raw)
-        out = [(k, v) for k, v in raw if k.lower() not in (b"content-length", b"vary")]
         vary = [v.decode("latin-1") for k, v in raw if k.lower() == b"vary"]
+        encoded = False
         if kind and start["status"] == 200:
             vary.append("Accept-Encoding")
             if gz and not has_encoding and len(body) >= COMPRESS_MIN:
-                body = self.encode(body)
-                out.append((b"content-encoding", b"gzip"))
-        if vary:
-            out.append((b"vary", ", ".join(vary).encode("latin-1")))
-        out.append((b"content-length", str(len(body)).encode("latin-1")))
+                body = self.encode_feed(body) if feed_path(scope["path"]) else self.encode(body)
+                encoded = True
+        # The headers in the order the app gave them, so a response sent as it is differs only by Vary.
+        length = [(b"content-length", str(len(body)).encode("latin-1"))]
+        length += [(b"content-encoding", b"gzip")] if encoded else []
+        joined = [(b"vary", ", ".join(vary).encode("latin-1"))] if vary else []
+        out = []
+        for k, v in raw:
+            if k.lower() == b"content-length":
+                out, length = out + length, []
+            elif k.lower() == b"vary":
+                out, joined = out + joined, []
+            else:
+                out.append((k, v))
+        out += length + joined
         await send({**start, "headers": out})
         await send({"type": "http.response.body", "body": b"" if head else body})
 

@@ -275,16 +275,19 @@ def test_the_cookie_only_fills_a_gap(client):
 
 def test_caching_by_where_the_profile_came_from(client, svc):
     v = f"{svc.feed_version}-{svc.service_version}"
+    # Every feed response varies by Accept-Encoding (#compression); only those without an explicit profile by the cookie.
     explicit = client.get("/p/baseline/gtfs-rt/vehicle-positions", params={"at": AT, "seed": "3"})
-    assert explicit.headers["cache-control"] == "public, max-age=86400" and "vary" not in explicit.headers
+    assert explicit.headers["cache-control"] == "public, max-age=86400" and explicit.headers["vary"] == "Accept-Encoding"
     assert explicit.headers["etag"] == f'"{v}-vehicle-positions-baseline-3-pb-{AT_S}"'
     query = client.get("/gtfs-rt/vehicle-positions", params={"at": AT, "profile": "baseline"})
-    assert query.headers["cache-control"] == "public, max-age=86400" and "vary" not in query.headers
+    assert query.headers["cache-control"] == "public, max-age=86400" and query.headers["vary"] == "Accept-Encoding"
     default = client.get("/gtfs-rt/vehicle-positions", params={"at": AT})
-    assert default.headers["cache-control"] == "public, max-age=86400" and default.headers["vary"] == "Cookie"
+    assert default.headers["cache-control"] == "public, max-age=86400"
+    assert default.headers["vary"] == "Cookie, Accept-Encoding"
     assert default.headers["etag"] == f'"{v}-vehicle-positions-realistic-0-pb-{AT_S}"'
     cooked = client.get("/gtfs-rt/vehicle-positions", params={"at": AT}, headers=cookie("realistic"))
-    assert cooked.headers["cache-control"] == "private, max-age=86400" and cooked.headers["vary"] == "Cookie"
+    assert cooked.headers["cache-control"] == "private, max-age=86400"
+    assert cooked.headers["vary"] == "Cookie, Accept-Encoding"
     assert cooked.headers["etag"] == default.headers["etag"]
     svc.clock.ns = int((AT_S + 1.2) * 1e9)
     now = client.get("/gtfs-rt/alerts", headers=cookie("baseline"))
@@ -483,15 +486,144 @@ def test_accept_encoding_is_read_with_its_q_values(client):
         assert (r.headers.get("content-encoding") == "gzip") is gz, value
 
 
-def test_the_feeds_version_zip_and_small_or_error_bodies_are_not_compressed(client):
-    for path in (*RT, "/version", "/healthz", "/gtfs/schedule.zip", "/p/baseline/gtfs-rt/trip-updates"):
+def test_the_version_zip_and_small_or_error_bodies_are_not_compressed(client):
+    for path in ("/version", "/healthz", "/gtfs/schedule.zip"):
         r, wire = raw_get(client, path, GZIP)
         assert r.status_code == 200 and "content-encoding" not in r.headers, path
         assert "Accept-Encoding" not in r.headers.get("vary", ""), path
+    # An empty Alerts feed is under 1,024 bytes: sent as it is, and still varies by Accept-Encoding.
+    r, wire = raw_get(client, "/p/baseline/gtfs-rt/alerts", GZIP)
+    assert r.status_code == 200 and len(wire) < service.COMPRESS_MIN and "content-encoding" not in r.headers
+    assert r.headers["vary"] == "Accept-Encoding"
+    # A feed's error is sent as it is.
+    r, wire = raw_get(client, "/gtfs-rt/vehicle-positions?at=nonsense", GZIP)
+    assert r.status_code == 400 and "content-encoding" not in r.headers and "vary" not in r.headers
+    assert json.loads(wire)["parameter"] == "at"
     r, wire = raw_get(client, "/viewer/no-such-file.js", GZIP)
     assert r.status_code == 404 and "content-encoding" not in r.headers and json.loads(wire)["error"] == "not_found"
     r, wire = raw_get(client, "/viewer/vendor/no-such.js", GZIP)
     assert r.status_code == 404 and "content-encoding" not in r.headers
+
+
+# The feeds at a weekday morning, each format, with and without the prefix and the non-revenue flag.
+MORNING = "2027-03-01T08:01:00Z"
+FEED_REQUESTS = [f"{path}?at={MORNING}{fmt}" for path in RT for fmt in ("", "&format=json")] + [
+    f"/p/baseline/gtfs-rt/trip-updates?at={MORNING}", f"/gtfs-rt/vehicle-positions?at={MORNING}&profile=baseline",
+    "/gtfs-rt/vehicle-positions?at=2027-03-01T12:00:00Z&non_revenue=1",
+    "/gtfs-rt/vehicle-positions?at=2027-03-01T12:00:00Z&non_revenue=1&format=json",
+    f"/gtfs-rt/vehicle-positions?at={MORNING}&from={AT_S}&speed=60"]
+
+
+def asgi_get(app, path, headers=(), method="GET"):
+    """(status, header list, body) from one ASGI request with exactly these request headers, none added."""
+    import asyncio
+    target, _, query = path.partition("?")
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+             "path": target, "raw_path": target.encode(), "query_string": query.encode(), "root_path": "",
+             "headers": [(k.lower().encode(), v.encode()) for k, v in headers], "client": ("127.0.0.1", 1),
+             "server": ("127.0.0.1", 80)}
+    out = {"body": b""}
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            out["status"], out["headers"] = message["status"], [(k.decode(), v.decode()) for k, v in message["headers"]]
+        else:
+            out["body"] += message.get("body", b"")
+
+    asyncio.run(app(scope, receive, send))
+    return out["status"], out["headers"], out["body"]
+
+
+def today(app):
+    """The service as it answered before the feeds were compressed: the same app without the gzip wrapper."""
+    return service.Edges(app.app.app)
+
+
+def test_the_feeds_are_sent_with_gzip(app, client):
+    for path in FEED_REQUESTS:
+        r, wire = raw_get(client, path, GZIP)
+        assert r.status_code == 200, path
+        plain, raw = raw_get(client, path, IDENTITY)
+        if len(raw) < service.COMPRESS_MIN:   # Alerts in protobuf, a few hundred bytes: sent as it is
+            assert "/alerts" in path and "content-encoding" not in r.headers and wire == raw, path
+            assert r.headers["vary"] == plain.headers["vary"] and "Accept-Encoding" in r.headers["vary"], path
+            continue
+        assert r.headers["content-encoding"] == "gzip", path
+        assert r.headers["content-length"] == str(len(wire)), path
+        assert "Accept-Encoding" in r.headers["vary"].split(", "), path
+        assert gzip.decompress(wire) == raw, path
+        assert len(wire) < len(raw) / 2, (path, len(wire), len(raw))
+        # The same bytes every time: no name and no time in the gzip header.
+        assert raw_get(client, path, GZIP)[1] == wire and wire[4:8] == b"\0\0\0\0", path
+        # The headers but the encoding and the length do not depend on it.
+        assert plain.headers["vary"] == r.headers["vary"], path
+        assert {k: v for k, v in r.headers.items() if k not in ("content-encoding", "content-length")} == \
+            {k: v for k, v in plain.headers.items() if k != "content-length"}, path
+        # HEAD answers with the headers of its GET.
+        head, nothing = raw_get(client, path, GZIP, "HEAD")
+        assert nothing == b"" and head.headers["content-encoding"] == "gzip", path
+        assert head.headers["content-length"] == str(len(wire)), path
+
+
+def test_a_feed_without_gzip_is_the_bytes_and_headers_of_before_but_vary(app, svc):
+    old = today(app)
+    for path in FEED_REQUESTS:
+        status, before, body = asgi_get(old, path)
+        assert status == 200 and not any(k == "content-encoding" for k, v in before), path
+        for headers in ((), (("Accept-Encoding", "identity"),), (("Accept-Encoding", "gzip;q=0"),),
+                        (("Accept-Encoding", "br"),), (("Accept-Encoding", "*;q=0"),)):
+            got_status, got, got_body = asgi_get(app, path, headers)
+            assert (got_status, got_body) == (200, body), (path, headers)
+            # Every header as before, in order, but Vary, which names Accept-Encoding after what it named.
+            assert [h for h in got if h[0] != "vary"] == [h for h in before if h[0] != "vary"], (path, headers)
+            vary = [v for k, v in before if k == "vary"]
+            assert [v for k, v in got if k == "vary"] == [", ".join(vary + ["Accept-Encoding"])], (path, headers)
+    # The bytes are the pure function, exactly as before.
+    name_t = calendar.timegm((2027, 3, 1, 8, 1, 0))
+    for name in realtime.FEEDS:
+        assert asgi_get(app, f"/gtfs-rt/{name}?at={MORNING}")[2] == realtime.feed(svc.model, name, name_t,
+                                                                                   profiles.default())
+
+
+def test_etag_and_if_none_match_for_compressed_and_plain_feeds(client, svc):
+    v = f"{svc.feed_version}-{svc.service_version}"
+    t = calendar.timegm((2027, 3, 1, 12, 0, 0))
+    for path, etag in (("/gtfs-rt/trip-updates?at=2027-03-01T12:00:00Z", f'"{v}-trip-updates-realistic-0-pb-{t}"'),
+                       ("/gtfs-rt/vehicle-positions?at=2027-03-01T12:00:00Z&non_revenue=1",
+                        f'"{v}-vehicle-positions-realistic-0-pb-non_revenue-{t}"'),
+                       ("/gtfs-rt/vehicle-positions?at=2027-03-01T12:00:00Z",
+                        f'"{v}-vehicle-positions-realistic-0-pb-{t}"')):
+        gz, wire = raw_get(client, path, GZIP)
+        plain, raw = raw_get(client, path, IDENTITY)
+        # The ETag names the content, not its encoding (#compression).
+        assert gz.headers["etag"] == plain.headers["etag"] == etag, path
+        assert gz.headers["content-encoding"] == "gzip" and gzip.decompress(wire) == raw, path
+        # The service never answers 304: a conditional request gets the full body, in its encoding, with Vary.
+        for enc, want in ((GZIP, wire), (IDENTITY, raw)):
+            r, body = raw_get(client, path, {**enc, "If-None-Match": etag})
+            assert r.status_code == 200 and body == want and r.headers["etag"] == etag, path
+            assert "Accept-Encoding" in r.headers["vary"], path
+    # The flagged positions compress the same way, and differ from the public feed.
+    flagged = raw_get(client, "/gtfs-rt/vehicle-positions?at=2027-03-01T12:00:00Z&non_revenue=1", GZIP)[1]
+    public = raw_get(client, "/gtfs-rt/vehicle-positions?at=2027-03-01T12:00:00Z", GZIP)[1]
+    assert gzip.decompress(flagged) != gzip.decompress(public)
+
+
+def test_the_feed_compression_cache_is_bounded_and_keeps_the_files(app, client):
+    compress = app.app
+    raw_get(client, "/world/map.geojson", GZIP)
+    files = dict(compress.cache)
+    for i in range(service.FEED_GZIP_CACHE_MAX + 10):
+        raw_get(client, f"/gtfs-rt/alerts?at={AT_S + 5 * i}&profile=realistic&format=json", GZIP)
+    assert len(compress.feed_cache) == service.FEED_GZIP_CACHE_MAX
+    assert compress.cache == files   # the feeds never push the page, viewer or world files out
+    # The most recently sent are the ones kept.
+    last = AT_S + 5 * (service.FEED_GZIP_CACHE_MAX + 9)
+    newest = raw_get(client, f"/gtfs-rt/alerts?at={last}&profile=realistic&format=json", IDENTITY)[1]
+    assert newest in compress.feed_cache
 
 
 def test_the_clock_is_read_once_per_request(client, svc):
