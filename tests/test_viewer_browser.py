@@ -615,9 +615,11 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
     runway, = by("runway")
     gates = by("gate")
     assert len(gates) == 16 and len(by("taxiway")) >= 2 and by("apron"), "the airport is served whole"
+    started = time.monotonic()   # the test is among the slowest on CI: it prints where its time goes
     p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
     try:
         p.updates(1)
+        loaded = time.monotonic()
         at = centre_of(site["geometry"]["coordinates"][0])
         jump(p, 14.6, at=at, bearing=45)
         assert rendered(p, "aeroway-apron") == [f["id"] for f in by("apron")]
@@ -650,12 +652,15 @@ def test_the_airport_is_drawn_by_its_tags(base, browser):
             const f = map.queryRenderedFeatures({layers: ['label-airport']})[0];
             const at = map.project(f.geometry.coordinates); return [at.x, at.y]; })()""")
         # A loaded machine can draw the hover late: move again until the card shows, for up to 10 s.
-        for _ in range(20):
+        hovering = time.monotonic()
+        for moves in range(1, 21):
             p.page.mouse.move(x + 1, y)
             p.page.mouse.move(x, y)
             p.page.wait_for_timeout(500)
             if p.js("!document.getElementById('details').hidden"):
                 break
+        print(f"\nairport: page {loaded - started:.1f} s, camera {hovering - loaded:.1f} s, "
+              f"card after {moves} pointer moves in {time.monotonic() - hovering:.1f} s")
         card = p.js("document.getElementById('details-body').innerText")
         assert site["properties"]["name"] in card and "Airport, code NIL" in card
         assert "About 4,000,000 passengers a year, 11,000 a day" in card and "16 gates" in card
