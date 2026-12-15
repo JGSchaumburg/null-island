@@ -581,6 +581,31 @@ def sign_off_runs_into_the_next_day(w):
     w.edit_record(depot_record("bearing-yard"), lambda r: r.update(sign_off_s=20000))
 
 
+# Antipode Yard's tightest pair is weekday to weekday: 12,510 s between its last sign-off and its next first report
+# before deadheads, 11,012 s after its longest pull-in and pull-out of 749 s each.
+ANTIPODE_MARGIN_S = 11012
+
+
+@breaks("M23")
+def yard_sign_off_leaves_no_time_for_its_deadheads(w):
+    """Antipode Yard's operators sign off 3 h 3 min after the pull-in: the sign-off would fit with deadheads of 0,
+    but not with its trains' 749 s pull-in from Northing and 749 s pull-out to it."""
+    w.edit_record(depot_record("antipode-yard"), lambda r: r.update(sign_off_s=r["sign_off_s"] + ANTIPODE_MARGIN_S))
+
+
+def test_m23_holds_without_the_yards_deadheads(w, monkeypatch):
+    """The same world passes M23 when the yards' deadheads count as 0, so the break above fires by them."""
+    yard_sign_off_leaves_no_time_for_its_deadheads(w)
+    monkeypatch.setattr(validate.tracks, "build", lambda world: validate.tracks.Tracks({}))
+    assert not [p for p in w.problems() if p.code == "M23"]
+
+
+def test_m23_tightest_yard_margin(w):
+    """One second less than the margin passes: the tightest margin with deadheads is exactly 11,012 s."""
+    w.edit_record(depot_record("antipode-yard"), lambda r: r.update(sign_off_s=r["sign_off_s"] + ANTIPODE_MARGIN_S - 1))
+    assert not [p for p in w.problems() if p.code == "M23"]
+
+
 # ---------------------------------------------------------------- Network
 
 
