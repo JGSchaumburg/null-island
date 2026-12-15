@@ -75,6 +75,11 @@ button:disabled:hover { background: #fff; }
 #legend .stops { margin-top: 6px; color: #3d3d3d; }
 #legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 2px solid #333; vertical-align: -1px; }
 #legend .dot.small { width: 5px; height: 5px; border: 1.5px solid #666; }
+#legend .deadheads { display: flex; align-items: center; gap: 6px; margin-top: 8px; min-height: 32px; font-weight: 600; cursor: pointer; }
+#legend .deadheads input { width: 18px; height: 18px; margin: 0; }
+#legend .deadheads .ghosts { display: inline-flex; gap: 1px; }
+#legend .stops.hint { margin-top: 2px; font-size: 12px; color: #4a4a4a; }
+#details .ghost-line { font-weight: 600; color: #4a4a4a; }
 
 #alerts-toggle { display: inline-flex; align-items: center; gap: 5px; }
 #alerts-toggle .count { display: inline-block; min-width: 1.5em; box-sizing: border-box; padding: 0 4px; border-radius: 9px;

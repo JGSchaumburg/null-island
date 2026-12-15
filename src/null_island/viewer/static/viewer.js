@@ -15,6 +15,10 @@ const QS = new URLSearchParams(location.search);
 const PASS_THROUGH = ['at', 'speed', 'profile', 'seed'];
 // Parameters the time form keeps when it changes the time.
 const KEEP = ['profile', 'seed'];
+// Vehicles not in service, drawn ghosted, are shown unless the URL says `deadheads=0`; the Deadheads control in
+// the legend changes it (specs/behaviors/non-revenue.md#the-viewer). While shown, the VehiclePositions reads carry
+// the non-revenue flag, which the page's own address and every link it shows never do.
+let DEADHEADS = QS.get('deadheads') !== '0';
 // Under /p/<profile>/ the page reads the feeds under the same prefix, so it shows that profile. On /
 // the null-island-profile cookie, if the browser has one, or the default chooses. The viewer never
 // sets the cookie.
@@ -102,6 +106,12 @@ const COLOURS = {
 const MODE_OF_TYPE = { 1: 'subway', 2: 'rail', 3: 'bus' };
 const MODE_NAMES = { subway: 'Subway', rail: 'Rail', bus: 'Bus' };
 const ICON_PX = { bus: 22, subway: 26, rail: 32 };   // marker size in CSS pixels
+// A vehicle not in service: its mode's marker in its mode's grey, translucent, with a fainter outline, so it reads
+// as there but not in service and is never taken for a route's colour (specs/behaviors/non-revenue.md#the-viewer).
+const GHOST = { bus: [118, 124, 132], subway: [108, 120, 152], rail: [138, 136, 132] };
+const GHOST_ALPHA = 200, GHOST_HALO_ALPHA = 120;
+// A vehicle's mode from its id, `bus/1042` (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds).
+const modeOfId = (id) => { const m = String(id).split('/')[0]; return GHOST[m] ? m : 'bus'; };
 const FONT = ['Noto Sans Regular'];
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const NONE = ['in', ['get', 'id'], ['literal', []]];
@@ -770,9 +780,27 @@ function freeVehicle(old, id, trip, shape, route, vp, t) {
     bearing = prev && (prev.lon !== lon || prev.lat !== lat)
       ? (Math.atan2(lon - prev.lon, lat - prev.lat) * 180 / Math.PI + 360) % 360 : (old && old.free ? old.free.bearing : 0);
   }
-  return { id, trip, shape, route, vp, seg: 0, next: null, vmax: old ? old.vmax : 0, feedS: 0, feedT: t, drawnS: 0,
+  return { id, trip, shape, route, vp, ghost: false, mode: route ? route.mode : modeOfId(id), seg: 0, next: null,
+    vmax: old ? old.vmax : 0, feedS: 0, feedT: t, drawnS: 0,
     drawShape: null, checkAt: null, t0: t, s0: 0, t1: t, s1: 0,
     free: { at0: prev && prev.t < t ? prev : null, at1: { t, lon, lat }, bearing } };
+}
+
+// A straight path from one point to another, [lon, lat] each: how a vehicle not in service moves between two
+// reported positions, since it has no shape (specs/behaviors/non-revenue.md#the-viewer).
+function straight(a, b) {
+  return makeShape([a, b]);
+}
+
+// Metres between two [lon, lat] points, by the distance rule.
+function metres(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) * M_PER_DEG;
+}
+
+// The bearing the feed gives a vehicle, else 0.
+function feedBearing(vp) {
+  const b = Number(vp.position.bearing);
+  return vp.position.bearing !== undefined && Number.isFinite(b) ? b : 0;
 }
 
 class Fleet {
@@ -792,6 +820,9 @@ class Fleet {
     this.updates = 0;
     this.snaps = 0;           // updates drawn at once: the first, and any after a long gap
     this.skipped = 0;         // entities whose trip or shape the schedule does not have
+    this.inService = 0;       // vehicles on a trip in the newest update
+    this.notInService = 0;    // and vehicles with no trip, drawn ghosted
+    this.showDeadheads = true;   // false: entities with no trip are left out, as the Deadheads control hides them
     this.out = { lon: 0, lat: 0, bearing: 0, seg: 0 };
     this.setSpeed(speed);
     this.realloc(0);
@@ -807,6 +838,7 @@ class Fleet {
     this.angles = new Float32Array(n);
     this.colors = new Uint8Array(n * 4);
     this.sizes = new Float32Array(n);
+    this.halos = new Uint8Array(n);
   }
 
   // The simulated time of the vehicles as drawn at real time `now`.
@@ -870,6 +902,69 @@ class Fleet {
     return true;
   }
 
+  // Where a vehicle is drawn at drawn time d, [lon, lat], by its slide (not a step's tween).
+  drawnPoint(v, d) {
+    if (v.free) {
+      const a = v.free.at0 && d < v.free.at1.t ? v.free.at0 : v.free.at1;
+      return [a.lon, a.lat];
+    }
+    const at = pointAt(v.shape, slideAt(v, d), 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+    return [at.lon, at.lat];
+  }
+
+  // A vehicle reported with no trip at t: drawn ghosted from this update, sliding from drawn time d to t along
+  // `coords`, which run from where it is drawn to its reported point. `along` is how far the feed has had it
+  // travel since its last report, for the bound.
+  toGhost(v, id, vp, coords, t, d, along) {
+    const to = [vp.position.longitude, vp.position.latitude];
+    const path = makeShape(coords.length > 1 ? coords : [to, to]);
+    const last = v ? (v.next || v) : null;
+    let vmax = v ? v.vmax : 0;
+    if (last && t > last.feedT) vmax = Math.max(vmax, along / (t - last.feedT));
+    const g = v || { id };
+    Object.assign(g, { id, trip: null, route: null, ghost: true, mode: modeOfId(id), vp, free: null, shape: path,
+      drawShape: path, seg: 0, next: null, vmax, feedS: path.length, feedT: t, drawnS: 0, checkAt: null,
+      bearing: feedBearing(vp) });
+    this.slide(g, d, 0, t, path.length);
+    return g;
+  }
+
+  // An entity with no trip, in an update at t taken at drawn time d.
+  ingestGhost(vp, id, t, d, snap) {
+    const v = this.byId.get(id);
+    const to = [vp.position.longitude, vp.position.latitude];
+    if (!v || snap) return this.toGhost(null, id, vp, [to, to], t, t, 0);
+    if (v.ghost || v.free || v.next) {
+      // Not in service, or between two states: a straight line from where it is drawn.
+      const last = v.next || v;
+      const from = [last.vp.position.longitude, last.vp.position.latitude];
+      return this.toGhost(v, id, vp, [this.drawnPoint(v, d), to], t, d, metres(from, to));
+    }
+    // Its trip is over. It runs on along its trip's shape: to the reported point if that lies on the rest of the
+    // shape (laid over at its terminal), else to the shape's end, its last stop, where its pull-in starts, and
+    // from there straight to the reported point.
+    const onRest = onRestOfShape(v.shape, to[0], to[1], v.feedS);
+    const end = onRest ? projectForward(v.shape, to[0], to[1], v.feedS) : v.shape.length;
+    const coords = subShape(v.shape, Math.min(slideAt(v, d), end), end);
+    let along = end - v.feedS;
+    if (!onRest) { along += metres(coords[coords.length - 1], to); coords.push(to); }
+    return this.toGhost(v, id, vp, coords, t, d, along);
+  }
+
+  // Hide every vehicle with no trip at once (the Deadheads control), at real time `now`.
+  dropGhosts(now) {
+    const next = new Map();
+    for (const [id, v] of this.byId) if (!this.ghostly(v)) next.set(id, v);
+    this.adopt(next, this.skipped);
+    this.notInService = 0;
+    this.interpolate(now);
+  }
+
+  // Whether a vehicle is drawn ghosted: no trip in its newest report.
+  ghostly(v) {
+    return Boolean(v.ghost) && !(v.next && v.next.trip);
+  }
+
   // Take one decoded FeedMessage that arrived at real time `now`. Returns false if it is not new.
   ingest(feed, now) {
     const t = Number(feed.header.timestamp);
@@ -879,13 +974,22 @@ class Fleet {
     const snap = was === null || !(this.speed > 0) || t - was > SNAP_INTERVALS * this.interval;
     const d = snap ? t : was;
     const next = new Map();
-    let skipped = 0;
+    let skipped = 0, inService = 0, notInService = 0;
     for (const e of feed.entity || []) {
       const vp = e.vehicle;
-      if (!vp || !vp.position || !vp.trip) continue;
+      if (!vp || !vp.position) continue;
+      if (!vp.trip) {
+        // Not in service: on a deadhead or laid over (specs/behaviors/non-revenue.md#the-viewer).
+        if (!this.showDeadheads) continue;
+        const id = (vp.vehicle && vp.vehicle.id) || e.id;
+        next.set(id, this.ingestGhost(vp, id, t, d, snap));
+        notInService++;
+        continue;
+      }
       const trip = this.schedule.trips.get(vp.trip.tripId);
       const shape = trip && this.shapeOf(vp, trip);
       if (!shape) { skipped++; continue; }
+      inService++;
       const id = (vp.vehicle && vp.vehicle.id) || e.id;
       const lon = vp.position.longitude, lat = vp.position.latitude;
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
@@ -908,6 +1012,20 @@ class Fleet {
         }
         v = null;   // yet another trip: drawn where the feed puts it
       }
+      if (v && v.ghost && !snap) {
+        // Into service from a deadhead or a layover: a straight line from where it is drawn to its reported point
+        // on its trip, which it takes up once it is drawn there, as a vehicle running in to its next trip does.
+        const s = projectForward(shape, lon, lat, 0);
+        const q = pointAt(shape, s, 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+        const to = [q.lon, q.lat], from = [v.vp.position.longitude, v.vp.position.latitude];
+        const path = straight(this.drawnPoint(v, d), to);
+        if (t > v.feedT) v.vmax = Math.max(v.vmax, metres(from, to) / (t - v.feedT));
+        Object.assign(v, { shape: path, drawShape: path, seg: 0, feedS: path.length, feedT: t, drawnS: 0, checkAt: null });
+        this.slide(v, d, 0, t, path.length);
+        v.next = { trip, shape, route, vp, feedS: s, feedT: t, startS: s };
+        next.set(id, v);
+        continue;
+      }
       if (v && v.trip !== trip && !snap && onRestOfShape(v.shape, lon, lat, v.feedS)) {
         // It reached the end of its trip and the feed already has it on the next one, at the same place.
         // It runs along the old shape to that point; it takes up the new trip once it is drawn there.
@@ -924,7 +1042,8 @@ class Fleet {
       if (!v || v.trip !== trip) {
         // New vehicle, or a new trip that starts somewhere else: drawn at its new position without animation.
         const s = projectForward(shape, lon, lat, 0);
-        v = { id, trip, shape, route, vp, seg: 0, next: null, vmax: 0, feedS: s, feedT: t, drawnS: s, checkAt: null };
+        v = { id, trip, shape, route, vp, ghost: false, mode: route ? route.mode : modeOfId(id), seg: 0, next: null, vmax: 0,
+          feedS: s, feedT: t, drawnS: s, checkAt: null };
         this.slide(v, t, s, t, s);
       } else {
         const s = projectForward(shape, lon, lat, v.feedS);
@@ -936,6 +1055,8 @@ class Fleet {
       next.set(id, v);
     }
     this.adopt(next, skipped);
+    this.inService = inService;
+    this.notInService = notInService;
     this.tCur = t;
     this.steer(t, now, d, snap);
     if (snap) this.snaps++;
@@ -946,13 +1067,23 @@ class Fleet {
 
   adopt(next, skipped) {
     this.byId = next;
-    this.list = [...next.values()];
+    // Ghosted vehicles first, so a vehicle in service is drawn over one that is not.
+    this.list = [...next.values()].sort((a, b) => Number(this.ghostly(b)) - Number(this.ghostly(a)));
     this.skipped = skipped;
     this.realloc(this.list.length);
     this.list.forEach((v, i) => {
-      const c = v.route ? v.route.rgb : [136, 136, 136];
+      if (this.ghostly(v)) {
+        const c = GHOST[v.mode];
+        this.colors.set([c[0], c[1], c[2], GHOST_ALPHA], i * 4);
+        this.halos[i] = GHOST_HALO_ALPHA;
+        this.sizes[i] = ICON_PX[v.mode];
+        return;
+      }
+      const route = v.next && v.next.trip ? v.next.route : v.route;
+      const c = route ? route.rgb : [136, 136, 136];
       this.colors.set([c[0], c[1], c[2], 255], i * 4);
-      this.sizes[i] = ICON_PX[v.route ? v.route.mode : 'bus'];
+      this.halos[i] = 255;
+      this.sizes[i] = ICON_PX[route ? route.mode : v.mode || 'bus'];
     });
   }
 
@@ -992,13 +1123,37 @@ class Fleet {
     const back = d0 !== null && t < d0;
     const at = { lon: 0, lat: 0, bearing: 0, seg: 0 };
     const next = new Map();
-    let skipped = 0;
+    let skipped = 0, inService = 0, notInService = 0;
+    // Where a vehicle is drawn now, [lon, lat]: interpolate() above has just placed every vehicle.
+    const shown = (v) => {
+      if (v.free) return this.drawnPoint(v, d0);
+      const p = pointAt(v.drawShape || v.shape, v.drawnS, 0, { lon: 0, lat: 0, bearing: 0, seg: 0 });
+      return [p.lon, p.lat];
+    };
     for (const e of feed.entity || []) {
       const vp = e.vehicle;
-      if (!vp || !vp.position || !vp.trip) continue;
+      if (!vp || !vp.position) continue;
+      if (!vp.trip) {
+        // Not in service: slides in a straight line from where it is drawn to where the feed puts it.
+        if (!this.showDeadheads) continue;
+        notInService++;
+        const id = (vp.vehicle && vp.vehicle.id) || e.id;
+        const to = [vp.position.longitude, vp.position.latitude], here = straight(to, to);
+        const old = d0 === null ? null : this.byId.get(id);
+        const v = old && !old.free ? old : { id, vmax: old ? old.vmax : 0 };
+        let tw = null;
+        if (old) { const path = straight(shown(old), to); tw = { shape: path, s0: 0, s1: path.length }; }
+        Object.assign(v, { trip: null, route: null, ghost: true, mode: modeOfId(id), shape: here, vp, seg: 0, next: null,
+          feedS: 0, feedT: t, checkAt: null, tw, bearing: feedBearing(vp) });
+        if (!tw) { v.drawnS = 0; v.drawShape = here; }
+        this.slide(v, t, 0, t, 0);
+        next.set(id, v);
+        continue;
+      }
       const trip = this.schedule.trips.get(vp.trip.tripId);
       const shape = trip && this.shapeOf(vp, trip);
       if (!shape) { skipped++; continue; }
+      inService++;
       const id = (vp.vehicle && vp.vehicle.id) || e.id;
       const lon = vp.position.longitude, lat = vp.position.latitude;
       const route = this.schedule.routes.get(trip.route) || this.schedule.routes.get(vp.trip.routeId);
@@ -1024,7 +1179,12 @@ class Fleet {
       } else {
         s = projectForward(shape, lon, lat, 0);
         const cur = old && old.drawShape;
-        if (cur && !back && onRestOfShape(cur, lon, lat, old.drawnS)) {
+        if (old && old.ghost) {
+          // Into service: a straight line from where it is drawn.
+          pointAt(shape, s, 0, at);
+          const path = straight(shown(old), [at.lon, at.lat]);
+          tw = { shape: path, s0: 0, s1: path.length };
+        } else if (cur && !back && onRestOfShape(cur, lon, lat, old.drawnS)) {
           tw = { shape: cur, s0: old.drawnS, s1: projectForward(cur, lon, lat, old.drawnS) };
         } else if (cur && back) {
           pointAt(cur, old.drawnS, 0, at);
@@ -1032,12 +1192,15 @@ class Fleet {
         }
       }
       const v = old || { id, vmax: 0 };
-      Object.assign(v, { trip, shape, route, vp, seg: 0, next: null, feedS: s, feedT: t, checkAt: null, tw });
+      Object.assign(v, { trip, shape, route, vp, ghost: false, mode: route ? route.mode : modeOfId(id), seg: 0, next: null,
+        feedS: s, feedT: t, checkAt: null, tw });
       if (!tw) { v.drawnS = s; v.drawShape = shape; }
       this.slide(v, t, s, t, s);
       next.set(id, v);
     }
     this.adopt(next, skipped);
+    this.inService = inService;
+    this.notInService = notInService;
     this.tCur = t;
     this.clockD = t;
     this.clockAt = now;
@@ -1057,7 +1220,8 @@ class Fleet {
   // that trip's first stop at drawn time d toward the newest position.
   takeNextTrip(v, d, t, snap) {
     const n = v.next;
-    Object.assign(v, { trip: n.trip, shape: n.shape, route: n.route, vp: n.vp, feedS: n.feedS, feedT: n.feedT, seg: 0, next: null });
+    Object.assign(v, { trip: n.trip, shape: n.shape, route: n.route, vp: n.vp, feedS: n.feedS, feedT: n.feedT, seg: 0, next: null,
+      ghost: false, mode: n.route ? n.route.mode : modeOfId(v.id) });
     this.slide(v, d, snap ? n.feedS : n.startS, t, n.feedS);
     if (snap) v.checkAt = null;
   }
@@ -1088,7 +1252,8 @@ class Fleet {
       if (shape === v.shape) v.seg = out.seg;
       this.positions[i * 2] = out.lon;
       this.positions[i * 2 + 1] = out.lat;
-      this.angles[i] = out.bearing;
+      // Standing with no trip (a straight path of no length): the way the feed says it points.
+      this.angles[i] = shape.length < 0.5 && v.bearing !== undefined ? v.bearing : out.bearing;
     }
   }
 
@@ -1097,8 +1262,9 @@ class Fleet {
   // newest position, and no faster than the bound since the last check.
   check(now) {
     this.interpolate(now);
-    let maxOff = 0, ahead = 0, behind = 0, fast = 0, offPathN = 0, offFeed = 0;
+    let maxOff = 0, ahead = 0, behind = 0, fast = 0, offPathN = 0, offFeed = 0, ghosts = 0;
     this.list.forEach((v, i) => {
+      if (this.ghostly(v)) ghosts++;
       if (v.free) {
         // Drawn where reported: at the feed's own point, never ahead of its newest update.
         offPathN++;
@@ -1109,14 +1275,16 @@ class Fleet {
       }
       maxOff = Math.max(maxOff, distanceToShape(v.drawShape, this.positions[i * 2], this.positions[i * 2 + 1]));
       if (v.drawShape === v.shape && v.drawnS > v.feedS + 1e-6) ahead++;
-      if (v.checkAt !== null && v.checkTrip === v.trip && now > v.checkAt) {
+      // A vehicle with no trip is checked along the straight path it is drawn on, which each update replaces.
+      const key = v.ghost ? v.drawShape : v.trip;
+      if (v.checkAt !== null && v.checkTrip === key && now > v.checkAt) {
         if (v.drawnS < v.checkS - 1e-6) behind++;
         if (v.drawnS - v.checkS > RATE_MAX * this.speed * v.vmax * (now - v.checkAt) / 1000 + 1e-3) fast++;
       }
-      v.checkAt = now; v.checkS = v.drawnS; v.checkTrip = v.trip;
+      v.checkAt = now; v.checkS = v.drawnS; v.checkTrip = key;
     });
     return { vehicles: this.list.length, maxOffShapeM: maxOff, aheadOfLatestUpdate: ahead, behindPreviousDrawn: behind,
-      fasterThanBound: fast, offPath: offPathN, offPathNotAtFeed: offFeed };
+      fasterThanBound: fast, offPath: offPathN, offPathNotAtFeed: offFeed, notInService: ghosts };
   }
 
   // Vehicles drawn where reported, off every known path.
@@ -1127,7 +1295,7 @@ class Fleet {
   }
 
   snapshot() {
-    return this.list.map((v, i) => ({ id: v.id, trip: v.trip.id, lon: this.positions[i * 2], lat: this.positions[i * 2 + 1], s: v.drawnS }));
+    return this.list.map((v, i) => ({ id: v.id, trip: v.trip ? v.trip.id : null, ghost: this.ghostly(v), lon: this.positions[i * 2], lat: this.positions[i * 2 + 1], s: v.drawnS }));
   }
 }
 
@@ -1143,7 +1311,10 @@ async function loadDecoder() {
 
 // One realtime feed, `vehicle-positions`, `trip-updates` or `alerts`, decoded. Counts the bytes read.
 async function readFeed(query, signal, kind = 'vehicle-positions') {
-  const url = `${PREFIX}/gtfs-rt/${kind}?${query}`;
+  // Positions carry the non-revenue flag while deadheads are shown; the other two feeds ignore it, so they never do.
+  const q = new URLSearchParams(query);
+  if (kind === 'vehicle-positions' && DEADHEADS) q.set('non_revenue', '1');
+  const url = `${PREFIX}/gtfs-rt/${kind}?${q}`;
   const { response: r, bytes } = await fetchBytes(url, { signal, stallMs: POLL_STALL_MS, init: { cache: 'no-store' } });
   if (!r.ok) {
     const e = notOk(url, r, bytes);
@@ -1746,8 +1917,8 @@ function markerAtlas() {
   return { atlas: c.toDataURL(), mapping };
 }
 
-function markerSvg(mode, colour) {
-  const polys = MARKERS[mode].map((p) => `<polygon points="${p.map((q) => q.join(',')).join(' ')}" fill="${colour}" stroke="#fff" stroke-width="6" paint-order="stroke" stroke-linejoin="round"/>`).join('');
+function markerSvg(mode, colour, opacity = 1) {
+  const polys = MARKERS[mode].map((p) => `<polygon points="${p.map((q) => q.join(',')).join(' ')}" fill="${colour}" stroke="#fff" stroke-width="6" paint-order="stroke" stroke-linejoin="round"${opacity < 1 ? ` opacity="${opacity.toFixed(2)}"` : ''}/>`).join('');
   return `<svg width="16" height="16" viewBox="0 0 64 64" aria-hidden="true">${polys}</svg>`;
 }
 
@@ -1770,7 +1941,7 @@ class VehicleLayer {
     this.frameNo++;
     if (f.updates !== this.version) this.version = f.updates;
     const n = f.list.length;
-    const pos = f.positions, ang = f.angles, col = f.colors, size = f.sizes, list = f.list;
+    const pos = f.positions, ang = f.angles, col = f.colors, size = f.sizes, halo = f.halos, list = f.list;
     // Markers grow as the camera comes closer, up to two and a half times their size at the whole island.
     const sizeScale = Math.min(2.5, Math.max(1, 2 ** ((this.map.getZoom() - 12.5) * 0.45)));
     const common = {
@@ -1782,10 +1953,10 @@ class VehicleLayer {
       updateTriggers: { getPosition: this.frameNo, getAngle: this.frameNo, getSize: this.version, getIcon: this.version, getColor: this.version },
     };
     this.overlay.setProps({ layers: [
-      new deck.IconLayer({ ...common, id: 'vehicle-halos', getIcon: (d, { index }) => `${list[index].route ? list[index].route.mode : 'bus'}-halo`,
-        getColor: [255, 255, 255, 255] }),
+      new deck.IconLayer({ ...common, id: 'vehicle-halos', getIcon: (d, { index }) => `${list[index].mode || 'bus'}-halo`,
+        getColor: (d, { index, target }) => { target[0] = target[1] = target[2] = 255; target[3] = halo[index]; return target; } }),
       new deck.IconLayer({ ...common, id: 'vehicles', pickable: true,
-        getIcon: (d, { index }) => (list[index].route ? list[index].route.mode : 'bus'),
+        getIcon: (d, { index }) => list[index].mode || 'bus',
         getColor: (d, { index, target }) => { for (let k = 0; k < 4; k++) target[k] = col[index * 4 + k]; return target; } }),
     ] });
   }
@@ -1847,6 +2018,7 @@ function sessionPath() {
     ? [`at=${isoSecond(T.anchor.at)}`, `speed=${T.speed}`]
     : [`at=${isoSecond(T.moment)}`, ...(T.speed !== 1 ? [`resume=${T.speed}`] : [])];
   for (const name of KEEP) if (QS.has(name)) parts.push(`${name}=${encodeURIComponent(QS.get(name))}`);
+  if (!DEADHEADS) parts.push('deadheads=0');
   return `${location.pathname}?${parts.join('&')}${location.hash}`;
 }
 
@@ -1895,7 +2067,7 @@ function renderTime(state) {
 function setStatus(r) {
   const s = $('status');
   s.textContent = (r.n ? `${r.n} vehicle${r.n === 1 ? '' : 's'} in service` : 'No vehicles in service at this time')
-    + ` · ${speedText()}${r.produced}`;
+    + (r.out ? ` · ${r.out} not in service` : '') + ` · ${speedText()}${r.produced}`;
   // Positions that cannot be read once running (specs/screens/map-viewer.md#loading-and-failures).
   if (window.__viewer.reconnecting) {
     const w = document.createElement('span');
@@ -2114,11 +2286,13 @@ function setupTimeForm(state) {
     const q = new URLSearchParams({ at: `${$('time-date').value}T${$('time-time').value}:00Z` });
     if ($('time-speed').value !== '0') q.set('speed', $('time-speed').value);
     for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
+    if (!DEADHEADS) q.set('deadheads', '0');
     location.assign(`${location.pathname}?${q}${location.hash}`);
   };
   $('time-now').onclick = () => {
     const q = new URLSearchParams();
     for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
+    if (!DEADHEADS) q.set('deadheads', '0');
     location.assign(`${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
   };
 }
@@ -2138,6 +2312,11 @@ function setupLegend(schedule) {
     html += '</ul>';
   }
   html += '<div class="stops"><span class="dot"></span> station &nbsp; <span class="dot small"></span> bus stop (zoom in)</div>';
+  // Vehicles not in service, ghosted, and the control that hides them (specs/behaviors/non-revenue.md#the-viewer).
+  const ghosts = ['bus', 'subway', 'rail'].map((m) => markerSvg(m, `rgb(${GHOST[m].join(',')})`, GHOST_ALPHA / 255)).join('');
+  html += `<label class="deadheads"><input type="checkbox" id="deadheads-toggle"${DEADHEADS ? ' checked' : ''}>`
+    + `<span class="ghosts">${ghosts}</span>Deadheads</label>`
+    + '<div class="stops hint">Vehicles not in service, going to or from a depot or laid over at a terminal, are drawn grey and faint.</div>';
   html += '<div class="stops">Subway lines are dashed: they run underground. Markers point the way each vehicle is going.</div>';
   legend.innerHTML = html;
   const wide = matchMedia('(min-width: 900px) and (min-height: 700px)').matches;
@@ -2146,6 +2325,25 @@ function setupLegend(schedule) {
   toggle.onclick = () => {
     legend.hidden = !legend.hidden;
     toggle.setAttribute('aria-expanded', String(!legend.hidden));
+  };
+}
+
+// The Deadheads control: shows or hides vehicles not in service, kept in the address as `deadheads=0`, so a reload
+// or a copied link keeps it. Hiding them takes them off the map at once; showing them reads the moment again
+// while paused, and while playing the next update brings them.
+function setupDeadheads(state) {
+  const box = $('deadheads-toggle');
+  state.fleet.showDeadheads = DEADHEADS;
+  box.onchange = () => {
+    DEADHEADS = box.checked;
+    state.fleet.showDeadheads = DEADHEADS;
+    const parts = location.search.slice(1).split('&').filter((x) => x && !x.startsWith('deadheads='));
+    if (!DEADHEADS) parts.push('deadheads=0');
+    history.replaceState(history.state, '', `${location.pathname}${parts.length ? `?${parts.join('&')}` : ''}${location.hash}`);
+    if (!DEADHEADS) state.fleet.dropGhosts(performance.now());
+    if (state.report) { state.report.out = state.fleet.notInService; setStatus(state.report); }
+    if (state.renderCard) state.renderCard();
+    if (!T.playing && T.moment !== null && state.fleet.tCur !== null) showMoment(state, T.moment);
   };
 }
 
@@ -2164,7 +2362,22 @@ function routeWords(r) {
   return r.mode === 'bus' ? `Route ${r.ref}` : r.name;
 }
 
+// A vehicle not in service: its fleet number, its mode, `Not in service`, and what the feed gives for it, its speed
+// and its id. Nothing about a trip, since it has none (specs/behaviors/non-revenue.md#the-viewer).
+function ghostDetails(v) {
+  const vp = v.vp, label = (vp.vehicle && vp.vehicle.label) || v.id;
+  const speed = Number(vp.position.speed);
+  const moving = vp.position.speed === undefined || !Number.isFinite(speed) ? ''
+    : speed < 0.5 ? 'Standing' : `Moving at ${Math.round(speed * 3.6)} km/h`;
+  return `<h2>${esc(label)}</h2>`
+    + `<div>${esc(MODE_NAMES[v.mode] || 'Bus')} · <span class="ghost-line">Not in service</span></div>`
+    + (moving ? `<div>${esc(moving)}</div>` : '')
+    + `<div class="muted">vehicle ${esc(v.id)}</div>`;
+}
+
 function vehicleDetails(v, state) {
+  if (v.ghost && !(v.next && v.next.trip)) return ghostDetails(v);
+  if (v.ghost) v = { ...v, ...v.next, id: v.id };   // drawn on its way into service: the card is the feed's
   const vp = v.vp, r = v.route, schedule = state.schedule, D = state.disruptions;
   const stop = schedule.stops.get(vp.stopId);
   const stopName = stop ? stop.name : vp.stopId;
@@ -2432,7 +2645,8 @@ function report(state, feed) {
   const p = feed.producedBy;
   window.__viewer.producedBy = p;
   $('status').classList.remove('error');
-  state.report = { n: state.fleet.list.length, produced: p.profile ? ` · profile ${p.profile}, seed ${p.seed}` : '' };
+  // Vehicles in service are counted apart from those drawn ghosted, which are not in service.
+  state.report = { n: state.fleet.inService, out: state.fleet.notInService, produced: p.profile ? ` · profile ${p.profile}, seed ${p.seed}` : '' };
   setStatus(state.report);
   if (state.fleet.skipped) fail(`${state.fleet.skipped} vehicles name a trip the schedule does not have`);
   if (state.renderCard) state.renderCard();
@@ -2696,6 +2910,7 @@ async function main() {
   state.fleet = new Fleet(state.schedule, FIXED ? 0 : SPEED, state.disruptions);
   state.vehicles = new VehicleLayer(state.map, state.fleet);
   setupDetails(state);
+  setupDeadheads(state);
   setupAlerts(state);
   renderTime(state);
   showLoading('Waiting for the first vehicle positions');
