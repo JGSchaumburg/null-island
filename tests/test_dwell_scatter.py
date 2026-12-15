@@ -199,13 +199,15 @@ def test_vehicles_are_on_their_shapes(sweep, feed):
             assert off_shape(feed, shape, v.position.longitude, v.position.latitude) < 0.05
 
 
-def test_every_realtime_id_is_in_the_schedule(sweep, feed):
+def test_every_realtime_id_is_in_the_schedule(model, sweep, feed):
     for t, vp, tu in sweep:
         for e in vp.entity:
             v = e.vehicle
             trip = feed["trips"][v.trip.trip_id]
             assert v.trip.route_id == trip["route_id"] and v.stop_id in feed["stops"]
-            assert v.vehicle.id == trip["block_id"]
+            block = model.trip_times[v.trip.trip_id].block
+            date = datetime.date(int(v.trip.start_date[:4]), int(v.trip.start_date[4:6]), int(v.trip.start_date[6:]))
+            assert (e.id, v.vehicle.label) == model.unit(block, date.toordinal()) and e.id == v.vehicle.id
             assert v.trip.start_time == feed["stop_times"][v.trip.trip_id][0]["departure_time"]
         for e in tu.entity:
             u = e.trip_update
@@ -240,9 +242,10 @@ def test_vehicle_positions_follow_the_actual_times(model):
     moved = 0
     for b, runs in day_runs(model, profiles.REALISTIC, 0):
         run = next((r for r in runs if r.arr[-1] > s), None)
-        if run is None or b.block_id not in vp:
+        unit_id = model.unit(b, MONDAY)[0]
+        if run is None or unit_id not in vp:
             continue
-        v = vp[b.block_id]
+        v = vp[unit_id]
         assert v.trip.trip_id == run.x.trip.trip_id
         x = run.x
         if s < run.dep[0]:

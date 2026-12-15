@@ -47,7 +47,8 @@ def test_the_public_feeds_hold_only_vehicles_in_service(model):
     seen = set()
     for iso, profile in checks:
         st = model.state(ts(iso), profile)
-        by_id = {v.block.block_id: v for v in st.vehicles}
+        by_id = {model.unit(v.block, v.date)[0]: v for v in st.vehicles}
+        assert len(by_id) == len(st.vehicles), "a unit is never out twice"
         vp = decode(realtime.encode(realtime.vehicle_positions(model, st)))
         ids = [e.id for e in vp.entity]
         for e in vp.entity:
@@ -56,7 +57,7 @@ def test_the_public_feeds_hold_only_vehicles_in_service(model):
         for v in st.vehicles:
             seen.add(v.activity)
             if not v.in_service:
-                assert v.block.block_id not in ids, (iso, v.block.block_id, v.activity)
+                assert model.unit(v.block, v.date)[0] not in ids, (iso, v.block.block_id, v.activity)
         for e in decode(realtime.encode(realtime.trip_updates(model, st))).entity:
             if e.trip_update.HasField("vehicle"):
                 v = by_id[e.trip_update.vehicle.id]
@@ -78,7 +79,7 @@ def test_the_flag_adds_the_vehicles_out_of_service_and_changes_nothing_else(mode
     ids = [e.id for e in flagged.entity]
     assert ids == sorted(ids, key=str.encode) and len(set(ids)) == len(ids)
     before = {e.id: e.SerializeToString(deterministic=True) for e in plain.entity}
-    added = {v.block.block_id: v for v in st.vehicles if v.activity in realtime.NON_REVENUE}
+    added = {model.unit(v.block, v.date)[0]: v for v in st.vehicles if v.activity in realtime.NON_REVENUE}
     assert set(ids) == set(before) | set(added) and not set(before) & set(added)
     for e in flagged.entity:
         if e.id in before:
@@ -89,7 +90,7 @@ def test_the_flag_adds_the_vehicles_out_of_service_and_changes_nothing_else(mode
         assert [f.name for f, _ in vp.ListFields()] == ["position", "timestamp", "vehicle"]
         assert not vp.HasField("trip") and not vp.HasField("stop_id")
         assert not vp.HasField("current_stop_sequence") and not vp.HasField("current_status")
-        assert (vp.vehicle.id, vp.vehicle.label) == (v.block.block_id, v.block.label)
+        assert (e.id, vp.vehicle.id, vp.vehicle.label) == (model.unit(v.block, v.date)[0],) + model.unit(v.block, v.date)
         assert [f.name for f, _ in vp.vehicle.ListFields()] == ["id", "label"]
         assert [f.name for f, _ in vp.position.ListFields()] == ["latitude", "longitude", "bearing", "speed"]
         assert vp.timestamp == t
@@ -185,6 +186,41 @@ def test_a_train_changing_ends_stands_at_the_reversing_point(model):
         assert vp.position.speed == 0 and (vp.position.longitude, vp.position.latitude) == pytest.approx((lon, lat))
 
 
+# -- fleet numbers (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds)
+
+
+def test_a_block_keeps_its_unit_all_day_through_a_depot_visit(model):
+    """Out of its depot, on its trips and with the flag on its deadheads, a block's vehicle carries one id all day:
+    its unit's, through a mid-day pull-in and the pull-out after it."""
+    visits = 0
+    for sid, date in (("weekday", MONDAY), ("weekday", TUESDAY)):
+        for b in model.blocks[sid]:
+            d = model.day(b, date)
+            pulls = [sp for sp in d.spans if sp.activity == realtime.DEADHEAD and sp.item.kind == vehicle_day.PULL_IN]
+            if len(pulls) < 2:
+                continue
+            want = model.unit(b, date)
+            visits += 1
+            for sp in d.spans:
+                v = model.vehicle_at(b, date, sp.start)
+                if v.activity in realtime.NON_REVENUE or v.in_service:
+                    vp = entity_of(model, v, realtime.day_midnight(date) + sp.start)
+                    assert (vp.vehicle.id, vp.vehicle.label) == want, (b.block_id, sp.activity)
+    assert visits > 0, "some block pulls in mid-day"
+
+
+def test_a_unit_is_the_same_under_every_profile_and_seed(model):
+    t = ts("2027-03-01T08:00:00")
+    def ids(profile, seed=None):
+        tu = decode(realtime.feed(model, "trip-updates", t, profile, seed))
+        return {e.id: e.trip_update.vehicle.id for e in tu.entity if e.trip_update.HasField("vehicle")}
+    base = ids(profiles.BASELINE)
+    for profile, seed in ((profiles.REALISTIC, None), (profiles.REALISTIC, 7)):
+        got = ids(profile, seed)
+        both = set(base) & set(got)
+        assert len(both) > 50 and all(base[k] == got[k] for k in both)
+
+
 def test_the_flag_changes_no_other_feed(model):
     for iso, profile in pairs():
         for name in ("trip-updates", "alerts"):
@@ -203,15 +239,15 @@ def test_the_flagged_feed_is_a_pure_function(model):
 
 
 def test_every_realtime_id_is_still_in_the_schedule(model):
-    """An added entity names no trip, route or stop, and its vehicle id is a block of the schedule."""
+    """An added entity names no trip, route or stop, and its vehicle id is a unit of the fleet."""
     s = model.schedule
-    blocks = {t.block_id for t in s.trips}
+    units = {u for d in model.plan.fleet.depots for u in d.units}
     trips, routes = {t.trip_id for t in s.trips}, {r.route_id for r in s.routes}
     stops = {st.stop.stop_id for t in s.trips for st in t.stop_times}
     for iso, profile in pairs():
         for e in decode(realtime.feed(model, "vehicle-positions", ts(iso), profile, non_revenue=True)).entity:
             vp = e.vehicle
-            assert e.id == vp.vehicle.id and vp.vehicle.id in blocks
+            assert e.id == vp.vehicle.id and vp.vehicle.id in units
             if vp.HasField("trip"):
                 assert vp.trip.trip_id in trips and vp.trip.route_id in routes and vp.stop_id in stops
 

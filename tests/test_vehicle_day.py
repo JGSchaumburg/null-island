@@ -160,7 +160,7 @@ def test_the_state_holds_deadheads_and_the_feed_leaves_them_out(model):
             ids = {e.id for e in realtime.vehicle_positions(model, st).entity}
             for v in st.vehicles:
                 seen.add(v.activity)
-                assert (v.block.block_id in ids) == v.in_service
+                assert (model.unit(v.block, v.date)[0] in ids) == v.in_service
                 if v.activity == realtime.DEADHEAD:
                     assert v.trip is None and v.move is not None and v.lat is not None
     assert {realtime.DEADHEAD, realtime.IN_DEPOT, realtime.WAITING, realtime.ON_TRIP} <= seen
@@ -235,11 +235,12 @@ def test_the_slow_zone_slows_the_pull_out_by_its_draw(model):
     first = running(walk(model, b, SLOW_MONDAY, on))[0]
     assert first.late[0] == 0, "it lost less than pull_out_s"
     # It enters the feed when it reaches Headway Heights, not at 07:05:00.
+    unit_id = model.unit(b, SLOW_MONDAY)[0]
     for s, inside in ((25500, False), (25610, False), (25615, True)):
         ids = {e.id for e in decode(realtime.feed(model, "vehicle-positions", ts("2026-12-14T00:00:00") + s,
                                                   profiles.REALISTIC)).entity}
-        assert (b.block_id in ids) == inside, s
-        assert b.block_id in {e.id for e in decode(realtime.feed(
+        assert (unit_id in ids) == inside, s
+        assert unit_id in {e.id for e in decode(realtime.feed(
             model, "vehicle-positions", ts("2026-12-14T00:00:00") + s, profiles.BASELINE)).entity}
     # The same on every run, and with the record's seed it re-rolls.
     assert walk(model, b, SLOW_MONDAY, on)[0] == out

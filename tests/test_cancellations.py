@@ -326,14 +326,15 @@ def test_the_vehicle_is_absent_for_a_cancelled_trip_and_present_for_its_blocks_n
     def vehicles(s, profile=profiles.REALISTIC):
         return {e.id: e.vehicle for e in decode(realtime.feed(model, "vehicle-positions", s, profile)).entity}
     during = midnight + x.dep[0] + 300
-    assert block.block_id in vehicles(during, profiles.BASELINE)
-    assert block.block_id not in vehicles(during)
+    unit_id = model.unit(block, datetime.date(2026, 12, 15).toordinal())[0]
+    assert unit_id in vehicles(during, profiles.BASELINE)
+    assert unit_id not in vehicles(during)
     assert all(v.trip.trip_id != x.trip.trip_id for v in vehicles(during).values())
-    v = vehicles(midnight + nxt.dep[0] - block.pull_out)[block.block_id]
+    v = vehicles(midnight + nxt.dep[0] - block.pull_out)[unit_id]
     assert v.trip.trip_id == nxt.trip.trip_id and v.current_stop_sequence == 1 and v.current_status == STOPPED_AT
     tu = {e.id: e.trip_update for e in decode(realtime.feed(model, "trip-updates", midnight + nxt.dep[0] + 60,
                                                              profiles.REALISTIC)).entity}
-    assert tu[f"{nxt.trip.trip_id}@20261215"].vehicle.id == block.block_id
+    assert tu[f"{nxt.trip.trip_id}@20261215"].vehicle.id == unit_id
 
 
 def test_a_skipped_stop_update(model):
@@ -381,7 +382,7 @@ def test_positions_and_updates_agree_around_a_skipped_stop(model):
             u = tu[v.trip.trip_id]
             assert u.stop_time_update[0].stop_sequence == v.current_stop_sequence
             skipped_first += u.stop_time_update[0].schedule_relationship == SKIPPED
-            block = next(b for b in model.blocks["weekday"] if b.block_id == v.vehicle.id)
+            block = model.trip_times[v.trip.trip_id].block
             run = next(r for r in model.runs(block, TUESDAY, on) if r.x.trip.trip_id == v.trip.trip_id)
             for su in u.stop_time_update:
                 i = su.stop_sequence - 1

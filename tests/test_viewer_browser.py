@@ -803,11 +803,11 @@ def test_the_motion_rule_holds_through_a_detour(base, browser):
             # What is drawn for the bus, and why: its reported position, its shape, whether it is off every known path,
             # and the viewer's trip updates state, so a failure on a busy machine names its cause.
             bus = p.js("""(() => { const st = window.__viewer.state, f = st.fleet, D = st.disruptions;
-              return f.snapshot().map((x, i) => ({ ...x, v: f.list[i] })).filter((x) => x.id === 'route/bus-7/weekday/2'
+              return f.snapshot().map((x, i) => ({ ...x, v: f.list[i] })).filter((x) => x.id === '%s'
                 && x.trip === 'route/bus-7/weekday/0/094500').map((x) => ({ lon: x.lon, lat: x.lat, s: x.s,
                   free: Boolean(x.v.free), detourShape: x.v.shape !== st.schedule.shapes.get(x.v.trip.shape),
                   reported: [x.v.vp.position.longitude, x.v.vp.position.latitude], feedT: x.v.feedT, tCur: f.tCur,
-                  tuTrouble: D.trouble['trip-updates'], tuAt: D.tuAt, updates: f.updates })); })()""")
+                  tuTrouble: D.trouble['trip-updates'], tuAt: D.tuAt, updates: f.updates })); })()""" % DETOUR_BUS)
             seen += len(bus)
             for b in bus:
                 d = distance_to_line(modified, b["lon"], b["lat"])
@@ -823,7 +823,8 @@ def test_the_motion_rule_holds_through_a_detour(base, browser):
 
 
 R1_INBOUND = "line/rail-r1/weekday/1/074000"   # Headway Heights to Origin Terminal, via Farebox Lane
-R1_VEHICLE = "line/rail-r1/weekday/2"            # its block, which turns around onto the 08:00 outbound
+R1_VEHICLE = "rail/202"                          # the unit of its block, line/rail-r1/weekday/2, on 2027-03-01,
+                                                 # which turns around onto the 08:00 outbound
 FAREBOX_LANE_M = 4428.8                          # Farebox Lane's shape_dist_traveled on that trip
 
 # One update of a second Fleet, from the feed at a fixed moment, as the page would take it at real time `now`.
@@ -1148,7 +1149,18 @@ EVENING_MOMENT = "2026-12-14T22:00:00Z"       # after the slow zone's evening wi
 SLOW_ZONE_MOMENT = "2026-12-14T17:00:00Z"     # a weekday peak inside the R1 slow zone
 DETOUR_ID = "bus-7-east-4th-closure/0"
 DETOUR_ALERT = "bus-7-east-4th-closure-alert"
-DETOUR_BUS, DETOUR_TRIP = "route/bus-7/weekday/2", "route/bus-7/weekday/0/094500"
+DETOUR_BUS, DETOUR_TRIP = "bus/1030", "route/bus-7/weekday/0/094500"   # the unit of route/bus-7/weekday/2 on 2026-12-17
+TEMP_BUS = "bus/1028"                         # the unit of route/bus-7/weekday/3 on 2027-01-06
+
+
+def test_the_vehicles_named_here_are_the_units_of_their_blocks():
+    """The unit ids above, from the fleet's assignment (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds)."""
+    from null_island import fleet, schedule, world
+    w = world.load(REPO)
+    f = fleet.build(w, schedule.build(w))
+    assert f.assign("20270301")["line/rail-r1/weekday/2"] == R1_VEHICLE
+    assert f.assign("20261217")["route/bus-7/weekday/2"] == DETOUR_BUS
+    assert f.assign("20270106")["route/bus-7/weekday/3"] == TEMP_BUS
 
 
 def feed_json(base, kind, at, prefix=""):
@@ -2059,9 +2071,9 @@ def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
     try:
         ready(p)
         assert p.js("window.__viewer.drawn.temporary") == [TEMP_STOP]
-        after = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, True, "route/bus-7/weekday/3",
+        after = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, True, TEMP_BUS,
                                                "route/bus-7/weekday/0/100000", street, None])
-        before = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, False, "route/bus-7/weekday/3",
+        before = p.page.evaluate(DETOUR_DRIVE, [events, 60, 20, False, TEMP_BUS,
                                                 "route/bus-7/weekday/0/100000", street, None])
         print(f"\nWest 5th Avenue at 60x: drawn against feed {before['atUpdate']:.1f} m before, {after['atUpdate']:.2f} m after")
         assert before["offPath"] >= 1 and before["atUpdate"] < 3, before   # drawn where reported, not on its route
@@ -2075,7 +2087,7 @@ def test_a_bus_on_the_temporary_stop_detour_is_drawn_on_its_path(base, browser):
     p = Page(browser, f"{base}/?at=2027-01-06T10:07:00Z")
     try:
         ready(p)
-        card = click_vehicle(p, "route/bus-7/weekday/3")
+        card = click_vehicle(p, TEMP_BUS)
         assert f"Next stop: {TEMP_NAME}" in card and "Detoured" in card, card
         p.clean(base)
     finally:
