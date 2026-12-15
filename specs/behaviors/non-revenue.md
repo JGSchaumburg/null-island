@@ -94,7 +94,7 @@ A vehicle's day is its block's trips in order, framed by deadheads. Times are se
 
 Under today's block rule ([service.md](../world/service.md#vehicle-blocks)) every trip of a block starts where the one before it ended, so case 4 arises only when trips are taken out by a [cancellation](#disruptions-detours-and-traffic). A later block rule that strings trips of different routes or termini together gets repositions from case 4 with no other change.
 
-The seed has many long gaps. On a weekday 724 gaps between trips are longer than 20 minutes, and route 7's longest is 128 minutes. Routes 9, 10 and 11 add none: their buses run all day with gaps of 5 minutes at most. Rule 2 sends the long ones home: 150 of the 724 are long enough for a mid-day pull-in and pull-out, and the other 574 are layovers. The other 2,077 gaps are turnarounds.
+The seed has many long gaps. On a weekday 724 gaps between trips are longer than 20 minutes, and route 7's longest is 128 minutes. Routes 9, 10 and 11 add none: their buses run all day with gaps of 5 minutes at most. Rule 2 sends the long ones home: 146 of the 724 are long enough for a mid-day pull-in and pull-out, and the other 578 are layovers. Four R1 gaps at Headway Heights are layovers only because the change of ends makes the trip to Bearing Yard and back too long. The other 2,077 gaps are turnarounds.
 
 **Paths.**
 
@@ -105,6 +105,7 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
   - A path is matched to the streets like a detour path: its runs, and the intersections it crosses ([matching](../world/streets.md#matching-a-path-to-the-streets)).
   - A depot's **terminals** are the first and last stops of every pattern of the routes it serves. Each has one pull-out and one pull-in. A pull-in is planned from the stop to the gate. It is the same length as the pull-out, and may differ from it only where two paths tie.
 - A **rail or subway** deadhead runs on track: the shortest path over the alignments of its mode, joined where two of them share a point within 1 m (Origin Terminal for rail, City Hall for the subway), and the depot's lead, joined to its line at the point of the line nearest the lead's end. A pull-out starts at the lead's yard end, the end inside its depot, and ends at a terminal station of a line the yard serves, where the station lies on its line. A pull-in runs the same path backwards. Of two paths of equal length, the one whose list of track ids is first by bytes wins. It passes stations without stopping. Built by `rail-yard-leads`, in the module `null_island.tracks`.
+  - A path **reverses** where its heading turns by more than 135 degrees from the end of one piece of track to the start of the next. There the train stops while the driver changes ends, for its yard's `reverse_s` ([transit-network.md](../world/transit-network.md#sheets)). Only Bearing Yard's path to and from Headway Heights reverses: its lead faces Origin Terminal, so the train runs off the lead onto the Headway Line and reverses at the join, a turn of 173 degrees. The subway's paths through City Hall turn 90 degrees from one line to the other, which is not a reversal. Added with `vehicle-day` ([decision 6](#decisions)).
 - Moves inside a depot are not modelled. A vehicle is in its depot from its pull-in's arrival to its next pull-out's departure.
 
 **Running times.** Whole seconds, rounded half up once per deadhead.
@@ -113,7 +114,7 @@ The seed has many long gaps. On a weekday 724 gaps between trips are longer than
   - A pull-out, a mid-day one included, is timed back from its arrival at `d - pull_out_s`, so its departure depends on its own running time. Its period is the one that holds its arrival. A pull-in's and a reposition's is the one that holds its departure.
   - A moment before the first period takes the first period, one after the last the last, and one in a gap between two the one before it. Today the periods run from 05:00:00 to 25:00:00 with no gap.
   - A signal's expected wait is its frequency times its mean duration, `(low_s + high_s) / 2`. A fixed cycle is red for its first `frequency × cycle_s` seconds, so its expected wait is `frequency × frequency × cycle_s / 2`. Today no intersection has a signal.
-- A rail or subway deadhead runs on the line at its mode's `speed_kmh` and on depot track (the lead) at **15 km/h**, a yard speed.
+- A rail or subway deadhead runs on the line at its mode's `speed_kmh` and on depot track (the lead) at **15 km/h**, a yard speed, and stands for its yard's `reverse_s` at each reversal. Both yards have `reverse_s` 300 today. It is a starting value for the owner to adjust.
 
 These are the **planned** times: what the vehicle day is timed from. Under a profile, a deadhead is then subject to the same factors as a trip in service on the same street or track at the same moment ([decision 4](#decisions)):
 
@@ -176,7 +177,7 @@ Slowdowns and waits act on deadheads before they act on trips. Their effect on a
 | 0 | `r1-slow-zone` | `line/rail-r1/weekday/4` | `20261214` | `pull-out` | `line/rail-r1/weekday/1/071000` | `station/transfer-hill` | 0.8783167110682073 | 113 |
 | 1 | `r1-slow-zone` | `line/rail-r1/weekday/4` | `20261214` | `pull-out` | `line/rail-r1/weekday/1/071000` | `station/transfer-hill` | 0.6328852198079564 | 98 |
 
-So under `realistic` on Monday 2026-12-14, the R1 train of block 4 leaves Bearing Yard at 06:58:32 for Headway Heights, planned to arrive at 07:05:00, five minutes before its 07:10:00 trip. Its pull-out runs from Transfer Hill to Peak Hour in the morning peak, so the slow zone adds 113 s: it reaches Headway Heights at 07:06:53 and enters the feed then, and its trip leaves on time.
+So under `realistic` on Monday 2026-12-14, the R1 train of block 4 leaves Bearing Yard at 06:53:32 for Headway Heights, reversing at the lead's join for 300 s,, planned to arrive at 07:05:00, five minutes before its 07:10:00 trip. Its pull-out runs from Transfer Hill to Peak Hour in the morning peak, so the slow zone adds 113 s: it reaches Headway Heights at 07:06:53 and enters the feed then, and its trip leaves on time.
 
 **Deadheads today**, planned, from the depots on the map, at 20 km/h for buses, 50 km/h on the rail line, 32 km/h on the subway and 15 km/h on a lead. Waypoint Garage reaches the downtown routes 7, 9, 10 and 11 over the roads of [decision 2](#decisions). Their rows were measured on 2026-12-14 by a shortest-path run over the street model, from the point on Equator Street East nearest the garage's west gate, the nearer by road, to the point on its road nearest the first stop of each block's first trip. Before the roads were built the design estimated 1,174 m to 4,374 m for them, with Equator Street East alone; Eichler Station is now 365 m nearer by Northeast Boulevard. When the grid reached the ring the same day ([the grid to the ring](../world/streets.md#the-grid-to-the-ring)), three came nearer again by the new streets: East 4th Avenue & North 4th Street by 74 m, Zero Market Station by 143 m and Eichler Station by 33 m.
 
@@ -197,13 +198,25 @@ The bus rows are what `null_island.deadheads` computes, and `null-island streets
 | Waypoint Garage | Longitude Station (route 9, 3 blocks, and route 11, a block), the longest downtown | 4,360 m | 13.1 min |
 | Epsilon Outstation | Epsilon Landing Station (route 8) | 392 m | 1.2 min |
 | Bearing Yard | Origin Terminal (R1 and R2) | 1,205 m, 94 m of it on the lead | 1.7 min |
-| Bearing Yard | Headway Heights (R1) | 5,170 m | 6.5 min |
-| Bearing Yard | Epsilon Point (R2), the longest | 8,876 m | 10.9 min |
+| Bearing Yard | Headway Heights (R1), reversing at the lead's join, the longest | 5,170 m | 11.5 min |
+| Bearing Yard | Epsilon Point (R2) | 8,876 m | 10.9 min |
 | Antipode Yard | Easting (C) | 497 m, all of it on the lead | 2.0 min |
 | Antipode Yard | Westing (C), and Southing (V) through City Hall | 5,297 m each | 11.0 min |
 | Antipode Yard | Northing (V) through City Hall, the longest | 6,098 m | 12.5 min |
 
-The rail and subway rows are computed by `null_island.tracks` and checked by its tests. In whole seconds, a pull-out or a pull-in takes 103 s between Bearing Yard and Origin Terminal, 388 s to or from Headway Heights and 655 s to or from Epsilon Point, and 119 s between Antipode Yard and Easting, 659 s to or from Westing or Southing and 749 s to or from Northing. The design's throwaway script had put Bearing Yard's three rows 2 m longer, at 1,207 m, 5,171 m and 8,878 m. The times to the tenth of a minute did not change.
+The rail and subway rows are computed by `null_island.tracks` and checked by its tests. The design's throwaway script had put Bearing Yard's three rows 2 m longer, at 1,207 m, 5,171 m and 8,878 m. The times to the tenth of a minute did not change. A pull-in takes the same time as its pull-out. In whole seconds, with each yard's `reverse_s` of 300:
+
+| Yard | To or from | Running | Reversals | Time |
+|---|---|---|---|---|
+| Bearing Yard | Origin Terminal | 103 s | 0 | 103 s |
+| Bearing Yard | Headway Heights | 388 s | 1 | 688 s |
+| Bearing Yard | Epsilon Point | 655 s | 0 | 655 s |
+| Antipode Yard | Easting | 119 s | 0 | 119 s |
+| Antipode Yard | Westing | 659 s | 0 | 659 s |
+| Antipode Yard | Southing | 659 s | 0 | 659 s |
+| Antipode Yard | Northing | 749 s | 0 | 749 s |
+
+So Headway Heights is now Bearing Yard's longest deadhead, 688 s against 655 s to Epsilon Point. Before the change of ends was counted it took 388 s.
 
 ### The fleet
 
@@ -213,7 +226,7 @@ Built by `depot-records`, in the module `null_island.fleet`.
 - **Units.** Each vehicle is a numbered **unit**, `<mode>/<number>`, such as `bus/1042`. The mode is `bus`, `rail` or `subway`, the mode of the lines or routes the depot serves. A depot's record gives its first number, `first_unit`, and its units count up from there: a fleet of 71 from 1001 is `bus/1001` to `bus/1071`. A unit added to a fleet takes the next number, so no unit is renumbered. Two depots of one mode never share a number.
 - **Assignment.** On each service date, a depot's blocks of the service that runs that day, in order of first departure and then block id by bytes, take its units in the order of a keyed hash: the SHA-256 of the key `("null-island/fleet/v1", depot id, service date, unit id)` in the [key encoding](determinism.md#the-key), smallest first by bytes. The first block takes the first unit, and so on. The units left over are that day's spares. The fleet is world, not a factor: the assignment is the same under every profile and seed, `baseline` included, and any date is computed alone.
 - The blocks are ordered by first departure rather than by pull-out time. A block's pull-out leaves its first departure less `pull_out_s` and the pull-out's running time, and that running time changes with the deadhead paths of `bus-deadhead-paths` and `rail-yard-leads` and with every new typical day. The first departure changes only with the timetable, so those plans move no unit.
-- A unit is never on two blocks at once. Within a service date each block takes its own unit. Across dates, a depot's last sign-off of a service date is before its first report of the next date, so whichever unit a block takes, it is back and signed off before any block of the next date needs it. Rule M23 checks it for every pair of services that run on consecutive days, with the depot's longest pull-out as `D_out` and its longest pull-in as `D_in`: the first report is `d_1 - pull_out_s - D_out - report_s` and the last sign-off `a_n + D_in + sign_off_s`. A rail or subway yard's are its planned deadhead times since `rail-yard-leads`: 655 s each way for Bearing Yard, to and from Epsilon Point, and 749 s for Antipode Yard, to and from Northing. A bus depot's are its longest planned deadheads over every terminal it serves, every service and every period, since `bus-deadhead-paths`: 1,152 s each way for Waypoint Garage, to and from Headway Heights Station, and 70 s for Epsilon Outstation.
+- A unit is never on two blocks at once. Within a service date each block takes its own unit. Across dates, a depot's last sign-off of a service date is before its first report of the next date, so whichever unit a block takes, it is back and signed off before any block of the next date needs it. Rule M23 checks it for every pair of services that run on consecutive days, with the depot's longest pull-out as `D_out` and its longest pull-in as `D_in`: the first report is `d_1 - pull_out_s - D_out - report_s` and the last sign-off `a_n + D_in + sign_off_s`. A rail or subway yard's are its planned deadhead times since `rail-yard-leads`, with the change of ends since `vehicle-day`: 688 s each way for Bearing Yard, to and from Headway Heights, and 749 s for Antipode Yard, to and from Northing. A bus depot's are its longest planned deadheads over every terminal it serves, every service and every period, since `bus-deadhead-paths`: 1,152 s each way for Waypoint Garage, to and from Headway Heights Station, and 70 s for Epsilon Outstation.
 
 The records. Every depot has `report_s` 900 and `sign_off_s` 600: operators report 15 minutes before the pull-out and sign off 10 minutes after the pull-in.
 
@@ -226,7 +239,7 @@ The records. Every depot has `report_s` 900 and `sign_off_s` 600: operators repo
 
 The peaks were counted again from the schedule on 2026-12-14, after routes 9, 10 and 11, the roads out of downtown and the grid to the ring: they are the figures above, unchanged. Every depot peaks on the weekday. At weekends Waypoint Garage has 44 blocks, Epsilon Outstation 2, Bearing Yard 8 and Antipode Yard 12. The fleets are `59 + ceil(59 / 5) = 59 + 12 = 71`, `2 + 1 = 3`, `8 + 2 = 10` and `20 + 4 = 24`. Antipode Yard's 28 is fourteen storage tracks of two trains each. A storage track is at least 274 m, room for two trains of up to 120 m with clearance. The shop's two tracks are not counted.
 
-Across dates, the tightest depot is the one whose last arrival is latest against the next day's first departure. Every service's last arrival is before 25:24:00 and every first departure at 05:00:00 or later, so each depot has more than three hours between its last sign-off and its next first report before its deadheads are counted. With every depot's deadheads counted, the tightest is Waypoint Garage, from one weekday to the next and from a Sunday to a Monday: 8,857 s. Antipode Yard's weekday to weekday is next, 11,012 s.
+Across dates, the tightest depot is the one whose last arrival is latest against the next day's first departure. Every service's last arrival is before 25:24:00 and every first departure at 05:00:00 or later, so each depot has more than three hours between its last sign-off and its next first report before its deadheads are counted. With every depot's deadheads counted, the tightest is Waypoint Garage, from one weekday to the next and from a Sunday to a Monday: 8,857 s. Antipode Yard's weekday to weekday is next, 11,012 s. Bearing Yard's is 12,337 s, 12,403 s before the change of ends was counted.
 
 #### Test vectors
 
@@ -345,13 +358,14 @@ Built with `depot-records`, in [validation.md](../world/validation.md#map):
 
 ## Decisions
 
-The design of 2026-12-13 left five questions for the project owner. He decided all five on 2026-12-14:
+The design of 2026-12-13 left five questions for the project owner. He decided all five on 2026-12-14. A sixth arose while the vehicle day was built, and he decided it on 2026-12-15:
 
 1. **Realtime inclusion or exclusion.** Vehicles outside scheduled service are deadheads, and they are excluded from the public GTFS Realtime feeds, always, by default. A vehicle in service with no riders on board is in service. The map shows deadheads ghosted while they stay out of the public feed. The map draws from the realtime feed, so the same feed takes one request flag, `non_revenue=1`, that adds deadheading vehicles ([the flag](#the-non-revenue-flag)). Published links show the feed without it. The map sets it by default and offers a control to hide them ([the viewer](#the-viewer)). This replaces the recommended `non-revenue` profile factor. Built by `non-revenue-realtime` and `viewer-deadheads`.
 2. **One bus garage or two.** One garage and more roads. Five roads join the downtown grid to the ring ([streets](../world/streets.md#roads-out-of-downtown)), and Waypoint Garage serves the downtown routes 7, 9, 10 and 11 with routes 1 to 6: peak 59, fleet 71, inside its 92 bays. Epsilon Outstation stays for route 8. Built by `more-depots`.
 3. **Whether subway and rail share a yard.** A separate subway yard: Antipode Yard, beside the Cerulean Line's end at Easting, its lead in tunnel to a portal, serving both subway lines through City Hall. Peak 20, fleet 24, capacity 28. Built by `more-depots`.
 4. **Whether deadheads use the traffic speeds.** Yes. A deadhead is planned at typical traffic speeds, and runs subject to the same factors as trips in service: slowdowns, waits and whatever else applies to a vehicle of its mode on those streets or that track ([running times](#the-vehicle-day)). This reverses the design's earlier recommendation that a deadhead never take a profile's draws. Built by `bus-deadhead-paths` and `vehicle-day`.
 5. **Whether fleet numbers replace today's vehicle ids in the realtime feed.** Yes. `vehicle.id` becomes the unit id and `label` the fleet number. Every realtime pin moves once, deliberately, in the plan that builds it, `fleet-numbers-in-realtime`, and no sooner.
+6. **Whether a train that reverses takes time to change ends.** Yes: "yeah model that turn around delay". A train leaving Bearing Yard for Headway Heights reverses on the line, and it stands there while the driver changes ends. The time is a field of the yard's record, `reverse_s`, 300 s for both yards to start with. Built by `vehicle-day`.
 
 ## Principles
 
@@ -372,4 +386,3 @@ The design of 2026-12-13 left five questions for the project owner. He decided a
 2. Whether `report_s` and `sign_off_s` belong to the depot, to the mode, or to a future runs model.
 3. Whether a rail deadhead should wait for revenue trains on shared track. Today vehicles do not affect each other.
 4. Whether the subway's deadheads through City Hall need a connecting track drawn on the map, or whether two alignments sharing a point is enough.
-5. Whether a train that reverses on the line takes time to change ends. A train leaving Bearing Yard for Headway Heights runs out onto the Headway Line and reverses there, and no time is added for the driver changing ends. The rule stands until the owner decides.
