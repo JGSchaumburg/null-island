@@ -35,3 +35,7 @@ minimum = 0
 [gitsheet.schema.properties.first_unit]
 type = 'integer'
 minimum = 1
+
+[gitsheet.schema.properties.reverse_s]
+type = 'integer'
+minimum = 0

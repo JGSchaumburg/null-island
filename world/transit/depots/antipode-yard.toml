@@ -1,5 +1,6 @@
 first_unit = 301
 id = "antipode-yard"
 report_s = 900
+reverse_s = 300
 serves = ["subway-c", "subway-v"]
 sign_off_s = 600
