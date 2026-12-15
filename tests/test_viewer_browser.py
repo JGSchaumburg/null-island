@@ -2113,8 +2113,9 @@ class Loading:
         self.page.add_init_script(WATCH)
         if limits:
             self.page.add_init_script(f"window.__viewerLimits = {json.dumps(limits)};")
+        # Routes are set before the page is opened, so no request can slip past them. "hold" stalls the request.
         for pattern, handler in routes:
-            self.page.route(pattern, handler)
+            self.page.route(pattern, self.hold if handler == "hold" else handler)
         self.page.goto(f"{base}{path}", wait_until="commit")
 
     def js(self, expr):
@@ -2236,12 +2237,13 @@ def test_a_file_that_fails_is_named_and_retry_reads_only_it(base, browser, patte
 
 
 def test_a_stalled_file_times_out_into_its_message(base, browser):
-    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", limits={"stall": 1500})
-    p.page.route("**/gtfs/schedule.zip*", p.hold)
+    # 5 s, not the real 20 s, to keep the test short; long enough that no other file stalls on a busy machine.
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}&speed=60", limits={"stall": 5000},
+                routes=[("**/gtfs/schedule.zip*", "hold")])
     try:
         p.wait("window.__viewer.problem !== null", timeout=120000)
-        assert p.problem() == "Could not load the schedule: no answer for 1.5 seconds."
-        assert p.js("STALL_MS === 1500 && LIMITS.poll === 10000 && LIMITS.map === 60000 && LIMITS.context === 3000")
+        assert p.problem() == "Could not load the schedule: no answer for 5 seconds."
+        assert p.js("STALL_MS === 5000 && LIMITS.poll === 10000 && LIMITS.map === 60000 && LIMITS.context === 3000")
         p.page.unroute("**/gtfs/schedule.zip*")
         p.page.click("#retry")
         p.wait("window.__viewer.running")
@@ -2271,13 +2273,14 @@ def test_a_map_that_draws_late_clears_its_message(base, browser):
 
 @pytest.mark.parametrize("how", ["refused", "stalled"])
 def test_the_first_positions_read_failing_shows_retry_on_a_paused_page(base, browser, how):
-    p = Loading(browser, base, f"/?at={WEEKDAY_0800}", limits={"poll": 1500})
-    p.page.route("**/gtfs-rt/vehicle-positions*", fail_with(503) if how == "refused" else p.hold)
+    # The read's own 10 s limit: a shorter one could also give up the read after Retry on a busy machine.
+    p = Loading(browser, base, f"/?at={WEEKDAY_0800}",
+                routes=[("**/gtfs-rt/vehicle-positions*", fail_with(503) if how == "refused" else "hold")])
     try:
         # Loading takes up to the 120 s every page here is given; the read's own failure follows within its limit.
         p.wait("window.__viewer.ready", timeout=120000)
         p.wait("window.__viewer.problem !== null", timeout=60000)
-        reason = "the service answered 503" if how == "refused" else "no answer for 1.5 seconds"
+        reason = "the service answered 503" if how == "refused" else "no answer for 10 seconds"
         assert p.problem() == f"Could not read the first vehicle positions: {reason}."
         p.page.unroute("**/gtfs-rt/vehicle-positions*")
         p.page.click("#retry")
@@ -2428,10 +2431,9 @@ def test_a_detoured_bus_is_never_drawn_off_its_detour_when_trip_updates_are_miss
     detour = modified_shape(base, DETOUR_MOMENT)
     route_shape = SCHEDULED_SHAPE % DETOUR_TRIP
     # The read's own 10 s limit: a shorter one could also give up a slow positions read on a busy machine.
-    p = Loading(browser, base, f"/?at={OFF_PATH_MOMENTS[0]}&resume=60")
-    held = []
-    p.page.route("**/gtfs-rt/trip-updates*", (lambda route: route.fulfill(status=503, body="{}"))
-                 if how == "refused" else (lambda route: held.append(route)))
+    p = Loading(browser, base, f"/?at={OFF_PATH_MOMENTS[0]}&resume=60",
+                routes=[("**/gtfs-rt/trip-updates*", (lambda route: route.fulfill(status=503, body="{}"))
+                         if how == "refused" else "hold")])
     try:
         for k, at in enumerate(OFF_PATH_MOMENTS):
             if k:
