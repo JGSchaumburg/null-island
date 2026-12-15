@@ -13,9 +13,11 @@
 
 <section id="panel" aria-label="Clock and controls">
   <h1>Null Island <span class="sub">SimTA live map</span></h1>
-  <div id="clock" aria-live="off">Loading</div>
+  <div id="clock" aria-live="off"></div>
+  <div id="loading" role="status"><span class="spinner" aria-hidden="true"></span><span id="loading-text">Loading the map viewer</span></div>
+  <div id="problem" role="alert" hidden><span id="problem-text"></span> <button type="button" id="retry">Retry</button></div>
   <div id="status-line">
-    <div id="status" role="status">Loading the map</div>
+    <div id="status" role="status"></div>
     <div id="flash" aria-live="polite"></div>
   </div>
   <div id="transport" role="group" aria-label="Time controls">

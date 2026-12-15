@@ -129,7 +129,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const hex = (c) => `#${(c || '888888').toLowerCase()}`;
 const rgb = (c) => [0, 2, 4].map((i) => parseInt((c || '888888').slice(i, i + 2), 16));
 
-window.__viewer = { ready: false, errors: [], updates: 0, feedCount: null, tCur: null, frameMs: [], state: null, bytes: {} };
+window.__viewer = { ready: false, errors: [], updates: 0, feedCount: null, tCur: null, frameMs: [], state: null, bytes: {},
+  loading: 'Loading the map viewer', problem: null, reconnecting: false, running: false };
 
 function fail(message) {
   window.__viewer.errors.push(message);
@@ -138,10 +139,127 @@ function fail(message) {
   s.classList.add('error');
 }
 
+// ---------------------------------------------------------------------------------------------
+// Loading and failures (specs/screens/map-viewer.md#loading-and-failures). Nothing the page waits on can hold
+// it forever, and the panel always says what it is waiting on or what failed.
+
+// A test may shorten these by setting window.__viewerLimits before this script runs.
+const LIMITS = Object.assign({
+  stall: 20000,     // a file request gives up after this long with no answer or no new bytes
+  poll: 10000,      // a feed read, the same
+  map: 60000,       // drawing the map, once its files are in
+  context: 3000,    // a lost drawing context given back within this is not a failure
+}, window.__viewerLimits || {});
+const STALL_MS = LIMITS.stall, POLL_STALL_MS = LIMITS.poll, MAP_DRAW_MS = LIMITS.map, CONTEXT_MS = LIMITS.context;
+
+// A request that failed: `status` is the HTTP status when the service answered, `stalled` when it gave up.
+class LoadError extends Error {
+  constructor(message, { status = null, stalled = false, service = null } = {}) {
+    super(message);
+    this.status = status;
+    this.stalled = stalled;
+    this.service = service;   // the service's own message, from its JSON error body
+  }
+
+  // The reason in plain words, for a message that names what failed.
+  get reason() {
+    if (this.stalled) return `no answer for ${this.stalled} seconds`;
+    if (this.service) return this.service;
+    if (this.status) return `the service answered ${this.status}`;
+    return 'the connection failed';
+  }
+}
+
+// Fetch a URL and read its body, giving up when it stalls: no answer within `stallMs`, or no new bytes for
+// `stallMs` once the body is coming. A slow answer that keeps arriving is never cut off. `signal` aborts it
+// from outside. Returns { response, bytes }; throws LoadError, or the AbortError of `signal`.
+async function fetchBytes(url, { signal = null, stallMs = STALL_MS, init = {} } = {}) {
+  const ctl = new AbortController();
+  const onAbort = () => ctl.abort();
+  if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
+  let timer = null, stalled = false;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ctl.abort(); }, stallMs); };
+  arm();
+  try {
+    const response = await fetch(url, { ...init, signal: ctl.signal });
+    arm();
+    let bytes;
+    if (response.body && response.body.getReader) {
+      const reader = response.body.getReader(), parts = [];
+      let n = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        arm();
+        parts.push(value);
+        n += value.length;
+      }
+      bytes = new Uint8Array(n);
+      let at = 0;
+      for (const p of parts) { bytes.set(p, at); at += p.length; }
+    } else {
+      bytes = new Uint8Array(await response.arrayBuffer());
+    }
+    return { response, bytes };
+  } catch (e) {
+    if (stalled) {
+      const seconds = Math.round(stallMs / 100) / 10;
+      throw new LoadError(`${url} gave no answer for ${seconds} seconds`, { stalled: seconds });
+    }
+    if (signal && signal.aborted) throw e;
+    if (e instanceof LoadError) throw e;
+    throw new LoadError(`${url}: the connection failed`);
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+// A response that is not 200 as a LoadError, with the service's message when its body has one.
+function notOk(url, response, bytes) {
+  let service = null;
+  try { service = JSON.parse(new TextDecoder().decode(bytes)).message || null; } catch (e) { /* not JSON */ }
+  return new LoadError(service ? `The feed says: ${service}` : `${url} answered ${response.status}`,
+    { status: response.status, service });
+}
+
 async function getOk(url, as) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url} answered ${r.status}`);
-  return as === 'json' ? r.json() : as === 'text' ? r.text() : r.arrayBuffer();
+  const { response, bytes } = await fetchBytes(url);
+  if (!response.ok) throw notOk(url, response, bytes);
+  if (as === 'json') return JSON.parse(new TextDecoder().decode(bytes));
+  if (as === 'text') return new TextDecoder().decode(bytes);
+  return bytes.buffer;
+}
+
+// The loading line: its words while loading, gone once the clock runs or a paused moment is shown.
+function showLoading(words) {
+  window.__viewer.loading = words;
+  $('loading-text').textContent = words || '';
+  $('loading').hidden = !words || Boolean(window.__viewer.problem);
+}
+
+// The failure message and its Retry button. `retry` runs on a press of Retry, or when the page comes back to the
+// foreground or online. Null clears it.
+let retryWith = null;
+function showProblem(message, retry) {
+  window.__viewer.problem = message;
+  retryWith = message ? retry : null;
+  $('problem-text').textContent = message || '';
+  $('problem').hidden = !message;
+  $('loading').hidden = Boolean(message) || !window.__viewer.loading;
+  if (message) window.__viewer.errors.push(message);
+}
+
+function retryNow() {
+  const r = retryWith;
+  if (!r) return;
+  showProblem(null);
+  r();
+}
+
+// Words for a list: "a", "a and b", "a, b and c".
+function listText(items) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 // RFC 4180 CSV into objects keyed by the header.
@@ -966,13 +1084,13 @@ async function loadDecoder() {
 
 // One realtime feed, `vehicle-positions`, `trip-updates` or `alerts`, decoded. Counts the bytes read.
 async function readFeed(query, signal, kind = 'vehicle-positions') {
-  const r = await fetch(`${PREFIX}/gtfs-rt/${kind}?${query}`, { cache: 'no-store', signal });
+  const url = `${PREFIX}/gtfs-rt/${kind}?${query}`;
+  const { response: r, bytes } = await fetchBytes(url, { signal, stallMs: POLL_STALL_MS, init: { cache: 'no-store' } });
   if (!r.ok) {
-    let message = `the feed answered ${r.status}`;
-    try { const body = await r.json(); if (body.message) message = `The feed says: ${body.message}`; } catch (e) { /* not JSON */ }
-    throw new Error(message);
+    const e = notOk(url, r, bytes);
+    if (!e.service) e.message = `the feed answered ${r.status}`;
+    throw e;
   }
-  const bytes = new Uint8Array(await r.arrayBuffer());
   const count = window.__viewer.bytes[kind] || (window.__viewer.bytes[kind] = { reads: 0, bytes: 0, last: 0 });
   count.reads++;
   count.bytes += bytes.length;
@@ -1631,7 +1749,12 @@ function clockText(t) {
 }
 
 function speedText() {
-  return T.playing ? `${T.speed}x` : 'paused';
+  return wantPlaying() ? `${T.speed}x` : 'paused';
+}
+
+// Whether the time runs, or will run once the first moment is shown when Pause was pressed while loading.
+function wantPlaying() {
+  return T.want !== null ? T.want : T.playing;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1651,6 +1774,7 @@ const T = {
   pending: false,       // a fixed-moment read is in flight
   hold: null,
   resumeTimer: null,
+  want: null,           // Pause or Resume pressed before the first moment is shown: true to play, false to pause
 };
 
 function stepText(seconds) {
@@ -1685,26 +1809,41 @@ function flash(text) {
   flashTimer = setTimeout(() => { $('status-line').classList.remove('flashing'); el.textContent = ''; }, 2000);
 }
 
+// Whether the first moment is shown, so the time controls can act on it.
+function momentShown(state) {
+  return Boolean(state.fleet && state.fleet.tCur !== null) && (T.playing || T.moment !== null);
+}
+
 function renderTime(state) {
-  const ready = Boolean(state.fleet && state.fleet.tCur !== null) && (T.playing || T.moment !== null);
+  const ready = momentShown(state);
   const range = state.schedule ? state.schedule.range : [-Infinity, Infinity];
   const step = stepS(T.speed);
   const pp = $('play-pause');
-  pp.setAttribute('aria-pressed', String(!T.playing));
-  pp.title = T.playing ? 'Pause (Space)' : 'Resume (Space)';
-  pp.disabled = !ready;
+  const playing = wantPlaying();
+  pp.setAttribute('aria-pressed', String(!playing));
+  pp.title = playing ? 'Pause (Space)' : 'Resume (Space)';
+  // Pause and Resume are kept while loading and applied once the first moment is shown; never disabled.
+  pp.disabled = false;
   $('step-back').disabled = !ready || (!T.playing && T.moment - step < range[0]);
   $('step-forward').disabled = !ready || (!T.playing && T.moment + step > range[1]);
   $('copy-link').disabled = !ready || T.playing;
   $('step-size').textContent = stepText(step);
   if (T.playing) $('link-box').hidden = true;
   if (state.report) setStatus(state.report);
+  else $('status').textContent = T.want !== null ? speedText() : '';   // what a press while loading will do
 }
 
 function setStatus(r) {
   const s = $('status');
   s.textContent = (r.n ? `${r.n} vehicle${r.n === 1 ? '' : 's'} in service` : 'No vehicles in service at this time')
     + ` · ${speedText()}${r.produced}`;
+  // Positions that cannot be read once running (specs/screens/map-viewer.md#loading-and-failures).
+  if (window.__viewer.reconnecting) {
+    const w = document.createElement('span');
+    w.className = 'reconnecting';
+    w.innerHTML = ' · <span class="spinner small" aria-hidden="true"></span>Reconnecting';
+    s.appendChild(w);
+  }
   // A disruption feed that could not be read (specs/screens/map-viewer.md#reading-the-feeds).
   const D = window.__viewer.state && window.__viewer.state.disruptions;
   const warn = [];
@@ -1782,7 +1921,22 @@ function resume(state) {
 }
 
 function toggle(state) {
+  if (!momentShown(state)) {
+    // Loading: keep the press and apply it once the first moment is shown. A press is never lost.
+    const want = !wantPlaying();
+    T.want = want === T.playing ? null : want;
+    renderTime(state);
+    return;
+  }
   if (T.playing) pause(state); else resume(state);
+}
+
+// A press of Pause or Resume kept while loading, applied once the first moment is shown.
+function applyWanted(state) {
+  if (T.want === null || !momentShown(state)) return;
+  const want = T.want;
+  T.want = null;
+  if (want !== T.playing) toggle(state);
 }
 
 function step(state, dir) {
@@ -2254,28 +2408,73 @@ async function poll(state, gen) {
     || (est - D.tuAt >= TU_EVERY_S && now - (D.tuSent || 0) >= TU_EVERY_MS);
   if (wantTu) D.tuSent = now;
   const wantAlerts = first || D.trouble.alerts || !D.alertsCover(est);
-  const tu = wantTu ? readDisruption(state, 'trip-updates', q).catch(() => {}) : null;
-  const al = wantAlerts ? readDisruption(state, 'alerts', q).catch(() => {}) : null;
+  // One controller for the poll's reads, so hiding the page or restarting the cadence gives them up.
+  const ctl = new AbortController();
+  state.pollAbort = ctl;
+  const tu = wantTu ? readDisruption(state, 'trip-updates', q, ctl.signal).catch(() => {}) : null;
+  const al = wantAlerts ? readDisruption(state, 'alerts', q, ctl.signal).catch(() => {}) : null;
   try {
-    const positions = readFeed(q);
+    const positions = readFeed(q, ctl.signal);
     positions.catch(() => {});   // awaited below; a failure is reported there
     // The first poll draws once its trip updates and alerts are read or failed, so a detoured bus is on its
-    // detour from the first frame. After that the positions never wait for them.
+    // detour from the first frame. After that the positions never wait for them. Each read gives up when it
+    // stalls, so this wait has an end.
     if (first) await Promise.all([tu, al]);
     const feed = await positions;
     if (gen !== T.gen) return;
     state.fleet.ingest(feed, performance.now());
     if (!T.playing && T.moment === null) T.moment = state.fleet.tCur;   // loaded on a fixed moment
+    if (state.firstT === null) state.firstT = state.fleet.tCur;
+    pollOk(state);
     report(state, feed);
     renderTime(state);
     refreshDisruptions(state);
+    applyWanted(state);
+    if (!window.__viewer.running && T.playing) showLoading('Starting the clock');
   } catch (e) {
-    if (gen === T.gen) fail(String(e.message || e));
+    if (gen !== T.gen || ctl.signal.aborted) return;
+    pollFailed(state, e);
+  } finally {
+    if (state.pollAbort === ctl) state.pollAbort = null;
   }
+}
+
+// A positions read that worked: clears Reconnecting and a failure the polling itself showed.
+function pollOk(state) {
+  if (state.pollProblem) { state.pollProblem = false; showProblem(null); }
+  if (window.__viewer.reconnecting) {
+    window.__viewer.reconnecting = false;
+    if (state.report) setStatus(state.report);
+  }
+}
+
+// A positions read that failed, was refused or stalled (specs/screens/map-viewer.md#loading-and-failures).
+// Before the clock has run it is a failure with Retry; after, Reconnecting, unless the service refused it.
+function pollFailed(state, e) {
+  if (!window.__viewer.running) {
+    state.pollProblem = true;
+    const why = e instanceof LoadError ? e.reason : String(e.message || e);
+    showProblem(`Could not read the first vehicle positions: ${why}.`, () => { state.pollProblem = false; pollNow(state); });
+    return;
+  }
+  if (e instanceof LoadError && e.status >= 400 && e.status < 500) {
+    fail(String(e.message || e));
+    return;
+  }
+  window.__viewer.reconnecting = true;
+  if (state.report) setStatus(state.report);
+}
+
+// Read at once: restart the cadence while playing, else read the moment once.
+function pollNow(state) {
+  if (!state.polling) return;
+  startPolling(state);
 }
 
 function startPolling(state) {
   const gen = ++T.gen;
+  state.polling = true;
+  if (state.pollAbort) state.pollAbort.abort();
   if (!T.playing) { poll(state, gen); return; }
   // Polls on a fixed cadence from the start. After a slow response it skips the polls it missed and waits
   // for the next one on the cadence, rather than sending them back to back. Stops when paused.
@@ -2292,6 +2491,39 @@ function startPolling(state) {
   next();
 }
 
+// The loading line goes once the clock runs, or a paused moment is shown, and does not come back.
+function checkRunning(state, t) {
+  if (window.__viewer.running || window.__viewer.problem) return;
+  const running = T.playing ? (t !== null && state.firstT !== null && t > state.firstT)
+    : (T.moment !== null && !T.pending && state.fleet.tCur !== null);
+  if (!running || T.want !== null) return;
+  window.__viewer.running = true;
+  showLoading(null);
+}
+
+// Hidden: stop polling and give up the read in flight. Shown again, back from the back-forward cache or back
+// online: read at once, and try again a step that failed (specs/screens/map-viewer.md#loading-and-failures).
+function setupForeground(state) {
+  const back = () => {
+    if (document.hidden) return;
+    if (retryWith) { retryNow(); return; }
+    if (state.suspended || window.__viewer.reconnecting) {
+      state.suspended = false;
+      if (state.polling && T.playing) startPolling(state);
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { back(); return; }
+    if (state.polling && T.playing) {
+      state.suspended = true;
+      T.gen++;
+      if (state.pollAbort) state.pollAbort.abort();
+    }
+  });
+  addEventListener('pageshow', (e) => { if (e.persisted) back(); });
+  addEventListener('online', back);
+}
+
 function loop(state) {
   let last = performance.now(), clockShown = '';
   const frame = (now) => {
@@ -2301,6 +2533,7 @@ function loop(state) {
       const text = clockText(t);
       if (text !== clockShown) { $('clock').textContent = text; clockShown = text; }
     }
+    checkRunning(state, t);
     const ms = window.__viewer.frameMs;
     ms.push(now - last);
     if (ms.length > 600) ms.shift();
@@ -2310,23 +2543,80 @@ function loop(state) {
   requestAnimationFrame(frame);
 }
 
+// The base map, the buildings, the schedule and the feed format, read together. The loading line names those
+// still on their way. A failure names every file that failed, and Retry reads only those again.
+async function loadFiles() {
+  const files = [
+    { name: 'the base map', run: () => Promise.all([getOk('/world/map.geojson', 'json'), getOk('/world/alignments.geojson', 'json')]) },
+    { name: 'the buildings', run: () => getOk(ASSETS.buildings, 'json') },
+    { name: 'the schedule', run: () => getOk('/gtfs/schedule.zip') },
+    { name: 'the feed format', run: () => loadDecoder() },
+  ];
+  const got = new Map();
+  for (;;) {
+    const failed = [];
+    let why = null;
+    const say = () => {
+      const left = files.filter((f) => !got.has(f.name) && !failed.includes(f));
+      if (left.length) showLoading(`Loading ${listText(left.map((f) => f.name))}`);
+    };
+    say();
+    await Promise.all(files.filter((f) => !got.has(f.name)).map((f) => f.run().then(
+      (value) => { got.set(f.name, value); say(); },
+      (e) => { failed.push(f); why = why || e; say(); })));
+    if (!failed.length) return files.map((f) => got.get(f.name));
+    const reason = why instanceof LoadError ? why.reason : 'the answer could not be read';
+    await new Promise((resolve) => {
+      showProblem(`Could not load ${listText(files.filter((f) => failed.includes(f)).map((f) => f.name))}: ${reason}.`, resolve);
+    });
+  }
+}
+
+// Wait for MapLibre's load. After MAP_DRAW_MS say so, with Retry to reload; keep waiting, and carry on if it comes.
+function mapLoaded(map) {
+  return new Promise((resolve) => {
+    const message = 'The map did not finish drawing.';
+    const timer = setTimeout(() => showProblem(message, () => location.reload()), MAP_DRAW_MS);
+    map.once('load', () => {
+      clearTimeout(timer);
+      if (window.__viewer.problem === message) showProblem(null);
+      resolve();
+    });
+  });
+}
+
+// The browser can take the map's drawing context away (on a phone, often after the page was in the background).
+// Given back within CONTEXT_MS it is not a failure; otherwise say so, with Retry to reload.
+function watchContext(map) {
+  let timer = null;
+  map.on('webglcontextlost', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => showProblem('The map stopped drawing. Reload to draw it again.', () => location.reload()), CONTEXT_MS);
+  });
+  map.on('webglcontextrestored', () => clearTimeout(timer));
+}
+
 async function main() {
   addEventListener('error', (e) => window.__viewer.errors.push(String(e.message)));
+  $('retry').onclick = retryNow;
   if (typeof maplibregl === 'undefined' || typeof deck === 'undefined' || typeof protobuf === 'undefined' || typeof fflate === 'undefined') {
+    showLoading(null);
     fail("The viewer's libraries are not installed on this server. Run null-island viewer-assets, then restart null-island serve.");
     $('clock').textContent = '';
     return;
   }
-  const state = { map: null, schedule: null, fleet: null, vehicles: null, feedCount: null, disruptions: null, alignments: null };
+  const state = { map: null, schedule: null, fleet: null, vehicles: null, feedCount: null, disruptions: null, alignments: null,
+    firstT: null, polling: false, pollAbort: null, pollProblem: false, suspended: false };
   window.__viewer.state = state;
   window.__viewer.time = T;
   window.__viewer.link = momentLink;
   window.__viewer.stepS = () => stepS(T.speed);
   window.__viewer.refresh = () => refreshDisruptions(state);
   setupTimeForm(state);
-  const [world, alignments, buildings, zip] = await Promise.all([
-    getOk('/world/map.geojson', 'json'), getOk('/world/alignments.geojson', 'json'),
-    getOk(ASSETS.buildings, 'json'), getOk('/gtfs/schedule.zip'), loadDecoder()]);
+  setupTimeControls(state);   // Pause and Space are kept from here on, applied once the first moment is shown
+  setupForeground(state);
+  const [[world, alignments], buildings, zip] = await loadFiles();
+  showLoading('Drawing the map');
   state.schedule = readSchedule(zip);
   state.disruptions = new Disruptions(state.schedule);
   state.alignments = new Map(alignments.features.map((f) => [f.id, f]));
@@ -2339,20 +2629,21 @@ async function main() {
     maxBounds: [[-0.2, -0.2], [0.2, 0.2]], minZoom: 10,
   });
   state.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
-  await new Promise((resolve) => state.map.once('load', resolve));
+  watchContext(state.map);
+  await mapLoaded(state.map);
   if (!HAD_HASH) defaultCamera(state.map);
   state.fleet = new Fleet(state.schedule, FIXED ? 0 : SPEED, state.disruptions);
   state.vehicles = new VehicleLayer(state.map, state.fleet);
   setupDetails(state);
-  setupTimeControls(state);
   setupAlerts(state);
-  $('status').textContent = 'Reading the feed';
+  renderTime(state);
+  showLoading('Waiting for the first vehicle positions');
   startPolling(state);
   loop(state);
   window.__viewer.ready = true;
 }
 
 main().catch((e) => {
-  fail(`The viewer failed to start: ${e.message || e}`);
+  showProblem(`The viewer failed to start: ${e.message || e}`, () => location.reload());
   console.error(e);
 });
