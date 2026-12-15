@@ -619,3 +619,28 @@ def test_cancellations_decode_with_another_library(model, tmp_path):
     skipped = [s for u in js.values() for s in u.get("stopTimeUpdate", []) if s.get("scheduleRelationship") == "SKIPPED"]
     assert skipped and all("arrival" not in s and "departure" not in s for s in skipped)
     assert {s["stopId"] for s in skipped} == {"station/bridgehead/rail-r2"}
+
+
+@pytest.mark.skipif("not config.getoption('--gtfs-rt-js')", reason="needs --gtfs-rt-js, node and npm")
+def test_the_non_revenue_flag_decodes_with_another_library(model, tmp_path):
+    """The JavaScript bindings read a deadheading vehicle's entity, with no trip, as the Python bindings wrote it
+    (specs/behaviors/non-revenue.md#the-non-revenue-flag)."""
+    subprocess.run(["npm", "install", "--prefix", str(tmp_path), "--no-save", "--silent",
+                    f"gtfs-realtime-bindings@{JS_VERSION}"], check=True)
+    (tmp_path / "decode.js").write_text(JS)
+    t = ts("2027-03-01T12:00:00")            # in service, laid over and deadheading
+    path = tmp_path / "vehicle-positions.pb"
+    path.write_bytes(realtime.feed(model, "vehicle-positions", t, profiles.REALISTIC, non_revenue=True))
+    out = subprocess.run(["node", str(tmp_path / "decode.js"), str(path)], cwd=tmp_path,
+                         capture_output=True, text=True, check=True).stdout
+    js = {e["id"]: e["vehicle"] for e in json.loads(out)[str(path)]["entity"]}
+    py = {e.id: e.vehicle for e in decode(path.read_bytes()).entity}
+    assert list(js) == list(py)
+    out_of_service = [k for k, v in py.items() if not v.HasField("trip")]
+    assert out_of_service and len(out_of_service) < len(py)
+    for k in out_of_service:
+        assert sorted(js[k]) == ["position", "timestamp", "vehicle"]
+        assert js[k]["vehicle"] == {"id": py[k].vehicle.id, "label": py[k].vehicle.label}
+        assert js[k]["timestamp"] == str(t)
+        assert js[k]["position"]["latitude"] == pytest.approx(py[k].position.latitude)
+        assert js[k]["position"]["longitude"] == pytest.approx(py[k].position.longitude)

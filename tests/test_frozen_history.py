@@ -110,6 +110,19 @@ FORECAST = {
 
 PINS = {key: digest for pins in FROZEN.values() for key, digest in pins.items()} | FORECAST
 
+# (profile, moment): digest of VehiclePositions with the non-revenue flag, non_revenue=1
+# (specs/behaviors/non-revenue.md#the-non-revenue-flag). Pinned on 2026-12-15, all forecasts: a weekday before
+# the first trip, when only pull-outs are out, a midday with layovers, and 23:30 with pull-ins. The flag moves
+# no pin above: without it the feeds are byte for byte what they were.
+NON_REVENUE = {
+    ("baseline", "2027-03-01T04:50:00Z"): "e099b90d2a5f866f8410c2c1031212ae3cfd6af87539e6f13775e89c78a59441",
+    ("baseline", "2027-03-01T12:00:00Z"): "9e6f8b2c51723e21061e9d427f92c227b2c8f64b26160d5fa0d9db69e802e081",
+    ("baseline", "2027-03-01T23:30:00Z"): "711c2db794530e65a2ee4009ecf199795100047324227057579f60847b04bd45",
+    ("realistic", "2027-03-01T04:50:00Z"): "e099b90d2a5f866f8410c2c1031212ae3cfd6af87539e6f13775e89c78a59441",
+    ("realistic", "2027-03-01T12:00:00Z"): "947b137a48134b163d3854e35d57788d32706d0cb19d5be668c4ebd6d5989399",
+    ("realistic", "2027-03-01T23:30:00Z"): "1bf449177b4b12299fba7f2c944e12f0ccce71f1b72ab21a7bb99cbc01d9dbd9",
+}
+
 
 @pytest.fixture(scope="module")
 def model():
@@ -142,6 +155,14 @@ def test_history_is_frozen(model, key):
 @pytest.mark.parametrize("key", sorted(FORECAST))
 def test_the_forecast_holds(model, key):
     assert digest(model, key) == FORECAST[key]
+
+
+@pytest.mark.parametrize("key", sorted(NON_REVENUE))
+def test_the_non_revenue_forecast_holds(model, key):
+    profile, iso = key
+    t = calendar.timegm(datetime.datetime.fromisoformat(iso).timetuple())
+    got = realtime.feed(model, "vehicle-positions", t, profiles.parse(profile), non_revenue=True)
+    assert hashlib.sha256(got).hexdigest() == NON_REVENUE[key]
 
 
 def test_before_the_start_realistic_is_the_baseline():
