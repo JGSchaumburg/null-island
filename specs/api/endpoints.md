@@ -50,12 +50,12 @@ The three `/gtfs-rt/` paths accept `format=json`. The body is then the same Feed
 
 ### The non-revenue flag
 
-Planned with `non-revenue-realtime` ([the non-revenue flag](../behaviors/non-revenue.md#the-non-revenue-flag)). The three `/gtfs-rt/` paths accept `non_revenue`, with or without the profile prefix.
+Built with `non-revenue-realtime` ([the non-revenue flag](../behaviors/non-revenue.md#the-non-revenue-flag)). The three `/gtfs-rt/` paths accept `non_revenue`, with or without the profile prefix.
 
 - `non_revenue=1` adds to VehiclePositions every vehicle that is out of its depot and not in service, deadheading or laid over, with `vehicle`, `position` and `timestamp` and no `trip`. Every other entity is unchanged.
 - TripUpdates and Alerts accept it and answer the same bytes with it or without it, so the three feeds can share one query string.
-- `non_revenue=0`, or no `non_revenue`, is the public feed. Its bytes are exactly those of a request without the parameter. Any other value is a `400`, checked after `format` once the flag is built.
-- The `ETag` of a request with `non_revenue=1` differs from the one without it.
+- `non_revenue=0`, or no `non_revenue`, is the public feed. Its bytes and headers are exactly those of a request without the parameter. Any other value, an empty one included, is a `400` with `parameter` `non_revenue`, checked after `format` and before the calendar range. Given twice, it is a `400` like any parameter.
+- The `ETag` of VehiclePositions with `non_revenue=1` differs from the one without it ([caching](#caching)). TripUpdates and Alerts keep the `ETag` they have without it, since their bytes are the same.
 - The links this project publishes, in the README, this table and any documentation for feed consumers, show the feeds without the flag. The map viewer sets it ([map viewer](../screens/map-viewer.md#map)).
 
 ### Time parameters
@@ -84,7 +84,7 @@ More rules:
 
 - `from` without `speed` is a `400`: it would have no effect, and a URL should not carry a parameter that does nothing.
 - A parameter given twice is a `400`. Unknown parameters are ignored.
-- Parameters are checked in the order `at`, `from`, `speed`, `profile` (wherever it came from), `seed`, `format`, then the calendar range, and the first failure is the one reported.
+- Parameters are checked in the order `at`, `from`, `speed`, `profile` (wherever it came from), `seed`, `format`, `non_revenue`, then the calendar range, and the first failure is the one reported.
 - The calendar range runs from 00:00:00Z on the feed's `feed_start_date` up to, not including, 00:00:00Z on the day after its `feed_end_date`. It applies to the simulated time after rounding, whichever parameters produced it; a time outside it is reported against `at`.
 
 A demo at ten times speed starting from 07:30 sets `from` to the real time the demo starts and keeps the same URL: `?at=2027-03-01T07:30:00Z&from=<start>&speed=10`. Every client with that URL sees the same moment, and any replica answers it.
@@ -150,7 +150,7 @@ So any response can be reproduced from its URL and these headers, whatever chose
 ### Caching
 
 - `/gtfs-rt/` responses whose time depends on `now` carry `Cache-Control: public, max-age=<s>`, where `<s>` is the whole number of real seconds until the next update step (the simulated seconds to it divided by the speed, which is 1 without `speed`), rounded down, at least 0.
-- `/gtfs-rt/` responses for a fixed `at` without `speed`, or with `speed=0`, never change for a build and carry `Cache-Control: public, max-age=86400` and an `ETag` made from the feed version, the parameters and `t`: `"<feed_version>-<service_version>-<feed>-<profile>-<seed>-<format>-<t>"`, where `<feed>` is the last part of the path, `<profile>` the resolved profile in canonical form, `<seed>` the resolved seed and `<format>` `pb` or `json`. The service version is in it because a new build of the code with the same world can answer differently.
+- `/gtfs-rt/` responses for a fixed `at` without `speed`, or with `speed=0`, never change for a build and carry `Cache-Control: public, max-age=86400` and an `ETag` made from the feed version, the parameters and `t`: `"<feed_version>-<service_version>-<feed>-<profile>-<seed>-<format>-<t>"`, where `<feed>` is the last part of the path, `<profile>` the resolved profile in canonical form, `<seed>` the resolved seed and `<format>` `pb` or `json`. The service version is in it because a new build of the code with the same world can answer differently. VehiclePositions with the [non-revenue flag](#the-non-revenue-flag) adds `-non_revenue` after `<format>`: `"<feed_version>-<service_version>-vehicle-positions-<profile>-<seed>-<format>-non_revenue-<t>"`. No other `ETag` names the flag.
 - A response with an explicit profile (query or prefix) is cached by the rules above and nothing else: the prefix and the query parameter are part of the URL that caches key on.
 - A profiled response without an explicit profile could differ by the cookie, so it carries `Vary: Cookie`. When the cookie chose the profile, its `Cache-Control` is `private` in place of `public`, with the same `max-age`, so no shared cache keeps it. When no cookie was sent and the default profile answered, it stays `public`: a shared cache keys it on the absent cookie through `Vary`.
 - `/version` carries no `Cache-Control`, and carries `Vary: Cookie` when the URL names no profile.

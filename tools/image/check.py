@@ -64,6 +64,7 @@ def requests(manifest):
     for feed in FEEDS:
         out += [(f"/gtfs-rt/{feed}?at={AT}", PROTOBUF), (f"/gtfs-rt/{feed}?at={AT}&format=json", "application/json")]
     out.append((f"/gtfs-rt/vehicle-positions?at={AT}&from={now}&speed=10", PROTOBUF))
+    out.append((f"/gtfs-rt/vehicle-positions?at={AT}&non_revenue=1", PROTOBUF))   # the non-revenue flag
     for profile in ("baseline", "realistic"):
         p = f"/p/{profile}"
         out += [(f"{p}/", "text/html"), (p, "text/html"), (f"{p}/version", "application/json"),
