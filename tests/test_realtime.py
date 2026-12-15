@@ -626,6 +626,53 @@ def test_feeds_decode_with_another_library(model, tmp_path):
     assert len(tu["stopTimeUpdate"]) == len(first.stop_time_update)
 
 
+JS_GZIP = """
+const fs = require("fs");
+const zlib = require("zlib");
+const { transit_realtime } = require("gtfs-realtime-bindings");
+const out = {};
+for (const path of process.argv.slice(2)) {
+  const msg = transit_realtime.FeedMessage.decode(zlib.gunzipSync(fs.readFileSync(path)));
+  out[path] = transit_realtime.FeedMessage.toObject(msg, { longs: String, enums: String });
+}
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif("not config.getoption('--gtfs-rt-js')", reason="needs --gtfs-rt-js, node and npm")
+def test_compressed_feeds_decode_with_another_library(tmp_path):
+    """The feeds as the service sends them to a client that accepts gzip, read by Node's gunzip and the JavaScript
+    bindings, and by Python's gzip and bindings: the same entities as the uncompressed feed
+    (specs/api/endpoints.md#compression)."""
+    import gzip
+    from starlette.testclient import TestClient
+    from null_island import service
+    subprocess.run(["npm", "install", "--prefix", str(tmp_path), "--no-save", "--silent",
+                    f"gtfs-realtime-bindings@{JS_VERSION}"], check=True)
+    (tmp_path / "decode.js").write_text(JS_GZIP)
+    client = TestClient(service.create_app(REPO))
+    paths, plain = {}, {}
+    for name, query in (("vehicle-positions", ""), ("vehicle-positions", "&non_revenue=1"), ("trip-updates", ""),
+                        ("alerts", "&format=json")):
+        url = f"/gtfs-rt/{name}?at=2027-03-01T12:00:00Z{query}"
+        with client.stream("GET", url, headers={"Accept-Encoding": "gzip"}) as r:
+            assert r.headers["content-encoding"] == "gzip" and "Accept-Encoding" in r.headers["vary"], url
+            wire = b"".join(r.iter_raw())
+        plain[url] = client.get(url, headers={"Accept-Encoding": "identity"}).content
+        assert gzip.decompress(wire) == plain[url], url
+        if "format=json" in url:
+            continue
+        paths[url] = tmp_path / f"{len(paths)}.pb.gz"
+        paths[url].write_bytes(wire)
+    out = subprocess.run(["node", str(tmp_path / "decode.js"), *map(str, paths.values())], cwd=tmp_path,
+                         capture_output=True, text=True, check=True).stdout
+    decoded = json.loads(out)
+    for url, path in paths.items():
+        js, py = decoded[str(path)], decode(plain[url])
+        assert js["header"]["timestamp"] == str(py.header.timestamp), url
+        assert [e["id"] for e in js.get("entity", [])] == [e.id for e in py.entity] and py.entity, url
+
+
 @pytest.mark.skipif("not config.getoption('--gtfs-rt-js')", reason="needs --gtfs-rt-js, node and npm")
 def test_cancellations_decode_with_another_library(model, tmp_path):
     """The JavaScript bindings read a CANCELED trip and a SKIPPED stop as the Python bindings wrote them."""
