@@ -5,8 +5,9 @@ The graph of a mode is its lines' alignments, joined where two of them share a p
 lead, joined to the line it `joins` at the point of that line nearest the lead's end. A deadhead starts or ends at
 the lead's yard end, the end away from the line, and runs the shortest path by length to or from a terminal
 station of a line the yard serves. It passes stations without stopping. Its running time is each piece's length
-at its speed, the mode's `speed_kmh` on a line and 15 km/h on the lead, summed and rounded half up once to whole
-seconds. A pull-in runs the pull-out's path backwards in the same time.
+at its speed, the mode's `speed_kmh` on a line and 15 km/h on the lead, plus the yard's `reverse_s` wherever the
+path reverses (its heading turns by more than 135 degrees where two pieces meet), summed and rounded half up once
+to whole seconds. A pull-in runs the pull-out's path backwards in the same time.
 
 Paths are world data: the same under every profile and seed. Build once per world and keep the result.
 
@@ -24,6 +25,7 @@ from shapely.geometry import Point, Polygon
 M_PER_DEG = 111_320   # the distance rule (specs/world/format.md#the-distance-rule)
 YARD_KMH = 15         # depot track, the lead included
 JOIN_M = 1            # two alignments join where they come this near, and a lead ends this near its line
+REVERSE_DEG = 135     # a path whose heading turns by more than this where two pieces meet reverses there
 UNIT_MODE = {"train": "rail", "subway": "subway"}   # a yard site's `depot` tag -> the mode of its track
 
 
@@ -103,6 +105,7 @@ class Deadhead:
     station: str        # station/<id>, the terminal
     pieces: tuple       # Piece, in travel order
     at: tuple           # (station/<id>, pieces before it) for each station the path passes or ends at
+    reverse_s: int = 0  # the yard's change-of-ends time, taken at each reversal
 
     @property
     def stations(self):
@@ -118,10 +121,23 @@ class Deadhead:
         return math.fsum(p.length_m for p in self.pieces if p.track.startswith("track/"))
 
     @property
+    def reversals(self):
+        """The index of each piece at whose start the path reverses: its heading turns by more than REVERSE_DEG
+        degrees from the end of the piece before. The train stands there for reverse_s while the driver changes
+        ends."""
+        out = []
+        for k in range(1, len(self.pieces)):
+            a, b = _heading(self.pieces[k - 1].coords, True), _heading(self.pieces[k].coords, False)
+            if a is not None and b is not None and abs((b - a + 180) % 360 - 180) > REVERSE_DEG:
+                out.append(k)
+        return tuple(out)
+
+    @property
     def time_s(self):
-        """The planned running time in whole seconds, rounded half up once. An exact sum, so a pull-in, the same
-        pieces in the other order, takes the same time."""
-        return round_half_up(math.fsum(p.running_s for p in self.pieces))
+        """The planned running time in whole seconds, rounded half up once: the pieces at their speeds and the
+        change of ends at each reversal. An exact sum, so a pull-in, the same pieces in the other order, takes the
+        same time."""
+        return round_half_up(math.fsum([p.running_s for p in self.pieces] + [self.reverse_s] * len(self.reversals)))
 
     @property
     def coords(self):
@@ -135,13 +151,24 @@ class Deadhead:
                        for p in reversed(self.pieces))
         n = len(self.pieces)
         return Deadhead(self.depot, "pull-in" if self.kind == "pull-out" else "pull-out", self.station, pieces,
-                        tuple((sid, n - k) for sid, k in reversed(self.at)))
+                        tuple((sid, n - k) for sid, k in reversed(self.at)), self.reverse_s)
+
+
+def _heading(coords, end):
+    """Degrees clockwise from north of a piece at its end (end) or its start, or None for a piece of no length."""
+    pts = [_xy(c) for c in (reversed(coords) if end else coords)]
+    for q in pts[1:]:
+        if q != pts[0]:
+            a, b = (q, pts[0]) if end else (pts[0], q)
+            return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1])) % 360
+    return None
 
 
 @dataclass
 class Tracks:
     deadheads: dict     # (depot id, station id) -> the pull-out Deadhead
-    nets: dict = field(default=None, compare=False, repr=False)   # depot id -> (_Graph, {station: node}, {node: station})
+    nets: dict = field(default=None, compare=False, repr=False)   # depot id -> (_Graph, {station: node},
+                                                                  # {node: station}, reverse_s)
 
     def pull_out(self, depot, station):
         return self.deadheads[(depot, station)]
@@ -152,12 +179,12 @@ class Tracks:
         net = (self.nets or {}).get(depot)
         if net is None or a not in net[1] or b not in net[1]:
             return None
-        g, terms, names = net
+        g, terms, names, reverse_s = net
         got = g.shortest(terms[a]).get(terms[b])
         if got is None:
             return None
         passed = [(a, 0)] + [(names[n], k) for k, (_, n) in enumerate(got[2], 1) if n in names]
-        return Deadhead(depot, "reposition", b, tuple(p for p, _ in got[2]), tuple(passed))
+        return Deadhead(depot, "reposition", b, tuple(p for p, _ in got[2]), tuple(passed), reverse_s)
 
     def pull_in(self, depot, station):
         return self.deadheads[(depot, station)].reverse()
@@ -327,8 +354,8 @@ def _yard(w, wid, record, mode, modes, lines, stations, geo, leads):
             for k, (_, n) in enumerate(got[2], 1):
                 if n in names_at:
                     passed.append((names_at[n], k))
-            out[(wid, sid)] = Deadhead(wid, "pull-out", sid, pieces, tuple(passed))
-    return out, (g, {sid: g.node(n) for sid, n in terminals_at(terminals)}, names_at)
+            out[(wid, sid)] = Deadhead(wid, "pull-out", sid, pieces, tuple(passed), record.get("reverse_s", 0))
+    return out, (g, {sid: g.node(n) for sid, n in terminals_at(terminals)}, names_at, record.get("reverse_s", 0))
 
 
 def terminals_at(terminals):

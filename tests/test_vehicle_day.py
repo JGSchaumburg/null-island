@@ -90,7 +90,7 @@ def test_report_and_sign_off(model):
     assert d.spans[0].start == out.dep and d.spans[-1].end == back.arr
 
 
-KINDS = {"turnaround": 2077, "layover": 574, "depot": 150}   # a weekday: the spec counts them
+KINDS = {"turnaround": 2077, "layover": 578, "depot": 146}   # a weekday: the spec counts them
 
 
 def test_every_gap_follows_the_gap_rules(model):
@@ -205,9 +205,15 @@ def test_a_train_passes_stations_at_its_speeds(model):
     assert v.speed == pytest.approx(15 / 3.6, rel=1e-3)
     on_line = model.vehicle_at(b, MONDAY, out.arr - 10)
     assert on_line.speed == pytest.approx(50 / 3.6, rel=1e-2)
+    # It stands at the lead's join for 300 s while the driver changes ends, on its deadhead at speed 0.
+    (t0, t1, s0, s1), = [st for st in out.steps if st[2] == st[3]]
+    assert t1 - t0 == 300 and s0 == pytest.approx(lead.s1)
+    v = model.vehicle_at(b, MONDAY, int(t0) + 150)
+    assert (v.activity, v.speed, v.move.kind) == (realtime.DEADHEAD, 0.0, vehicle_day.PULL_OUT)
+    assert out.arr - out.dep == 688
     # It passes each station at the time its pieces give, without stopping.
     for sid, at, k in out.way.stations:
-        t = out.steps[k][0] if k < len(out.steps) else out.arr
+        t = next((t0 for t0, t1, s0, s1 in out.steps if s1 > s0 and s0 == pytest.approx(at)), out.arr)
         assert out.at(t)[0] == pytest.approx(at)
 
 
@@ -225,7 +231,7 @@ def test_the_slow_zone_slows_the_pull_out_by_its_draw(model):
     assert u == 0.8783167110682073 and running_time.seconds(u, 60, 120) == 113
     assert keyed_random.uniform(1, "r1-slow-zone", b.block_id, "20261214", "pull-out", trip,
                                 "station/transfer-hill") == 0.6328852198079564
-    assert (out.dep, out.planned_arr, out.arr, out.late) == (25112, 25500, 25613, 113)
+    assert (out.dep, out.planned_arr, out.arr, out.late) == (24812, 25500, 25613, 113)
     first = running(walk(model, b, SLOW_MONDAY, on))[0]
     assert first.late[0] == 0, "it lost less than pull_out_s"
     # It enters the feed when it reaches Headway Heights, not at 07:05:00.

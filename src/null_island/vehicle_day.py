@@ -58,8 +58,10 @@ class Way:
     shape: tuple          # (lon, lat) points, in travel order: what realtime.point_along reads
     shape_dist: tuple     # metres along them by the distance rule
     pieces: tuple         # Piece, in travel order
-    crossings: tuple      # (metres along, intersection id) of each crossing mid-path, a bus's only
+    crossings: tuple      # (metres along, what): a bus's crossings mid-path (an intersection id), and a train's
+                          # reversals ("reverse"), where it stands to change ends
     stations: tuple       # (station id, metres along, index of the first piece after it), a train's only
+    reverse_s: int = 0    # a train's change-of-ends time at each reversal: its yard's reverse_s
 
     @property
     def key(self):
@@ -212,7 +214,8 @@ class Plan:
             pieces.append(Piece(at * f, (at + p.length_m) * f, p.track, p.length_m, p.speed_kmh))
             at += p.length_m
         stations = tuple((sid, math.fsum(p.length_m for p in dh.pieces[:k]) * f, k) for sid, k in dh.at)
-        return Way(kind, depot.id, frm, to, depot.mode, coords, cum, tuple(pieces), (), stations)
+        reversals = tuple((pieces[k].s0, "reverse") for k in dh.reversals)
+        return Way(kind, depot.id, frm, to, depot.mode, coords, cum, tuple(pieces), reversals, stations, dh.reverse_s)
 
     def base(self, way, service, period):
         """The planned Base of a way in a service and a period. A bus's pieces run at the typical day's speed and
@@ -232,8 +235,8 @@ class Plan:
                 exact = _bus_total(piece_s, hold_s)
             else:
                 piece_s = [p.length / (p.speed_kmh / 3.6) for p in way.pieces]
-                hold_s = []
-                exact = math.fsum(piece_s)
+                hold_s = [float(way.reverse_s)] * len(way.crossings)
+                exact = math.fsum(piece_s + hold_s)
             got = self._base[key] = Base(tuple(piece_s), tuple(hold_s), exact, round_half_up(exact))
         return got
 
@@ -425,7 +428,7 @@ def move(plan, kind, way, x, block_id, date_ymd, date_iso, service, moment, plan
                 held, secs = _draw(seeds[wt.record], wt.record, (block_id, date_ymd, kind, trip_id, iid, passes[iid]),
                                    wt.frequency, wt.low, wt.high)
                 hold_s[i] = secs if held else hold_s[i]
-    exact = _bus_total(piece_s, hold_s) if way.mode == "bus" else math.fsum(piece_s)
+    exact = _bus_total(piece_s, hold_s) if way.mode == "bus" else math.fsum(piece_s + hold_s)
     actual = round_half_up(exact) + delayed
     times = [t + e for t, e in zip(piece_s, extra)]
     steps = _steps(way, times, hold_s, dep, actual - (exact + delayed))

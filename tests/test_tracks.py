@@ -12,7 +12,7 @@ YARDS = {"depot/bearing-yard": "track/bearing-yard-lead", "depot/antipode-yard":
 # The planned running times in whole seconds, as the spec gives them.
 SECONDS = {
     ("depot/bearing-yard", "station/origin-terminal"): 103,
-    ("depot/bearing-yard", "station/headway-heights"): 388,
+    ("depot/bearing-yard", "station/headway-heights"): 688,   # 388 s running and 300 s changing ends
     ("depot/bearing-yard", "station/epsilon-point"): 655,
     ("depot/antipode-yard", "station/easting"): 119,
     ("depot/antipode-yard", "station/westing"): 659,
@@ -57,7 +57,7 @@ def test_times_match_the_spec(t):
 def test_paths_match_the_spec_table(real, t, yard):
     names = {r["name"]: f"station/{r['id']}" for r in real.records("stations")}
     wid = f"depot/{yard.lower().replace(' ', '-')}"
-    rows = table_rows(deadheads_today(), yard)
+    rows = [r for r in table_rows(deadheads_today(), yard) if len(r) == 4]
     seen = set()
     longest = max(d.time_s for d in t.of(wid))
     for _, to, path, time in rows:
@@ -79,7 +79,8 @@ def test_time_is_the_line_at_the_mode_speed_and_the_lead_at_yard_speed(real, t):
     for (wid, _), d in t.deadheads.items():
         mode = "rail" if wid == "depot/bearing-yard" else "subway"
         line_m = d.length_m - d.lead_m
-        assert d.time_s == math.floor(line_m / (speeds[mode] / 3.6) + d.lead_m / (15 / 3.6) + 0.5)
+        turns = 300 * len(d.reversals)
+        assert d.time_s == math.floor(line_m / (speeds[mode] / 3.6) + d.lead_m / (15 / 3.6) + turns + 0.5)
         assert {p.speed_kmh for p in d.pieces if p.track.startswith("line/")} <= {speeds[mode]}
         assert {p.speed_kmh for p in d.pieces if p.track.startswith("track/")} == {15}
 
@@ -149,7 +150,7 @@ def test_a_pull_in_is_the_pull_out_backwards(t):
 
 
 def test_longest_is_each_yards_longest_deadhead(t):
-    assert t.longest("depot/bearing-yard") == (655, 655)
+    assert t.longest("depot/bearing-yard") == (688, 688)
     assert t.longest("depot/antipode-yard") == (749, 749)
     assert t.longest("depot/waypoint-garage") == (0, 0)
 
@@ -162,4 +163,45 @@ def test_the_same_on_every_build(real, t):
 
 def test_m23_counts_the_yards_deadheads(real):
     ctx = validate.Context(real)
-    assert validate._yard_deadheads(ctx) == {"depot/bearing-yard": (655, 655), "depot/antipode-yard": (749, 749)}
+    assert validate._yard_deadheads(ctx) == {"depot/bearing-yard": (688, 688), "depot/antipode-yard": (749, 749)}
+
+
+def test_only_the_path_to_headway_heights_reverses(t):
+    """Bearing Yard's lead faces Origin Terminal: a train for Headway Heights runs off it onto the line and reverses
+    at the join. The subway's turn at City Hall is 90 degrees, not a reversal (decision 6, 2026-12-15)."""
+    rev = {k: d.reversals for k, d in t.deadheads.items() if d.reversals}
+    assert rev == {("depot/bearing-yard", "station/headway-heights"): (1,)}
+    d = t.pull_out("depot/bearing-yard", "station/headway-heights")
+    a, b = tracks._heading(d.pieces[0].coords, True), tracks._heading(d.pieces[1].coords, False)
+    assert 170 < abs((b - a + 180) % 360 - 180) < 175
+    assert d.reverse_s == 300 and t.pull_in("depot/bearing-yard", "station/headway-heights").reversals == (len(d.pieces) - 1,)
+    for sid in ("station/northing", "station/southing"):
+        n = t.pull_out("depot/antipode-yard", sid)
+        k = next(i for i, p in enumerate(n.pieces) if p.track == "line/subway-v")
+        a, b = tracks._heading(n.pieces[k - 1].coords, True), tracks._heading(n.pieces[k].coords, False)
+        assert abs((b - a + 180) % 360 - 180) == pytest.approx(90, abs=1)
+    assert t.between("depot/bearing-yard", "station/origin-terminal", "station/headway-heights").reversals == ()
+
+
+def test_the_change_of_ends_is_the_yards_reverse_s(w):
+    w.edit_record("world/transit/depots/bearing-yard.toml", lambda r: r.update(reverse_s=0))
+    assert w.problems() == []
+    t0 = tracks.build(world.load(w.root))
+    assert t0.pull_out("depot/bearing-yard", "station/headway-heights").time_s == 388
+    assert t0.longest("depot/bearing-yard") == (655, 655)
+    w.edit_record("world/transit/depots/bearing-yard.toml", lambda r: r.pop("reverse_s"))
+    assert w.problems() == []
+    assert tracks.build(world.load(w.root)).pull_out("depot/bearing-yard", "station/headway-heights").time_s == 388
+
+
+def test_the_seconds_table_matches(real, t):
+    names = {r["name"]: f"station/{r['id']}" for r in real.records("stations")}
+    got = {}
+    for yard in ("Bearing Yard", "Antipode Yard"):
+        wid = f"depot/{yard.lower().replace(' ', '-')}"
+        for _, to, running, turns, time in [r for r in table_rows(deadheads_today(), yard) if len(r) == 5]:
+            d = t.pull_out(wid, names[to])
+            run = tracks.round_half_up(math.fsum(p.running_s for p in d.pieces))
+            got[(wid, names[to])] = (running, turns, time)
+            assert (running, turns, time) == (f"{run} s", str(len(d.reversals)), f"{d.time_s} s")
+    assert sorted(got) == sorted(SECONDS)

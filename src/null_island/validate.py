@@ -1323,6 +1323,8 @@ def m21_depots_serve_every_route(ctx):
         mode = _unit_mode(site)
         if mode is None:
             continue  # F5
+        if mode == "bus" and "reverse_s" in r:
+            yield path, "has reverse_s, but a bus does not change ends: only a rail or subway yard has it"
         for ident in r["serves"]:
             rid = _served(ctx, mode, ident)
             if rid is None:
