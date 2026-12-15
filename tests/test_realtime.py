@@ -23,7 +23,7 @@ from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
 from conftest import REPO
-from null_island import gtfs, profiles, realtime, schedule, world
+from null_island import gtfs, profiles, realtime, schedule, world, vehicle_day
 
 M = 111_320
 STOPPED_AT = rt.VehiclePosition.STOPPED_AT
@@ -359,17 +359,29 @@ def test_short_turnarounds_stay_in_the_feed(model):
             assert v.in_service and v.activity == realtime.TURNAROUND and v.trip.trip.trip_id == b.trips[k].trip_id and v.status == STOPPED_AT
 
 
-def test_long_gaps_park_the_vehicle(model):
+def test_long_gaps_lay_the_vehicle_over_or_send_it_to_the_depot(model):
     long = [(b, k, g) for b, k, g in gaps(model) if g > realtime.MAX_TURNAROUND]
     assert long
+    depot = 0
     for b, k, g in long:
         before, dep = b.trips[k - 1].arrival, b.trips[k].departure
-        assert model.vehicle_at(b, DATE, before).activity == realtime.PARKED or dep - before <= b.pull_out
-        parked = model.vehicle_at(b, DATE, dep - b.pull_out - 1)
-        assert (parked.activity, parked.in_service) == (realtime.PARKED, False) or g <= b.pull_out
-        assert parked.trip.trip.trip_id == b.trips[k].trip_id, "the model still knows where a parked vehicle is"
+        link = model.plan.link(b.trips[k - 1], b.trips[k])
+        v = model.vehicle_at(b, DATE, before)
+        if link.kind == vehicle_day.DEPOT:
+            depot += 1
+            assert v.activity == realtime.DEADHEAD and v.move.kind == vehicle_day.PULL_IN or dep - before <= b.pull_out
+            out = model.vehicle_at(b, DATE, dep - b.pull_out - 1)
+            assert (out.activity, out.in_service, out.move.kind) == (realtime.DEADHEAD, False, vehicle_day.PULL_OUT)
+            assert out.move.trip.trip.trip_id == b.trips[k].trip_id, "the model knows where a deadhead is going"
+        else:
+            assert link.kind == vehicle_day.LAYOVER
+            assert v.activity == realtime.LAID_OVER or dep - before <= b.pull_out
+            parked = model.vehicle_at(b, DATE, dep - b.pull_out - 1)
+            assert (parked.activity, parked.in_service) == (realtime.LAID_OVER, False) or g <= b.pull_out
+            assert parked.trip.trip.trip_id == b.trips[k].trip_id, "the model still knows where a laid-over vehicle is"
         v = model.vehicle_at(b, DATE, dep - b.pull_out)
-        assert v.activity == realtime.PULLING_OUT and v.trip.trip.trip_id == b.trips[k].trip_id and (v.status, v.stop, v.speed) == (STOPPED_AT, 0, 0.0)
+        assert v.activity == realtime.WAITING and v.trip.trip.trip_id == b.trips[k].trip_id and (v.status, v.stop, v.speed) == (STOPPED_AT, 0, 0.0)
+    assert depot
 
 
 def test_the_feed_filters_the_state(model):
@@ -377,7 +389,7 @@ def test_the_feed_filters_the_state(model):
     t = ts("2027-03-01T12:00:00")
     st = model.state(t)
     parked = [v for v in st.vehicles if not v.in_service]
-    assert parked and all(v.activity == realtime.PARKED for v in parked)
+    assert parked and all(v.activity in (realtime.LAID_OVER, realtime.IN_DEPOT, realtime.DEADHEAD) for v in parked)
     ids = {e.id for e in decode(realtime.feed(model, "vehicle-positions", t)).entity}
     assert ids == {v.block.block_id for v in st.vehicles if v.in_service}
     for p in st.trips:
@@ -390,11 +402,12 @@ def test_the_feed_filters_the_state(model):
 
 def test_not_in_service_before_the_first_trip_or_after_the_last(model):
     for b in model.blocks["weekday"]:
-        assert model.vehicle_at(b, DATE, b.start - 1).activity == realtime.OUT_OF_SERVICE
-        assert model.vehicle_at(b, DATE, b.start).activity == realtime.PULLING_OUT
+        v = model.vehicle_at(b, DATE, b.start - 1)
+        assert (v.activity, v.move.kind, v.in_service) == (realtime.DEADHEAD, vehicle_day.PULL_OUT, False)
+        assert model.vehicle_at(b, DATE, b.start).activity == realtime.WAITING
         assert model.vehicle_at(b, DATE, b.end - 1).activity == realtime.ON_TRIP
-        assert model.vehicle_at(b, DATE, b.end).activity == realtime.OUT_OF_SERVICE
-        assert not model.vehicle_at(b, DATE, b.end).in_service
+        v = model.vehicle_at(b, DATE, b.end)
+        assert (v.activity, v.in_service) == (realtime.DEADHEAD, False) and v.move.kind == vehicle_day.PULL_IN
 
 
 @pytest.mark.parametrize("route_id", ["route/bus-7", "line/subway-c", "line/rail-r2", "route/bus-1"])

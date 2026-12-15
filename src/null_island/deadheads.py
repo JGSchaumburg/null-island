@@ -239,6 +239,17 @@ class Deadheads:
         """The Deadhead from a stop back to a bus depot, by the gate whose path is shortest, or None."""
         return self._best("pull-in", depot, stop)
 
+    def reposition(self, a, b):
+        """The Deadhead from the stop a to the stop b, between two trips (plan vehicle-day), or None when no road
+        joins them. It has no depot and no gate."""
+        key = ("reposition", a, b)
+        if key not in self._cache:
+            pa, pb = self.place(a, self.stops[a]), self.place(b, self.stops[b])
+            got = self.between(pa, pb)
+            self._cache[key] = None if got is None else Deadhead("reposition", "", "", b, pa, pb, got[0],
+                                                                  _path(got[0]), got[1])
+        return self._cache[key]
+
     # -- running times
 
     def period_at(self, t):

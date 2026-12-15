@@ -121,6 +121,7 @@ class Schedule:
     platforms: list               # (station record, line record), sorted by stop_id
     bus_stops: list               # stops records, sorted by id
     disruptions: object = None    # disruptions.Disruptions: the records under world/disruptions/
+    world: object = field(default=None, compare=False, repr=False)   # the world it was built from
 
 
 def _metres(coords):
@@ -254,4 +255,5 @@ def build(w):
                          key=lambda p: f"station/{p[0]['id']}/{p[1]['id']}".encode()),
         bus_stops=sorted(bus_stops.values(), key=lambda r: r["id"].encode()),
         disruptions=disruptions.Disruptions.from_world(w, {r.route_id: r.patterns[0] for r in routes}),
+        world=w,
     )

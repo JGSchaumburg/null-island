@@ -17,7 +17,7 @@ Paths are world data: the same under every profile and seed. Build once per worl
 """
 import heapq
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from shapely.geometry import Point, Polygon
 
@@ -141,9 +141,23 @@ class Deadhead:
 @dataclass
 class Tracks:
     deadheads: dict     # (depot id, station id) -> the pull-out Deadhead
+    nets: dict = field(default=None, compare=False, repr=False)   # depot id -> (_Graph, {station: node}, {node: station})
 
     def pull_out(self, depot, station):
         return self.deadheads[(depot, station)]
+
+    def between(self, depot, a, b):
+        """A reposition: the shortest path over a yard's track graph from the terminal station a to the terminal
+        station b, by the rule of a yard's path, or None when no track joins them. kind is "reposition"."""
+        net = (self.nets or {}).get(depot)
+        if net is None or a not in net[1] or b not in net[1]:
+            return None
+        g, terms, names = net
+        got = g.shortest(terms[a]).get(terms[b])
+        if got is None:
+            return None
+        passed = [(a, 0)] + [(names[n], k) for k, (_, n) in enumerate(got[2], 1) if n in names]
+        return Deadhead(depot, "reposition", b, tuple(p for p, _ in got[2]), tuple(passed))
 
     def pull_in(self, depot, station):
         return self.deadheads[(depot, station)].reverse()
@@ -222,14 +236,15 @@ def build(w):
     geo = {f["id"]: f for f in w.alignments}
     sites = {f["id"]: f for f in w.map if f.get("id", "").startswith("depot/")}
     leads = [f for f in w.map if f.get("id", "").startswith("track/") and (f.get("properties") or {}).get("joins")]
-    out = {}
+    out, nets = {}, {}
     for r in sorted(w.records("depots"), key=lambda r: r["id"].encode()):
         wid = f"depot/{r['id']}"
         mode = UNIT_MODE.get(((sites.get(wid) or {}).get("properties") or {}).get("depot"))
         if mode is None:
             continue
-        out.update(_yard(w, wid, r, mode, modes, lines, stations, geo, leads))
-    return Tracks(out)
+        paths, nets[wid] = _yard(w, wid, r, mode, modes, lines, stations, geo, leads)
+        out.update(paths)
+    return Tracks(out, nets)
 
 
 def _yard(w, wid, record, mode, modes, lines, stations, geo, leads):
@@ -313,7 +328,12 @@ def _yard(w, wid, record, mode, modes, lines, stations, geo, leads):
                 if n in names_at:
                     passed.append((names_at[n], k))
             out[(wid, sid)] = Deadhead(wid, "pull-out", sid, pieces, tuple(passed))
-    return out
+    return out, (g, {sid: g.node(n) for sid, n in terminals_at(terminals)}, names_at)
+
+
+def terminals_at(terminals):
+    """(station id, graph node) of each terminal station, by id bytes."""
+    return [(sid, (lid, s)) for sid, (lid, s) in sorted(terminals.items(), key=lambda kv: kv[0].encode())]
 
 
 def _in_yard(w, wid, c):
