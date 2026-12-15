@@ -22,7 +22,7 @@ env:
   NODE_VERSION: "22"
   # The sha256 of baseline VehiclePositions at 2027-03-01T08:00:00Z (specs/behaviors/determinism.md#history-is-frozen;
   # the same digest as tests/test_frozen_history.py). The realtime and image jobs check it.
-  PINNED_BASELINE_DIGEST: e68e530c645a61bbcd098da0a38329edfcdb08dbc8318664f4a82cc88f4845f2
+  PINNED_BASELINE_DIGEST: 2e6f51ac96d549d340defbe45348246a18caf057b1ce4572ad06440f1b6ea5df
   IMAGE: ghcr.io/jarvusinnovations/null-island
 
 jobs:

@@ -748,7 +748,7 @@ def test_the_vehicle_at_the_temporary_stop_in_positions(model):
                     and r.arr[3] > 9 * 3600)
     t = realtime.day_midnight(WEDNESDAY) + r.arr[3]
     vp = decode(realtime.feed(model, "vehicle-positions", t, profiles.REALISTIC))
-    (v,) = [e.vehicle for e in vp.entity if e.id == block.block_id]
+    (v,) = [e.vehicle for e in vp.entity if e.id == model.unit(block, WEDNESDAY)[0]]
     assert v.trip.trip_id == r.x.trip.trip_id and not v.trip.HasField("modified_trip")
     assert v.current_status == IN_TRANSIT_TO
     assert (v.current_stop_sequence, v.stop_id) == (5, "stop/bus-0087")

@@ -18,12 +18,12 @@ The realtime service, the viewer, tests, and every consumer of the `/gtfs-rt/` e
 - `header.gtfs_realtime_version` is `2.0`, `header.incrementality` is `FULL_DATASET`, `header.timestamp` is `t`.
 - Every `timestamp` inside the feed is also `t`.
 - `t` is the effective time: the requested time rounded down to a whole multiple of the **update step**, 5 seconds. A feed therefore changes at most once per 5 simulated seconds, like a real feed that updates on a cadence.
-- Ids in the feed are the GTFS ids from [gtfs-schedule.md](gtfs-schedule.md). `start_date` is the service date, `YYYYMMDD`. `start_time` is the trip's first departure, `HH:MM:SS`.
+- Trip, route and stop ids in the feed are the GTFS ids from [gtfs-schedule.md](gtfs-schedule.md). A vehicle id is a unit of the fleet, which the schedule feed does not list ([vehicles in service](#vehicles-in-service)), and it is the same under every profile. `start_date` is the service date, `YYYYMMDD`. `start_time` is the trip's first departure, `HH:MM:SS`.
 - Entities are sorted by entity id, compared as UTF-8 bytes, whatever their kind.
 
 ### Vehicles in service
 
-Each block ([service.md](../world/service.md#vehicle-blocks)) is one vehicle. Its `vehicle.id` is the block id and its `vehicle.label` is `<ref> #<n>`, where `<ref>` is the line's or route's `ref` and `<n>` the block number, for example `7 #3`.
+Each block ([service.md](../world/service.md#vehicle-blocks)) is worked by one vehicle on each service date: the unit its depot's fleet assigns it that date ([fleet numbers](../behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds)). Its `vehicle.id` is the unit id, `<mode>/<number>`, and its `vehicle.label` is the fleet number, for example `bus/1042` and `1042`. The unit is the same under every profile and seed, and a block keeps it all day, through a visit to its depot. Before `fleet-numbers-in-realtime` the id was the block id and the label `<ref> #<n>`, such as `7 #3`.
 
 Times in a block count from midnight of its service date. At `t` the service checks every service date whose service runs that day by the calendar and whose blocks can still be on the road, so a trip after 24:00 is found on the previous date.
 
@@ -31,7 +31,7 @@ Only vehicles in service are in the feed. A vehicle not in service (parked befor
 
 This is an output rule. The state keeps what every block's vehicle is doing at every moment of its day (in its depot, on a deadhead, laid over, waiting, turning around, on a trip, or done: [the states](../behaviors/non-revenue.md#the-day-as-it-runs)), and only the GTFS Realtime feeds filter it, because the planned operational feeds ([future extensions](../principles.md#future-extensions)) report non-revenue time too.
 
-Built with `vehicle-day` ([depots and non-revenue movement](../behaviors/non-revenue.md#what-each-public-feed-shows)): the state holds each vehicle's day at its depot and its deadheads. The rule above does not change, and no byte of these feeds changes under `baseline`: a pull-out is planned to reach the first stop exactly `pull_out_s` before the first departure, when the rule already puts the vehicle there, and a pull-in starts at the last arrival, when the rule already takes it out. Under a profile whose factors make a pull-out late, the vehicle enters the feed when it reaches its first stop ([decision 4](../behaviors/non-revenue.md#decisions)). Built with `non-revenue-realtime`: the request flag `non_revenue=1` adds vehicles on deadheads and laid over at terminals to VehiclePositions, with `vehicle`, `position` and `timestamp` and no `trip`. Without the flag the feeds are exactly as this section says ([the non-revenue flag](../behaviors/non-revenue.md#the-non-revenue-flag)). Real fleet numbers will replace block ids as `vehicle.id` ([decision 5](../behaviors/non-revenue.md#decisions)), moving every realtime pin once in that plan.
+Built with `vehicle-day` ([depots and non-revenue movement](../behaviors/non-revenue.md#what-each-public-feed-shows)): the state holds each vehicle's day at its depot and its deadheads. The rule above does not change, and no byte of these feeds changes under `baseline`: a pull-out is planned to reach the first stop exactly `pull_out_s` before the first departure, when the rule already puts the vehicle there, and a pull-in starts at the last arrival, when the rule already takes it out. Under a profile whose factors make a pull-out late, the vehicle enters the feed when it reaches its first stop ([decision 4](../behaviors/non-revenue.md#decisions)). Built with `non-revenue-realtime`: the request flag `non_revenue=1` adds vehicles on deadheads and laid over at terminals to VehiclePositions, with `vehicle`, `position` and `timestamp` and no `trip`. Without the flag the feeds are exactly as this section says ([the non-revenue flag](../behaviors/non-revenue.md#the-non-revenue-flag)). Built with `fleet-numbers-in-realtime`: real fleet numbers replaced block ids as `vehicle.id` ([decision 5](../behaviors/non-revenue.md#decisions)), moving every realtime pin that names a vehicle once.
 
 At `t`, a vehicle's trip is the first trip of its block whose last arrival is after `t`. If there is none, the block is done and the vehicle is not in service. Otherwise it is in service exactly when one of these holds:
 
@@ -76,7 +76,7 @@ With the [non-revenue flag](../behaviors/non-revenue.md#the-non-revenue-flag), `
 One entity per trip that is in progress at `t` or whose first departure is after `t` and no more than 3,600 seconds after it. Since `max_turnaround_s` and every `pull_out_s` are shorter than that window, the trip of every vehicle in VehiclePositions has a TripUpdate. Entity id is `<trip_id>@<start_date>`. Each has:
 
 - `trip` as in VehiclePositions
-- `vehicle` with the block's `id` and `label` only when that vehicle is in VehiclePositions on this trip. A trip whose vehicle is not in service yet, or is still on an earlier trip, has no `vehicle`, as in real feeds.
+- `vehicle` with the `id` and `label` of the block's unit, the same as in VehiclePositions, only when that vehicle is in VehiclePositions on this trip. A trip whose vehicle is not in service yet, or is still on an earlier trip, has no `vehicle`, as in real feeds.
 - `timestamp` = `t`, `delay` = 0
 - one `stop_time_update` per stop not yet departed, in `stop_sequence` order, each with `stop_sequence`, `stop_id`, `arrival.time` and `departure.time` as scheduled absolute times, `arrival.delay` and `departure.delay` 0, `schedule_relationship=SCHEDULED`
 

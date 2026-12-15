@@ -23,6 +23,13 @@ Moved on purpose on 2026-12-13, under the world-building phase (specs/behaviors/
 every VehiclePositions and TripUpdates digest, frozen and forecast, when routes 9, 10 and 11 joined the downtown grid
 (specs/world/transit-network.md#downtown-bus-routes). Their vehicles and trips are in every moment pinned here. The
 entities of the routes that were there before did not change (tests/test_downtown_routes.py), and every Alerts digest held.
+
+Moved on purpose on 2026-12-15, under the world-building phase, by fleet-numbers-in-realtime: every VehiclePositions
+and TripUpdates digest, frozen and forecast, and every non-revenue digest, 46 in all, when vehicle.id became the unit
+that works the block and label its fleet number (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds).
+The owner: "yeah real fleet numbers, i don't care about changing pinned digests at this stage". Each old feed, with
+its block ids and labels replaced by units and fleet numbers and its entities sorted again by entity id, is byte for
+byte the new feed. Every Alerts digest held.
 """
 import calendar
 import datetime
@@ -36,75 +43,75 @@ from null_island import profiles, realtime, schedule, world
 # Pinned on -> {(profile, moment, feed): digest}. A moment's day is never after the day it was pinned.
 FROZEN = {
     "2026-12-12": {
-        ("baseline", "2026-12-01T08:00:00Z", "vehicle-positions"): "33bc44ef4c630b936529334dd53f05b434c9366cd80e0857926c5443310bae26",
-        ("baseline", "2026-12-01T08:00:00Z", "trip-updates"): "248f77c987c33554dd4281bd1d9eefea837034158d59bf3e8c256c0fe8e37c96",
-        ("baseline", "2026-12-12T23:30:00Z", "vehicle-positions"): "b3d57006f7a66d90db1678a1f37baa5e9186dfdef0774f989c7be183602f0de5",
-        ("baseline", "2026-12-12T23:30:00Z", "trip-updates"): "ca9eb0af14d5a307b62f48075d73c2a6417e3f94b63af07f09709886d0544814",
-        ("realistic", "2026-12-01T08:00:00Z", "vehicle-positions"): "33bc44ef4c630b936529334dd53f05b434c9366cd80e0857926c5443310bae26",
-        ("realistic", "2026-12-01T08:00:00Z", "trip-updates"): "248f77c987c33554dd4281bd1d9eefea837034158d59bf3e8c256c0fe8e37c96",
-        ("realistic", "2026-12-12T23:30:00Z", "vehicle-positions"): "b3d57006f7a66d90db1678a1f37baa5e9186dfdef0774f989c7be183602f0de5",
-        ("realistic", "2026-12-12T23:30:00Z", "trip-updates"): "ca9eb0af14d5a307b62f48075d73c2a6417e3f94b63af07f09709886d0544814",
+        ("baseline", "2026-12-01T08:00:00Z", "vehicle-positions"): "30b5d8baf69b214f189ba39afe5b89801d7267cc13b09a2ccfb1db53b33f8983",
+        ("baseline", "2026-12-01T08:00:00Z", "trip-updates"): "ba546f78aed93b561d282e441caf99a027a4e792fa52bfc05bc6e72b21dc7545",
+        ("baseline", "2026-12-12T23:30:00Z", "vehicle-positions"): "25ad120e0e42b36ee6a7fc9cd2c492c9b69549bb90c3bf094b29a5cfc4455b19",
+        ("baseline", "2026-12-12T23:30:00Z", "trip-updates"): "96ebc61dcebe8a105de2e5dfb698f6f684f40d3d2c1aba0d2fca0977579b4449",
+        ("realistic", "2026-12-01T08:00:00Z", "vehicle-positions"): "30b5d8baf69b214f189ba39afe5b89801d7267cc13b09a2ccfb1db53b33f8983",
+        ("realistic", "2026-12-01T08:00:00Z", "trip-updates"): "ba546f78aed93b561d282e441caf99a027a4e792fa52bfc05bc6e72b21dc7545",
+        ("realistic", "2026-12-12T23:30:00Z", "vehicle-positions"): "25ad120e0e42b36ee6a7fc9cd2c492c9b69549bb90c3bf094b29a5cfc4455b19",
+        ("realistic", "2026-12-12T23:30:00Z", "trip-updates"): "96ebc61dcebe8a105de2e5dfb698f6f684f40d3d2c1aba0d2fca0977579b4449",
     },
     # Pinned with the disruption framework: a weekday afternoon peak before any record starts, with Alerts.
     "2026-12-13": {
-        ("baseline", "2026-12-11T17:00:00Z", "vehicle-positions"): "47c8aecbcc935e41380a39fea90b89ba5d6909d62545bf50696418141e8d1a55",
-        ("baseline", "2026-12-11T17:00:00Z", "trip-updates"): "8ae2d04c023c54c203ea4d02dffdda14cff338538ca59190f068cfb0f32fc322",
+        ("baseline", "2026-12-11T17:00:00Z", "vehicle-positions"): "5f27e8fcb559a45d14589d9c220b59688e793eae6718883d944f6027f3bac939",
+        ("baseline", "2026-12-11T17:00:00Z", "trip-updates"): "1f637720012ea32a34ba1083c13804af7582c22c49ba319140d0c7d801d87917",
         ("baseline", "2026-12-11T17:00:00Z", "alerts"): "fa5a3aa011dee403fe6c09dfc29f788894f6b02432a66d09fa80c3da597e3c87",
-        ("realistic", "2026-12-11T17:00:00Z", "vehicle-positions"): "47c8aecbcc935e41380a39fea90b89ba5d6909d62545bf50696418141e8d1a55",
-        ("realistic", "2026-12-11T17:00:00Z", "trip-updates"): "8ae2d04c023c54c203ea4d02dffdda14cff338538ca59190f068cfb0f32fc322",
+        ("realistic", "2026-12-11T17:00:00Z", "vehicle-positions"): "5f27e8fcb559a45d14589d9c220b59688e793eae6718883d944f6027f3bac939",
+        ("realistic", "2026-12-11T17:00:00Z", "trip-updates"): "1f637720012ea32a34ba1083c13804af7582c22c49ba319140d0c7d801d87917",
         ("realistic", "2026-12-11T17:00:00Z", "alerts"): "fa5a3aa011dee403fe6c09dfc29f788894f6b02432a66d09fa80c3da597e3c87",
     },
 }
 
 # (profile, moment, feed): digest, for moments after the day they were pinned (2026-12-12 unless noted).
 FORECAST = {
-    ("baseline", "2026-12-13T08:00:00Z", "vehicle-positions"): "ed7e11d3e28e2574bf7c1daba79ece8508634bacce34b4a69e1af78b145a2058",
-    ("baseline", "2026-12-13T08:00:00Z", "trip-updates"): "e1c65d899187b0276af79edf6402e6c7c093230d086b6a4e4485324ab7dc36cf",
-    ("baseline", "2027-03-01T08:00:00Z", "vehicle-positions"): "e68e530c645a61bbcd098da0a38329edfcdb08dbc8318664f4a82cc88f4845f2",
-    ("baseline", "2027-03-01T08:00:00Z", "trip-updates"): "ced144cdef37697cf074ca7052c03f29ffd4b9bd097915d4c9566289dde6e8ac",
-    ("realistic", "2026-12-13T08:00:00Z", "vehicle-positions"): "4e1d0b15da40fdf178314616dd8dd42715cfb698cdc4e9af63332e03cdb1a168",
-    ("realistic", "2026-12-13T08:00:00Z", "trip-updates"): "56ec677384bdc731c88287cea1b8d7a4f1f3ced7871ee5d3e5d74949f71a58a6",
-    ("realistic", "2027-03-01T08:00:00Z", "vehicle-positions"): "c060582c4938fbaeb03385ad2d678c4dec3bdbad8cd38f06132b8ea6eae5ab17",
-    ("realistic", "2027-03-01T08:00:00Z", "trip-updates"): "1c81489572eb0e0d429c3329ca8acdd46d990a632b31482a73c9a76caf9e5c55",
+    ("baseline", "2026-12-13T08:00:00Z", "vehicle-positions"): "80d55ae902da3512cbb29f4eb493f56e1f693f354c9795eea057343a82dfc316",
+    ("baseline", "2026-12-13T08:00:00Z", "trip-updates"): "f12b1d37e8d28ed035b864912653b138e404ac4b248fe09047e24eea4beef469",
+    ("baseline", "2027-03-01T08:00:00Z", "vehicle-positions"): "2e6f51ac96d549d340defbe45348246a18caf057b1ce4572ad06440f1b6ea5df",
+    ("baseline", "2027-03-01T08:00:00Z", "trip-updates"): "e454b77f5c87899b00d5a3600af2ab1485f77ea6bb9d4f8debbcc3f703ee407e",
+    ("realistic", "2026-12-13T08:00:00Z", "vehicle-positions"): "525cb9290891ca637647f52d6503cef5f37a69ac8f3adb2a62aa29074b0d95fe",
+    ("realistic", "2026-12-13T08:00:00Z", "trip-updates"): "42c3253e500b50c1bb0ffb9bfd092428af3ec24586ce7bdeab008e3529b0c6c9",
+    ("realistic", "2027-03-01T08:00:00Z", "vehicle-positions"): "8ae6c2711e64badbfb1419dcb581e87083a2bf5e1116cb051de9076eb5d7c3fb",
+    ("realistic", "2027-03-01T08:00:00Z", "trip-updates"): "55285b1d19b80e146fcc1909d71ba2dca0b25e5d399376e2bd0ad20c3aa87347",
     # Pinned on 2026-12-13: the first weekday peaks of realistic's disruption records (the R1 slow zone and
     # its alert, and route 7's afternoon congestion), and the baseline at the same moments.
-    ("baseline", "2026-12-14T08:00:00Z", "vehicle-positions"): "ccd799dc4bc716956e40ca4b92fa970da658fd020122d833be3bfa8edab640ad",
-    ("baseline", "2026-12-14T08:00:00Z", "trip-updates"): "332516856efd97724f3273c2a11083460d28c2de33317cbd5f05af8331de35a7",
+    ("baseline", "2026-12-14T08:00:00Z", "vehicle-positions"): "32eca9d097a44559288bb44834d07b5511c10ba121e8708020c5700912f009d9",
+    ("baseline", "2026-12-14T08:00:00Z", "trip-updates"): "431886c7b243b75bcac0ecf8c8baa6a5a019a707e2f02640f0adba52d810b832",
     ("baseline", "2026-12-14T08:00:00Z", "alerts"): "c4003a62fa14ea2f94ce2f0e0c6ee67a488e941719a6dfb833f07a2cac3e1ef0",
-    ("baseline", "2026-12-14T17:00:00Z", "vehicle-positions"): "e146d5d29947a2d955bd57b1460b53862e020681f827b493a9a463c9f297c674",
-    ("baseline", "2026-12-14T17:00:00Z", "trip-updates"): "55d5bb3e36518370c7739b04893c3b44755901481c92df3be5bb9cbe1893e108",
+    ("baseline", "2026-12-14T17:00:00Z", "vehicle-positions"): "75aff83e2096131fb701d94f0129717e3406cf3944a97cd6b4a28d76afb1ccca",
+    ("baseline", "2026-12-14T17:00:00Z", "trip-updates"): "2d9219d2aeef46ee86389e7ec537ace800832875b0ee4eeaf39ba4dd3afdbf36",
     ("baseline", "2026-12-14T17:00:00Z", "alerts"): "bf39a41817e4a5a39ef0c7b947dd947aba696855aa95041929fadcb23797c07b",
-    ("realistic", "2026-12-14T08:00:00Z", "vehicle-positions"): "1b5fc19a9b7ed8388049ac379b9e0e211e5e3001695542ed07efa78b25c78eaa",
-    ("realistic", "2026-12-14T08:00:00Z", "trip-updates"): "cb56de2b3f85607fcf4faa3fc112296f5e22dfbacd207ff05e25ac9212dd8058",
+    ("realistic", "2026-12-14T08:00:00Z", "vehicle-positions"): "6dbe5f79de76247c33100f218ef1993498d87e2d5cf9fafccb1324cd232cc15e",
+    ("realistic", "2026-12-14T08:00:00Z", "trip-updates"): "09398b8e072ff90ec6587bf2f29fb77987818326072cd574ad81a63a3d618d53",
     ("realistic", "2026-12-14T08:00:00Z", "alerts"): "3844c5956ec6ab7ceaea7abefd9c68045580960037b9dccb980b4402429bbf7a",
-    ("realistic", "2026-12-14T17:00:00Z", "vehicle-positions"): "c19f44432261793e178c7237a119df5667f6726d6f3e0916ab5b4f7604caa170",
-    ("realistic", "2026-12-14T17:00:00Z", "trip-updates"): "4d4276481ae2535fec877c331c5b32dd8f5f92ca35e7945970ded05caa008df4",
+    ("realistic", "2026-12-14T17:00:00Z", "vehicle-positions"): "6eb2422df2ac1c9713646cd75b4c5758487f6e7764c2077cc745a4db8123f981",
+    ("realistic", "2026-12-14T17:00:00Z", "trip-updates"): "07ae782959f41dc903fb2a86a95fd187789fad9e40e54f0b77dee671e983e5b3",
     ("realistic", "2026-12-14T17:00:00Z", "alerts"): "5700a455649f6f048c25d147cb8dcb969e0112bcf67b759b7a6272fd3e36c6c2",
     # Pinned on 2026-12-13: the first weekday midday of realistic's cancellations, with route 3 trips
     # CANCELED and Bridgehead SKIPPED on the R2 and their two alerts, and the baseline at the same moment.
-    ("baseline", "2026-12-15T12:20:00Z", "vehicle-positions"): "a07ed506df299272619a993763566166b78120f0ae0d485aefb969a424a4f71b",
-    ("baseline", "2026-12-15T12:20:00Z", "trip-updates"): "dbb12ffa4a2b8247072064c66fd864c6f3c02db335044269789259ced92d5851",
+    ("baseline", "2026-12-15T12:20:00Z", "vehicle-positions"): "f2d2b3bedb7cab237e07992a4761758306544e2a568e25212cf7fddeb5e3a89a",
+    ("baseline", "2026-12-15T12:20:00Z", "trip-updates"): "9b1bc50a2d392977f53686eabccc7f72b7cf305f0fb59aec169930109607bb24",
     ("baseline", "2026-12-15T12:20:00Z", "alerts"): "aef1a7d44203a6063c9e3a380908b22e5e735b13d91ee66d72dac718b55742be",
-    ("realistic", "2026-12-15T12:20:00Z", "vehicle-positions"): "de35c1a2f4bb3807b747a65eb02b72ae5103f0cd27130388612aff3d42c58127",
-    ("realistic", "2026-12-15T12:20:00Z", "trip-updates"): "08e3886639aa5686eb12e2a76e5d446ce8a55b6780af96f3d36d54c52e84480c",
+    ("realistic", "2026-12-15T12:20:00Z", "vehicle-positions"): "d31633fdf416d3d151bfc47ff597847bf7ba8b8f1ebe794d3ea8928d4c8c6ceb",
+    ("realistic", "2026-12-15T12:20:00Z", "trip-updates"): "7a6085f7a3798c9351652298c5a1918713b8a15bafb0359d90e1422ed2a5d0ee",
     ("realistic", "2026-12-15T12:20:00Z", "alerts"): "42f6cd59a629642fe307bca381516f5e87ee8d246bdd0e6423143c6b76932159",
     # Pinned on 2026-12-13: a weekday morning inside realistic's route 7 detour, with a bus on East 6th Avenue,
     # the TripModifications and Shape entities and both updates of each detoured trip, and its DETOUR alert,
     # and the baseline at the same moment.
-    ("baseline", "2026-12-17T10:05:00Z", "vehicle-positions"): "e02199eae5488ec17b0c4c271a4242f2d102e4938951a8dcc007fd45369710da",
-    ("baseline", "2026-12-17T10:05:00Z", "trip-updates"): "c1b80e2f62f3d2afcc8d6aa9d4fcb2f9a150cc0f798ebd0fc8585e6e74310eb8",
+    ("baseline", "2026-12-17T10:05:00Z", "vehicle-positions"): "303c208885ce331eaf1d5fb380774565be160b576b44e0b37fdf30027ff6df3b",
+    ("baseline", "2026-12-17T10:05:00Z", "trip-updates"): "0d320d317097c24faeaf9f9d8dbdb7e793312db3fe1989e1f58003cc9e94d892",
     ("baseline", "2026-12-17T10:05:00Z", "alerts"): "95f9a298ed8294ef9a69db94b0ad8e341c3439a91a0f21094ef11f070d1ba95f",
-    ("realistic", "2026-12-17T10:05:00Z", "vehicle-positions"): "bbb8e3bbe7b20b7945a6dd34f10d1d20f39beb7cdd239242d323cd35488229da",
-    ("realistic", "2026-12-17T10:05:00Z", "trip-updates"): "17e79a6c755dea082c2226800cb2525ec93e15eaa0ce20ee64008c42ce24705a",
+    ("realistic", "2026-12-17T10:05:00Z", "vehicle-positions"): "24c7ecaf9da8f8e0492f3ccec9b5fb02321da18c766c1d4e5e12642404018746",
+    ("realistic", "2026-12-17T10:05:00Z", "trip-updates"): "701d7d5773715185250bc610b72998d1b5e5f3524fa36a042e7bd5d333bccfcf",
     ("realistic", "2026-12-17T10:05:00Z", "alerts"): "a1edb4638ea1cb335d74318626ba8c29f662ce24adb7b18e543da8582c554b49",
     # Pinned on 2026-12-13: a weekday morning inside realistic's route 7 West 4th Avenue detour, with the Stop
     # entity of its temporary stop at West 5th Avenue and Equator Street, the TripModifications and Shape
     # entities, predictions at the temporary stop, and its DETOUR alert, and the baseline at the same moment.
-    ("baseline", "2027-01-06T10:05:00Z", "vehicle-positions"): "1be21ba9825adbaac3d4bb1ec6e1f70cf8d73d0893f0bdea8cee4630ab9c05c6",
-    ("baseline", "2027-01-06T10:05:00Z", "trip-updates"): "56a5ffa03e71a2e3b26c27208647c8815d8f179ad40605766de7a2497aad9f2d",
+    ("baseline", "2027-01-06T10:05:00Z", "vehicle-positions"): "adf7c5cbdcb119320cbda551935f8cffee83c00c0c09f19a659c7f975d6da302",
+    ("baseline", "2027-01-06T10:05:00Z", "trip-updates"): "d0255710fb26fbb73d6a185af2a551c6c9d3c38703063b1e03b71d7d6a1ae799",
     ("baseline", "2027-01-06T10:05:00Z", "alerts"): "262e154fe392eab39708463b2f46b990e86a79656cb44393c388f3484b535055",
-    ("realistic", "2027-01-06T10:05:00Z", "vehicle-positions"): "1086534d930c19d11724c5c020b3789a88b102d924c75fc00b211fd4a60ae806",
-    ("realistic", "2027-01-06T10:05:00Z", "trip-updates"): "9d42d09a92870ef500db7eff28b2f0bd04ad044437ac962332ebdf232bb84d2b",
+    ("realistic", "2027-01-06T10:05:00Z", "vehicle-positions"): "1756d76b65c83af98f1579cebbd960a9c4029c610750c28b55fa745152beaa87",
+    ("realistic", "2027-01-06T10:05:00Z", "trip-updates"): "6254361eea24f1bddcf64964201735cad819ae6488e539f2fe8ddd2ff4bd9233",
     ("realistic", "2027-01-06T10:05:00Z", "alerts"): "9bea12718f103bfe9d47c827a828b390a6ea58dd2f36fc8571b8f0ed9c6baf82",
 }
 
@@ -115,12 +122,12 @@ PINS = {key: digest for pins in FROZEN.values() for key, digest in pins.items()}
 # the first trip, when only pull-outs are out, a midday with layovers, and 23:30 with pull-ins. The flag moves
 # no pin above: without it the feeds are byte for byte what they were.
 NON_REVENUE = {
-    ("baseline", "2027-03-01T04:50:00Z"): "e099b90d2a5f866f8410c2c1031212ae3cfd6af87539e6f13775e89c78a59441",
-    ("baseline", "2027-03-01T12:00:00Z"): "9e6f8b2c51723e21061e9d427f92c227b2c8f64b26160d5fa0d9db69e802e081",
-    ("baseline", "2027-03-01T23:30:00Z"): "711c2db794530e65a2ee4009ecf199795100047324227057579f60847b04bd45",
-    ("realistic", "2027-03-01T04:50:00Z"): "e099b90d2a5f866f8410c2c1031212ae3cfd6af87539e6f13775e89c78a59441",
-    ("realistic", "2027-03-01T12:00:00Z"): "947b137a48134b163d3854e35d57788d32706d0cb19d5be668c4ebd6d5989399",
-    ("realistic", "2027-03-01T23:30:00Z"): "1bf449177b4b12299fba7f2c944e12f0ccce71f1b72ab21a7bb99cbc01d9dbd9",
+    ("baseline", "2027-03-01T04:50:00Z"): "69067b09abaa58ee1245d29d137319d9b8c3d1045f289d206f6b3a9defa4fd60",
+    ("baseline", "2027-03-01T12:00:00Z"): "26aed668ff30513f0366583ead455f612d79e7ab834b0a14e0cb1d1cdb5d8b86",
+    ("baseline", "2027-03-01T23:30:00Z"): "b13e731bdf98c72308a25602c2ced1b97473628629f546d6cce6b0a750637501",
+    ("realistic", "2027-03-01T04:50:00Z"): "69067b09abaa58ee1245d29d137319d9b8c3d1045f289d206f6b3a9defa4fd60",
+    ("realistic", "2027-03-01T12:00:00Z"): "1c4529e04041c59006760917eaf180bd6b89fa81661fe36eb363fb0630a12a67",
+    ("realistic", "2027-03-01T23:30:00Z"): "519e175b1d3c9e4e38aaed612d23bbd1497bf8c55b1ff890a86d98eef977245e",
 }
 
 

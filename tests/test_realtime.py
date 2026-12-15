@@ -23,7 +23,7 @@ from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
 from conftest import REPO
-from null_island import gtfs, profiles, realtime, schedule, world, vehicle_day
+from null_island import fleet, gtfs, profiles, realtime, schedule, world, vehicle_day
 
 M = 111_320
 STOPPED_AT = rt.VehiclePosition.STOPPED_AT
@@ -88,8 +88,12 @@ def feed():
         blocks[r["block_id"]].append(tid)
     for b in blocks.values():
         b.sort(key=lambda tid: st[tid][0]["departure_time"])
+    depots = {}
+    for r in world.load(REPO).records("depots"):
+        for s in r["serves"]:
+            depots[f"route/{s}" if f"route/{s}" in routes else f"line/{s}"] = r
     return {"trips": trips, "stop_times": st, "shapes": shape_pts, "routes": routes, "stops": stops,
-            "calendar": cal, "modes": modes, "blocks": blocks}
+            "calendar": cal, "modes": modes, "blocks": blocks, "depots": depots}
 
 
 # -- independent expectations from the CSV
@@ -106,6 +110,23 @@ def times(feed, tid):
     rows = feed["stop_times"][tid]
     return ([schedule.secs(r["arrival_time"]) for r in rows], [schedule.secs(r["departure_time"]) for r in rows],
             [float(r["shape_dist_traveled"]) for r in rows])
+
+
+def unit(feed, block_id, date):
+    """The unit that works a block on a service date, from the published schedule and the depots records by the
+    rule of specs/behaviors/non-revenue.md#the-fleet: the depot's blocks of the day in order of first departure
+    and block id, taking its units in the order of their keyed hash. Returns (unit id, fleet number)."""
+    route_id = feed["trips"][feed["blocks"][block_id][0]]["route_id"]
+    rec = feed["depots"][route_id]
+    mine = [b for b, tids in feed["blocks"].items() if feed["depots"][feed["trips"][tids[0]]["route_id"]] is rec]
+    service = lambda b: feed["trips"][feed["blocks"][b][0]]["service_id"]
+    peak = max(sum(1 for b in mine if service(b) == sid) for sid in {service(b) for b in mine})
+    mode = {"3": "bus", "2": "rail", "1": "subway"}[feed["routes"][route_id]["route_type"]]
+    units = [f"{mode}/{n}" for n in range(rec["first_unit"], rec["first_unit"] + peak + -(-peak // 5))]
+    first = lambda b: schedule.secs(feed["stop_times"][feed["blocks"][b][0]][0]["departure_time"])
+    today = sorted((b for b in mine if runs_on(feed, service(b), date)), key=lambda b: (first(b), b.encode()))
+    got = dict(zip(today, fleet.order(f"depot/{rec['id']}", date.strftime("%Y%m%d"), units)))[block_id]
+    return got, got.split("/")[1]
 
 
 def expected(feed, t):
@@ -184,9 +205,12 @@ def test_vehicle_positions_follow_the_schedule(model, feed, iso):
     t = ts(iso)
     msg = decode(realtime.feed(model, "vehicle-positions", t))
     want, _ = expected(feed, t)
+    units = {unit(feed, b, w[1])[0]: b for b, w in want.items()}
+    assert len(units) == len(want), "one unit per vehicle"
+    assert [e.id for e in msg.entity] == sorted(units, key=str.encode), "sorted by entity id, the unit id"
     got = {e.id: e.vehicle for e in msg.entity}
-    assert set(got) == set(want), "vehicles in service"
-    for block_id, vp in got.items():
+    for unit_id, vp in got.items():
+        block_id = units[unit_id]
         tid, date, status, i, dist, speed = want[block_id]
         trip = feed["trips"][tid]
         rows = feed["stop_times"][tid]
@@ -196,9 +220,8 @@ def test_vehicle_positions_follow_the_schedule(model, feed, iso):
         assert vp.trip.start_date == date.strftime("%Y%m%d")
         assert vp.trip.start_time == rows[0]["departure_time"]
         assert vp.trip.schedule_relationship == rt.TripDescriptor.SCHEDULED
-        assert vp.vehicle.id == trip["block_id"] == block_id
-        ref = feed["routes"][trip["route_id"]]["route_short_name"]
-        assert vp.vehicle.label == f"{ref} #{block_id.rsplit('/', 1)[1]}"
+        assert trip["block_id"] == block_id
+        assert (vp.vehicle.id, vp.vehicle.label) == unit(feed, block_id, date) == (unit_id, unit_id.split("/")[1])
         assert vp.current_status == status
         assert vp.current_stop_sequence == i + 1 == int(rows[i]["stop_sequence"])
         assert vp.stop_id == rows[i]["stop_id"] and vp.stop_id in feed["stops"]
@@ -215,7 +238,7 @@ def test_trip_updates_follow_the_schedule(model, feed, iso):
     t = ts(iso)
     msg = decode(realtime.feed(model, "trip-updates", t))
     vehicles, want = expected(feed, t)
-    on = {(tid, d.strftime("%Y%m%d")): block for block, (tid, d, *_) in vehicles.items()}
+    on = {(tid, d.strftime("%Y%m%d")): (block, d) for block, (tid, d, *_) in vehicles.items()}
     got = {e.id: e.trip_update for e in msg.entity}
     assert set(got) == {f"{tid}@{d.strftime('%Y%m%d')}" for tid, d in want}
     for eid, tu in got.items():
@@ -227,7 +250,9 @@ def test_trip_updates_follow_the_schedule(model, feed, iso):
         assert (tu.trip.trip_id, tu.trip.route_id, tu.trip.start_date, tu.trip.start_time) == (
             tid, trip["route_id"], ymd, rows[0]["departure_time"])
         if (tid, ymd) in on:
-            assert tu.vehicle.id == trip["block_id"] == on[(tid, ymd)]
+            block, d = on[(tid, ymd)]
+            assert trip["block_id"] == block
+            assert (tu.vehicle.id, tu.vehicle.label) == unit(feed, block, d)
         else:
             assert not tu.HasField("vehicle"), "a trip whose vehicle is not on it has no vehicle descriptor"
         assert tu.timestamp == t and tu.delay == 0 and tu.HasField("delay")
@@ -391,7 +416,7 @@ def test_the_feed_filters_the_state(model):
     parked = [v for v in st.vehicles if not v.in_service]
     assert parked and all(v.activity in (realtime.LAID_OVER, realtime.IN_DEPOT, realtime.DEADHEAD) for v in parked)
     ids = {e.id for e in decode(realtime.feed(model, "vehicle-positions", t)).entity}
-    assert ids == {v.block.block_id for v in st.vehicles if v.in_service}
+    assert ids == {model.unit(v.block, v.date)[0] for v in st.vehicles if v.in_service}
     for p in st.trips:
         if p.vehicle is not None and not p.vehicle.in_service:
             entity = next(e for e in decode(realtime.feed(model, "trip-updates", t)).entity
@@ -518,8 +543,9 @@ def test_two_processes_give_the_same_bytes(model):
 
 
 def test_past_present_and_future_work_alike(model):
-    """The same weekday and time in 2026, now and 2098 give the same vehicles in the same places; only the
-    dates and timestamps differ. Nothing is replayed to get there."""
+    """The same weekday and time in 2026, now and 2098 give the same trips in the same places; only the dates,
+    the timestamps and the units that work the blocks differ, since the fleet's assignment is drawn for each
+    date. Nothing is replayed to get there."""
     now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
     today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
     monday = today - datetime.timedelta(days=today.weekday())
@@ -530,8 +556,8 @@ def test_past_present_and_future_work_alike(model):
         t = calendar.timegm(d.timetuple()) + 8 * 3600
         fresh = realtime.Model(schedule.build(world.load(REPO))) if d is days[0] else model
         msg = decode(realtime.feed(fresh, "vehicle-positions", t))
-        seen.append([(e.id, e.vehicle.trip.trip_id, e.vehicle.position.latitude, e.vehicle.position.longitude,
-                      e.vehicle.current_status, e.vehicle.stop_id) for e in msg.entity])
+        seen.append(sorted((e.vehicle.trip.trip_id, e.vehicle.position.latitude, e.vehicle.position.longitude,
+                            e.vehicle.current_status, e.vehicle.stop_id) for e in msg.entity))
         assert msg.header.timestamp == t
         assert {e.vehicle.trip.start_date for e in msg.entity} == {d.strftime("%Y%m%d")}
     assert seen[0] and seen[0] == seen[1] == seen[2]

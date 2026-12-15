@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from google.protobuf import json_format
 from google.transit import gtfs_realtime_pb2 as rt
 
-from . import detours, profiles, schedule, vehicle_day
+from . import detours, fleet, profiles, schedule, vehicle_day
 
 STEP = 5                  # the update step, in seconds (specs/feeds/gtfs-realtime.md#common-to-all-three-feeds)
 WINDOW = 3600             # TripUpdates reports trips that start no more than this many seconds after t
@@ -70,7 +70,7 @@ def day_midnight(ordinal):
 class Block:
     """One vehicle: a block's trips on one service, in order of first departure."""
     block_id: str
-    label: str
+    label: str            # `<ref> #<n>`, the block's name. The feeds label a vehicle by its unit.
     trips: tuple          # schedule.Trip
     deps: tuple           # first departure of each trip
     start: int            # first departure minus the mode's pull_out_s, seconds after service midnight
@@ -421,6 +421,7 @@ class Model:
         self.back = hi // DAY
         self.ahead = -(lo // DAY) if lo < 0 else 0
         self._plan = None
+        self._units = {}          # service date ordinal -> {block id: unit id}, a few dates at a time
 
     @property
     def plan(self):
@@ -432,6 +433,18 @@ class Model:
                                                  for bs in self.blocks.values() for b in bs])
             self._plan = plan
         return self._plan
+
+    def unit(self, block, date):
+        """The unit that works a block on a service date (proleptic ordinal), and its fleet number:
+        ("bus/1042", "1042") (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds)."""
+        units = self._units.get(date)
+        if units is None:
+            units = self.plan.fleet.assign(datetime.date.fromordinal(date))
+            if len(self._units) >= 16:
+                self._units.clear()
+            self._units[date] = units
+        u = units[block.block_id]
+        return u, fleet.label(u)
 
     # -- the calendar
 
@@ -933,16 +946,16 @@ def _trip(desc, x, date):
     desc.schedule_relationship = rt.TripDescriptor.SCHEDULED
 
 
-def _vehicle_desc(desc, block):
-    desc.id = block.block_id
-    desc.label = block.label
+def _vehicle_desc(desc, unit):
+    """The vehicle descriptor: the unit id and its fleet number."""
+    desc.id, desc.label = unit
 
 
-def _non_revenue(e, v, t):
+def _non_revenue(e, v, unit, t):
     """A vehicle out of its depot and not in service, as the non-revenue flag adds it: vehicle, position and
     timestamp, and no trip (specs/behaviors/non-revenue.md#the-non-revenue-flag)."""
     vp = e.vehicle
-    _vehicle_desc(vp.vehicle, v.block)
+    _vehicle_desc(vp.vehicle, unit)
     vp.position.latitude = v.lat
     vp.position.longitude = v.lon
     vp.position.bearing = v.bearing
@@ -954,18 +967,17 @@ def vehicle_positions(model, st, non_revenue=False):
     """VehiclePositions: the vehicles in service, and with non_revenue those deadheading or laid over too."""
     msg = rt.FeedMessage()
     _header(msg, st.t)
-    for v in st.vehicles:
-        if not v.in_service:
-            if non_revenue and v.activity in NON_REVENUE:
-                e = msg.entity.add()
-                e.id = v.block.block_id
-                _non_revenue(e, v, st.t)
-            continue                     # the public feed is service only; the state keeps the rest
+    shown = [v for v in st.vehicles if v.in_service or (non_revenue and v.activity in NON_REVENUE)]
+    # The entity id is the vehicle id, the unit's, and entities are sorted by it as bytes.
+    for unit, v in sorted(((model.unit(v.block, v.date), v) for v in shown), key=lambda uv: uv[0][0].encode()):
         e = msg.entity.add()
-        e.id = v.block.block_id
+        e.id = unit[0]
+        if not v.in_service:
+            _non_revenue(e, v, unit, st.t)
+            continue                     # the public feed is service only; the state keeps the rest
         vp = e.vehicle
         _trip(vp.trip, v.trip, v.date)
-        _vehicle_desc(vp.vehicle, v.block)
+        _vehicle_desc(vp.vehicle, unit)
         vp.position.latitude = v.lat
         vp.position.longitude = v.lon
         vp.position.bearing = v.bearing
@@ -998,7 +1010,7 @@ def _stop_update(tu, seq, stop_id, p, i, arr, dep, midnight):
     u.schedule_relationship = rt.TripUpdate.StopTimeUpdate.SCHEDULED
 
 
-def _trip_update(tu, p, t):
+def _trip_update(tu, p, t, model):
     """The TripUpdate of a trip as scheduled; for a detoured trip, the fallback on its own trip id, with the
     stops it does not serve SKIPPED until it leaves its shape (specs/behaviors/disruption.md#detours)."""
     x = p.trip
@@ -1008,7 +1020,7 @@ def _trip_update(tu, p, t):
         tu.timestamp = t
         return                           # no vehicle, no delay and no stop time updates
     if p.vehicle is not None and p.vehicle.in_service:
-        _vehicle_desc(tu.vehicle, x.block)
+        _vehicle_desc(tu.vehicle, model.unit(x.block, p.date))
     tu.timestamp = t
     midnight = day_midnight(p.date)
     if x.mod is None:
@@ -1033,7 +1045,7 @@ def _trip_update(tu, p, t):
             _stop_update(tu, i + 1, stop_id, p, k, base.arr[i], base.dep[i], midnight)
 
 
-def _modified_update(tu, p, t):
+def _modified_update(tu, p, t, model):
     """The modified trip's TripUpdate: selected by modified_trip, numbered 1 to m over the modified trip."""
     x = p.trip
     sel = tu.trip.modified_trip
@@ -1042,7 +1054,7 @@ def _modified_update(tu, p, t):
     sel.start_date = start_date(p.date)
     tu.trip.schedule_relationship = rt.TripDescriptor.SCHEDULED
     if p.vehicle is not None and p.vehicle.in_service:
-        _vehicle_desc(tu.vehicle, x.block)
+        _vehicle_desc(tu.vehicle, model.unit(x.block, p.date))
     tu.timestamp = t
     tu.delay = p.delay
     midnight = day_midnight(p.date)
@@ -1100,9 +1112,9 @@ def trip_updates(model, st):
         e = msg.entity.add()
         e.id = eid
         if kind == "tu":
-            _trip_update(e.trip_update, item, st.t)
+            _trip_update(e.trip_update, item, st.t, model)
         elif kind == "modified":
-            _modified_update(e.trip_update, item, st.t)
+            _modified_update(e.trip_update, item, st.t, model)
         elif kind == "tm":
             _trip_modifications(e.trip_modifications, item)
         elif kind == "stop":

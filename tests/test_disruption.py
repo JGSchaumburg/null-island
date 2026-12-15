@@ -316,7 +316,7 @@ def test_trip_updates_and_vehicles_agree_on_the_actual_timeline(model):
             if v.current_status == IN_TRANSIT_TO and v.trip.route_id in ("line/rail-r1", "route/bus-7"):
                 # The predicted arrival at the next stop is the actual one, and the vehicle covers the rest of
                 # the segment in exactly the time left.
-                block = next(b for b in model.blocks["weekday"] if b.block_id == v.vehicle.id)
+                block = model.trip_times[v.trip.trip_id].block
                 p = model.perturbation(profiles.REALISTIC, 0)
                 run = next(r for r in model.runs(block, MONDAY, (p, p.active(MONDAY)))
                            if r.x.trip.trip_id == v.trip.trip_id)

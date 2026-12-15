@@ -92,9 +92,23 @@ class Depot:
         return [f"{self.mode}/{n}" for n in self.numbers]
 
     def assign(self, service_date, service_id):
-        """block id -> unit id for this depot's blocks of a service on a date."""
+        """block id -> unit id for this depot's blocks of a service on a date. Raises TooFewUnits when the blocks
+        outnumber the units, rather than leave a block without one."""
         blocks = self.blocks.get(service_id, [])
-        return {b.block_id: u for b, u in zip(blocks, order(self.id, _ymd(service_date), self.units))}
+        units = self.units
+        if len(blocks) > len(units):
+            raise TooFewUnits(f"{self.id} has {len(blocks)} blocks of {service_id} on {_ymd(service_date)} "
+                              f"and {len(units)} units")
+        return {b.block_id: u for b, u in zip(blocks, order(self.id, _ymd(service_date), units))}
+
+
+class TooFewUnits(ValueError):
+    """A depot's blocks on a date outnumber its units (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds)."""
+
+
+def label(unit_id):
+    """A unit's fleet number, the label the realtime feeds give it: bus/1042 -> 1042."""
+    return unit_id.rsplit("/", 1)[1]
 
 
 def _ymd(d):
@@ -123,11 +137,19 @@ class Fleet:
         return sorted(r["id"] for r in self.services if r.get(day) and r["start_date"] <= iso <= r["end_date"])
 
     def assign(self, service_date):
-        """block id -> unit id for every block that runs on a service date."""
+        """block id -> unit id for every block that runs on a service date. Raises TooFewUnits when a depot's
+        blocks that day, over every service that runs, outnumber its units."""
+        sids = self.services_on(service_date)
+        if len(sids) == 1:
+            return {b: u for d in self.depots for b, u in d.assign(service_date, sids[0]).items()}
         out = {}
-        for sid in self.services_on(service_date):
-            for d in self.depots:
-                out.update(d.assign(service_date, sid))
+        for d in self.depots:           # more than one service: one order over all their blocks, so no unit is shared
+            blocks = sorted((b for s in sids for b in d.blocks.get(s, [])),
+                            key=lambda b: (b.first_departure, b.block_id.encode()))
+            units = d.units
+            if len(blocks) > len(units):
+                raise TooFewUnits(f"{d.id} has {len(blocks)} blocks on {_ymd(service_date)} and {len(units)} units")
+            out.update({b.block_id: u for b, u in zip(blocks, order(d.id, _ymd(service_date), units))})
         return out
 
     def spares(self, service_date):

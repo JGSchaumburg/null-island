@@ -186,6 +186,27 @@ def test_every_block_has_a_unit_and_no_unit_two(f, sched):
             assert f.by_route[next(t.route_id for t in sched.trips if got.get(t.block_id) == unit)] is d
 
 
+def test_too_few_units_is_refused_never_invented(w, sched):
+    """A depot whose blocks on a date outnumber its units is an error: no block goes without a unit and no unit
+    is made up (specs/behaviors/non-revenue.md#fleet-numbers-in-the-realtime-feeds). With two services on one
+    date, the depot's blocks of both share one order, so no unit works two blocks."""
+    f = fleet.build(w, sched)
+    d = f.depot("epsilon-outstation")
+    weekday = next(r for r in f.services if r["id"] == "weekday")
+    f.services.append(dict(weekday, id="extra"))
+    d.blocks["extra"] = [fleet.Block("route/bus-8/extra/1", "route/bus-8", "extra", 6 * 3600, 7 * 3600)]
+    got = f.assign("20270301")
+    assert {b: u for b, u in got.items() if u.startswith("bus/8")} == {
+        "route/bus-8/weekday/1": "bus/8002", "route/bus-8/extra/1": "bus/8003", "route/bus-8/weekday/2": "bus/8001"}
+    d.blocks["extra"].append(fleet.Block("route/bus-8/extra/2", "route/bus-8", "extra", 8 * 3600, 9 * 3600))
+    with pytest.raises(fleet.TooFewUnits, match="depot/epsilon-outstation has 4 blocks on 20270301 and 3 units"):
+        f.assign("20270301")
+
+
+def test_a_label_is_the_fleet_number():
+    assert fleet.label("bus/1042") == "1042" and fleet.label("subway/301") == "301"
+
+
 def test_units_differ_by_day(f):
     """The hash spreads the work: the same block does not take the same unit every day."""
     days = [f"202703{d:02d}" for d in range(1, 6)]
