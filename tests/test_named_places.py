@@ -21,6 +21,10 @@ NAMED = {
     "road/grid-x-1": ("Wylie Way", {"highway": "residential"}),
     "road/grid-y+5": ("Schrayer Street", {"highway": "residential"}),
     "park/four-square-park": ("Four Square Park", {"leisure": "park"}),
+    "park/stop-times-square": ("Stop Times Square", {"leisure": "park"}),
+    "road/grid-y-7": ("Wait For It Way", {"highway": "residential"}),
+    "road/grid-y+7": ("Mr G Way", {"highway": "residential"}),
+    "pitch/northing-university": ("Conditionally Required Field", {"leisure": "pitch", "sport": "soccer"}),
 }
 M_PER_DEG = 111_320
 
@@ -70,7 +74,7 @@ def test_transit_lake_is_a_hole_in_transfer_hill(by_id):
     assert rings[1] == list(reversed(lake[0]))
 
 
-@pytest.mark.parametrize("ident", ["park/jarvus-square", "water/transit-lake", "park/four-square-park"])
+@pytest.mark.parametrize("ident", ["park/jarvus-square", "water/transit-lake", "park/four-square-park", "park/stop-times-square"])
 def test_no_provisional_building_stands_on_it(w, by_id, ident):
     area = shape(by_id[ident]["geometry"])
     built = unary_union([shape(f["geometry"]) for f in buildings.features(w)])
@@ -134,5 +138,45 @@ def test_the_old_names_are_gone_from_the_map(w):
 
 def test_the_four_square_park_script_check_passes():
     out = subprocess.run([sys.executable, str(REPO / "tools" / "world" / "four_square_park.py"), "--check"],
+                         capture_output=True, text=True, cwd=REPO)
+    assert out.returncode == 0, out.stderr
+
+
+# ---------------------------------------------------------------- Stop Times Square, Wait For It Way and Mr G Way
+
+
+def test_stop_times_square_is_jarvus_square_mirrored_across_meridian_avenue(by_id):
+    square = shape(by_id["park/stop-times-square"]["geometry"])
+    jarvus = shape(by_id["park/jarvus-square"]["geometry"])
+    west, south, east, north = square.bounds
+    assert (west, south, east, north) == (-jarvus.bounds[2], jarvus.bounds[1], -jarvus.bounds[0], jarvus.bounds[3])
+    assert shape(by_id["district/origin"]["geometry"]).contains(square)
+
+
+def test_stop_times_square_is_clear_of_streets_alignments_stations_and_stops(w, by_id):
+    square = shape(by_id["park/stop-times-square"]["geometry"])
+    for f in w.map:
+        if f["id"].partition("/")[0] in ("road", "bridge", "park", "water", "building", "level-crossing") \
+                and f["id"] != "park/stop-times-square":
+            assert not square.intersects(shape(f["geometry"])), f["id"]
+    for f in w.alignments:
+        assert not square.intersects(shape(f["geometry"])), f["id"]
+    for sheet in ("stations", "stops"):
+        for r in w.records(sheet):
+            assert not square.intersects(Point(r["lon"], r["lat"]).buffer(0.0001)), r["id"]
+
+
+def test_the_level_crossing_on_wait_for_it_way_takes_its_name(by_id):
+    assert by_id["level-crossing/rail-r2-grid-y-7"]["properties"]["name"] == \
+        "Wait For It Way level crossing of the Epsilon Line"
+
+
+def test_the_seventh_streets_old_names_are_gone_from_the_map(w):
+    names = [f["properties"].get("name", "") for f in w.map]
+    assert not [n for n in names if "North 7th Street" in n or "South 7th Street" in n or "University Fields pitch" in n]
+
+
+def test_the_stop_times_square_script_check_passes():
+    out = subprocess.run([sys.executable, str(REPO / "tools" / "world" / "stop_times_square.py"), "--check"],
                          capture_output=True, text=True, cwd=REPO)
     assert out.returncode == 0, out.stderr

@@ -289,7 +289,7 @@ def features():
     a, b = 47, 31   # half a 105 by 69 m pitch
     if f.x(.94) - f.x(.06) < 2 * a + 4:
         a, b = b, a
-    out.append(_feature(f"pitch/{SLUG}", {"name": "University Fields pitch", "leisure": "pitch", "sport": "soccer"},
+    out.append(_feature(f"pitch/{SLUG}", {"name": "Conditionally Required Field", "leisure": "pitch", "sport": "soccer"},
                         "Polygon", _polygon([_rect(cx - a, cy - b, cx + a, cy + b)])))
     return out
 
