@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: [two-named-streets, university]
 specs:
   - specs/world/base-map.md
+pr: 65
 ---
 
 # Plan: Stop Times Square, Wait For It Way and Mr G Way
@@ -34,13 +35,24 @@ Out: any stop, station, line, route or headsign name, any change to a time, any 
 
 ## Validation
 
-- [ ] `null-island validate` passes with every rule (79).
-- [ ] The tests above pass, and every existing test passes.
-- [ ] Every `tools/world/*.py --check` passes.
-- [ ] `null-island gtfs` differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited and no pin moves.
-- [ ] The viewer draws the label Stop Times Square beside Jarvus Square, seen in the downtown screenshot.
+- [x] `null-island validate` passes with every rule (79).
+- [x] The tests above pass, and every existing test passes.
+- [x] Every `tools/world/*.py --check` passes.
+- [x] `null-island gtfs` differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited and no pin moves.
+- [x] The viewer draws the label Stop Times Square beside Jarvus Square, seen in the downtown screenshot.
 
 ## Risks / unknowns
 
 - **feed_version.** Any map change gives a new `feed_version` and so a new zip digest, as it was for named places.
 - **Each name is easy to drop.** A street name is one string in the script, and the square is one feature.
+
+## Notes
+
+- The schedule zip changed only in `feed_version`, `d22ad277ba60` to `ef84bef45634`. No realtime pin moved.
+- The level crossing `level-crossing/rail-r2-grid-y-7` takes the new street name by its own script: "Wait For It Way level crossing of the Epsilon Line".
+- The square took the four provisional boxes on its block, so the count in `tests/test_grid.py` went from 1,509 to 1,505.
+- A first pick of new grid streets from `grid-to-the-ring` failed `tools/world/grid.py --check`, which writes those streets with their names. Only old grid streets keep a name set outside that script.
+
+## Follow-ups
+
+- None.
