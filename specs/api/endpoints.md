@@ -17,6 +17,8 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 | `/version` | `application/json` | What would answer a realtime request with the same profile and seed ([below](#version)) |
 | `/healthz` | `text/plain` | `ok` |
 
+The page's files under `/viewer/` are listed in [the viewer's assets](../screens/map-viewer.md#assets). They are the viewer's, not feeds. One of them, `/viewer/schedule-tables.zip`, holds five of the schedule's files, each with the same bytes as in `/gtfs/schedule.zip`, so a phone can draw the map without downloading `stop_times.txt`. A consumer of the schedule reads `/gtfs/schedule.zip`.
+
 The three `/gtfs-rt/` paths and `/version` are the **profiled endpoints**: what they answer depends on the [profile](../behaviors/determinism.md#profiles) and the seed.
 
 ### Ground truth

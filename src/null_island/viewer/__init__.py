@@ -2,7 +2,8 @@
 provisional buildings, and the routes the service adds for them.
 
     from null_island.viewer import Viewer, fetch_vendor
-    v = Viewer(w)          # reads the page files and the vendor files, generates the buildings
+    v = Viewer(w, texts)   # reads the page files and the vendor files, generates the buildings and the
+                           # viewer's schedule tables from the schedule's texts
     v.page_handler         # the page, which the service routes at / and under /p/<profile>
     v.routes()             # "/viewer/{path}", the page's files, never under a prefix
     fetch_vendor(root)     # what `null-island viewer-assets` runs
@@ -27,13 +28,20 @@ from importlib import resources
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from .. import gtfs
 from . import buildings
 
 PAGE_FILES = ("index.html", "viewer.js", "viewer.css")
+# The tables of the published schedule the map draws from, in a zip of their own: everything but
+# stop_times.txt, agency.txt and calendar.txt (specs/screens/map-viewer.md#assets).
+SCHEDULE_TABLES = ("stops.txt", "routes.txt", "trips.txt", "shapes.txt", "feed_info.txt")
 PAGE_CACHE = "no-cache"
 SHORT_CACHE = "public, max-age=300"
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 GLYPHS = "vendor/fonts/"
+# The glyphs the map draws its first view with (the labels at the default camera); the others load when a label that
+# needs them comes into view.
+FIRST_GLYPHS = ("Noto Sans Medium/0-255.pbf",)
 MEDIA_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -41,6 +49,7 @@ MEDIA_TYPES = {
     ".proto": "text/plain; charset=utf-8",
     ".pbf": "application/x-protobuf",
     ".geojson": "application/geo+json",
+    ".zip": "application/zip",
 }
 
 
@@ -94,6 +103,12 @@ def fetch_vendor(root, log=print, opener=urllib.request.urlopen):
     return failed
 
 
+def schedule_tables(texts):
+    """The viewer's schedule: the published zip's tables the map draws from, each with the same bytes, zipped
+    the same way. Same texts, same bytes."""
+    return gtfs.zip_bytes({name: texts[name] for name in SCHEDULE_TABLES})
+
+
 def _media_type(path):
     return MEDIA_TYPES.get(os.path.splitext(path)[1], "application/octet-stream")
 
@@ -118,7 +133,7 @@ def glyphs_version(files):
 class Viewer:
     """Everything the viewer serves, read or built once when the service starts."""
 
-    def __init__(self, w):
+    def __init__(self, w, schedule_texts):
         self.vendor = {}        # path -> bytes, only files whose hash matches the manifest
         self.missing = []       # manifest paths that are absent or do not match
         for entry in manifest():
@@ -135,6 +150,7 @@ class Viewer:
         own = {name: static.joinpath(name).read_bytes() for name in PAGE_FILES}
         self.files = {name: own[name] for name in PAGE_FILES if name != "index.html"}
         self.files["buildings.geojson"] = buildings.provisional(w).encode("utf-8")
+        self.files["schedule-tables.zip"] = schedule_tables(schedule_texts)
         self.versions = self._versions()
         self.page = self._page(own["index.html"].decode("utf-8"))
 
@@ -168,7 +184,17 @@ class Viewer:
     def assets(self):
         """The versioned addresses of the files viewer.js fetches itself."""
         return {"proto": self.url("vendor/gtfs-realtime.proto"), "buildings": self.url("buildings.geojson"),
-                "glyphs": self.glyphs_url()}
+                "schedule": self.url("schedule-tables.zip"), "glyphs": self.glyphs_url()}
+
+    def early(self):
+        """The files the script reads before it can draw, asked for by the page itself as soon as it is parsed: the
+        world files, the buildings, the schedule tables and the feed format, at the addresses the script reads."""
+        return ["/world/map.geojson", "/world/alignments.geojson", self.url("buildings.geojson"),
+                self.url("schedule-tables.zip"), self.url("vendor/gtfs-realtime.proto")]
+
+    def first_glyphs(self):
+        """The glyphs the map draws its first view with, preloaded for the map library."""
+        return [self.url(GLYPHS + path) for path in FIRST_GLYPHS if GLYPHS + path in self.versions]
 
     def _page(self, template):
         """The page with the vendor and own files linked, each with its integrity hash."""
@@ -179,10 +205,18 @@ class Viewer:
             if path.endswith(".css"):
                 styles.append(f'<link rel="stylesheet" href="{self.url("vendor/" + path)}" integrity="{sri}">')
             elif path.endswith(".js"):
-                scripts.append(f'<script src="{self.url("vendor/" + path)}" integrity="{sri}"></script>')
+                scripts.append(f'<script src="{self.url("vendor/" + path)}" integrity="{sri}" defer></script>')
         css, js = self.files["viewer.css"], self.files["viewer.js"]
         styles.append(f'<link rel="stylesheet" href="{self.url("viewer.css")}" integrity="{integrity(css)}">')
-        scripts.append(f'<script src="{self.url("viewer.js")}" integrity="{integrity(js)}"></script>')
+        scripts.append(f'<script src="{self.url("viewer.js")}" integrity="{integrity(js)}" defer></script>')
+        # The data the script reads, asked for beside the scripts rather than after they have run, so it downloads while
+        # they do (specs/screens/map-viewer.md#assets). The scripts are deferred, so this runs as soon as it is parsed,
+        # after they have been asked for. viewer.js takes each answer once; a Retry reads afresh.
+        urls = json.dumps(self.early()).replace("</", "<\\/")
+        scripts.append("<script>(function () { var early = window.__viewerEarly = {}; " + urls + ".forEach(function (url) { "
+                       "var c = new AbortController(); var r = fetch(url, { signal: c.signal }); r.catch(function () {}); "
+                       "early[url] = { controller: c, response: r }; }); })();</script>")
+        scripts += [f'<link rel="preload" href="{href}" as="fetch" crossorigin="anonymous">' for href in self.first_glyphs()]
         page = template.replace("<!--styles-->", "\n".join(styles)).replace("<!--scripts-->", "\n".join(scripts))
         return page.encode("utf-8")
 

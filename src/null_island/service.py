@@ -239,7 +239,7 @@ class Service:
         self.world_files["streets.geojson"] = streets.build(w).geojson().encode()
         self.model = realtime.Model(s)
         self.feed = functools.lru_cache(maxsize=64)(self._feed)
-        self.viewer = viewer.Viewer(w)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
+        self.viewer = viewer.Viewer(w, texts)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
 
     def _feed(self, name, t, profile, seed, fmt, non_revenue=False):
         return realtime.feed(self.model, name, t, profiles.parse(profile, self.model.factors), seed, fmt,
