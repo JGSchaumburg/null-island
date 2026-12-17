@@ -162,6 +162,24 @@ def park_in_the_sea(w):
     w.edit_feature(MAP, "park/datum-park", move)
 
 
+@breaks("M4")
+def causeway_without_its_tag(w):
+    # A road across a lake that is not tagged as a causeway is a road off land.
+    w.edit_feature(MAP, "road/maeves-crossing", lambda f: f["properties"].pop("embankment"))
+
+
+@breaks("M4")
+def causeway_out_to_sea(w):
+    # Carried on past Shore Road, the causeway leaves the island and ends in the sea.
+    w.edit_feature(MAP, "road/maeves-crossing", lambda f: f["geometry"]["coordinates"][1].__setitem__(0, 0.036))
+
+
+@breaks("M4")
+def causeway_on_dry_land(w):
+    # A road tagged as a causeway that crosses no lake is a road mistagged.
+    w.edit_feature(MAP, "road/wylie-way", lambda f: f["properties"].update(embankment="yes"))
+
+
 @breaks("M5")
 def bridge_on_dry_land(w):
     f = w.feature(MAP, "bridge/epsilon-bridge")
