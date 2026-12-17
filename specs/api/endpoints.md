@@ -213,5 +213,5 @@ Planned with [traffic](../behaviors/traffic.md#ground-truth) (plan `traffic-trut
 1. The upper bound of `speed`, and whether negative speeds (time running backward) are useful for demos.
 2. Whether the realtime paths should also accept the `.pb` suffix that some consumers expect.
 3. Whether `/world/` should serve the source files or a build product tuned for the viewer, if the viewer needs one.
-4. Whether `/p/<profile>/` should also serve the map viewer, so a viewer link can carry its profile in the path. The [map viewer spec](../screens/map-viewer.md) decides.
+4. Resolved: `/p/<profile>/` serves the map viewer, which reads the feeds under the same prefix, so a viewer link carries its profile in the path ([the profile prefix](#the-profile-prefix), [map viewer](../screens/map-viewer.md#route)).
 5. Whether the cookie should also be able to carry a seed.
