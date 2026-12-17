@@ -3039,37 +3039,29 @@ function checkRunning(state, t) {
 }
 
 // The landing note (specs/screens/map-viewer.md#the-landing-note): where a landing at 60 times starts, and a way to
-// the real time. Shown once, never focused, closed by its buttons, Escape, or its time, which stops while the
-// pointer is over it or the focus is inside it. One timer; nothing in the frame.
+// the real time. Shown once, never focused, closed by its buttons, Escape, or its time, which does not run while the
+// pointer is over it or the focus is inside it. One timer, four ticks a second while it shows; nothing in the frame.
 function showLandingNote(t) {
   const note = $('landing-note');
   const at = new Date(Math.floor(t) * 1000).toISOString().slice(11, 16);
   $('landing-text').textContent = `Starting from ${at} island time @ ${T.speed}x`;
-  let left = LIMITS.note, since = null, timer = null, hovered = false, focused = false;
+  let left = LIMITS.note, last = performance.now(), timer = null;
   const close = () => {
-    clearTimeout(timer);
+    clearInterval(timer);
     removeEventListener('keydown', onKey);
     if (note.hidden || note.classList.contains('closing')) return;
     note.classList.add('closing');
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     setTimeout(() => { note.hidden = true; note.classList.remove('closing'); }, reduce ? 0 : 400);
   };
-  const run = () => {
-    if (hovered || focused || timer !== null) return;
-    since = performance.now();
-    timer = setTimeout(close, Math.max(0, left));
-  };
-  const hold = () => {
-    if (timer === null) return;
-    clearTimeout(timer);
-    timer = null;
-    left -= performance.now() - since;
+  // Read from the page itself, not from events, so a held note never misses a pointer or focus that came first.
+  const tick = () => {
+    const now = performance.now();
+    if (!note.matches(':hover') && !note.contains(document.activeElement)) left -= now - last;
+    last = now;
+    if (left <= 0) close();
   };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
-  note.onpointerenter = () => { hovered = true; hold(); };
-  note.onpointerleave = () => { hovered = false; run(); };
-  note.onfocusin = () => { focused = true; hold(); };
-  note.onfocusout = (e) => { if (!note.contains(e.relatedTarget)) { focused = false; run(); } };
   $('landing-close').onclick = close;
   $('landing-real').onclick = () => {
     close();
@@ -3080,7 +3072,7 @@ function showLandingNote(t) {
   };
   addEventListener('keydown', onKey);
   note.hidden = false;
-  run();
+  timer = setInterval(tick, 250);
 }
 
 // Hidden: stop polling and give up the read in flight. Shown again, back from the back-forward cache or back
