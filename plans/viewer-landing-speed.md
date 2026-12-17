@@ -1,8 +1,9 @@
 ---
-status: in-progress
+status: done
 depends: [viewer-time-controls, viewer-feeds-one-moment]
 specs:
   - specs/screens/map-viewer.md
+pr: 72
 ---
 
 # Plan: land on the map at 60 times, with a note that offers the real time
@@ -34,11 +35,24 @@ Out: any feed, any service default, the speeds the time form offers, the motion 
 
 ## Validation
 
-- [ ] A plain landing plays at 60 times from the real time it loaded, with `60x` in the status line and the time form, and the address stays `/`.
-- [ ] `?speed=0`, `?speed=1`, `?speed=10`, `?at=…` and `?at=…&speed=60` do what they did before.
-- [ ] With reduced motion the landing plays at 1 time with no time parameters and no note.
-- [ ] Pausing a landing writes `?at=<moment>&resume=60`, and opening that address shows the same frame and resumes at 60 times.
-- [ ] The motion check reports nothing ahead, behind, too fast or off path from a cold landing.
-- [ ] The landing note shows with the drawn time and `@ 60x`, closes by its button, its close button, Escape and its timeout, and covers neither the clock, the alerts badge, the zoom buttons nor the fixed note at 1280 by 800 and 390 by 800.
-- [ ] The whole browser check passes locally and in CI.
-- [ ] No pinned digest moved.
+- [x] A plain landing plays at 60 times from the real time it loaded, with `60x` in the status line and the time form, and the address stays `/`.
+- [x] `?speed=0`, `?speed=1`, `?speed=10`, `?at=…` and `?at=…&speed=60` do what they did before.
+- [x] With reduced motion the landing plays at 1 time with no time parameters and no note.
+- [x] Pausing a landing writes `?at=<moment>&resume=60`, and opening that address shows the same frame and resumes at 60 times.
+- [x] The motion check reports nothing ahead, behind, too fast or off path from a cold landing.
+- [x] The landing note shows with the drawn time and `@ 60x`, closes by its button, its close button, Escape and its timeout, and covers neither the clock, the alerts badge, the zoom buttons nor the fixed note at 1280 by 800 and 390 by 800.
+- [x] The whole browser check passes locally and in CI.
+- [x] No pinned digest moved.
+
+## Notes
+
+- `at` without `speed` stays a fixed moment, paused, resuming at 1 time unless `resume` says otherwise. Every link **Copy link** has written names its moment that way, so making 60 the default there would have changed what old links do. Pausing a landing writes `resume=60` instead.
+- Reduced motion lands at 1 time with no time parameters, so such a visitor gets exactly the old landing and no note.
+- **Now** takes the form's speed, since without it the real time would have been reachable only by typing `?speed=1`.
+- Cost: a landing reads about 72 feed requests a minute (positions every second, trip updates every 5 seconds, alerts once a simulated day), against about 14 at 1 time, and each landing's `from` keeps a shared cache from answering one landing with another's. On a loaded machine with software WebGL it measured 38 a minute, since slow answers skip polls.
+- The note's time first ran on focus events. In CI a focus moved by the test never reached the handler, so a tick four times a second now asks the page whether the pointer is over the note or the focus is inside it.
+- The default `pytest` run timed out locally on a loaded machine. CI's World and tests job ran it and passed.
+
+## Follow-ups
+
+None.
