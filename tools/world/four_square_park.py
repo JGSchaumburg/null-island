@@ -50,6 +50,11 @@ def street():
             "geometry": {"type": "LineString", "coordinates": [[x, y0], [x, y1]]}}
 
 
+def without(features):
+    """The map with Wylie Way taken off: its roads before the street came. Tests that count the street model use it."""
+    return [f for f in features if f["id"] != STREET[0]]
+
+
 def apply(features):
     """The map with the two names set and the park and the street written, whatever was there before."""
     out = []
