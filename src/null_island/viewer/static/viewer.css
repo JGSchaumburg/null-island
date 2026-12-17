@@ -152,6 +152,23 @@ button:disabled:hover { background: #fff; }
 #details .alert-line { color: #3d3d3d; font-size: 12px; }
 #details-close { position: absolute; top: 4px; right: 4px; padding: 0 7px; line-height: 20px; }
 
+/* The landing note (specs/screens/map-viewer.md#the-landing-note): beside the panel's foot, above the fixed note, in the
+   panel's look; across the bottom on a narrow screen. It fades out over 0.4 s, or goes at once for a visitor who prefers reduced motion. */
+#landing-note {
+  position: absolute; left: 316px; bottom: 44px; max-width: calc(100% - 324px); box-sizing: border-box;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: rgba(255, 255, 255, 0.96); border-radius: 8px; padding: 6px 6px 6px 10px; font-size: 13px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); opacity: 1; transition: opacity 0.4s ease;
+}
+#landing-note[hidden] { display: none; }
+#landing-note.closing { opacity: 0; }
+#landing-text { font-weight: 600; font-variant-numeric: tabular-nums; }
+#landing-note button { min-height: 32px; }
+#landing-close { min-width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#landing-close svg { width: 14px; height: 14px; fill: currentColor; }
+@media (prefers-reduced-motion: reduce) { #landing-note { transition: none; } }
+@media (pointer: coarse) { #landing-note button { min-height: 40px; } #landing-close { min-width: 40px; } }
+
 #note {
   position: absolute; right: 8px; bottom: 8px; max-width: calc(100% - 16px); box-sizing: border-box;
   background: rgba(255, 255, 255, 0.94); padding: 3px 8px; border-radius: 5px; font-size: 12px; color: #1d1d1d;
@@ -172,4 +189,5 @@ button:disabled:hover { background: #fff; }
   #clock { font-size: 14px; }
   #details { bottom: 64px; width: auto; left: 8px; right: 8px; }
   #note { left: 8px; right: 8px; font-size: 11px; }
+  #landing-note { left: 8px; right: 8px; max-width: none; bottom: 64px; }
 }

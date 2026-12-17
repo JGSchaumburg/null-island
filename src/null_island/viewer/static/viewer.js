@@ -46,7 +46,12 @@ const HAD_HASH = Boolean(location.hash);   // read before MapLibre writes the ca
 const STEP_S = 5;                    // the feed's update step, specs/feeds/gtfs-realtime.md
 const M_PER_DEG = 111320;            // the distance rule, specs/world/format.md
 const PITCH = 50;                    // the default pitch
-const SPEED = QS.has('speed') ? Number(QS.get('speed')) : (QS.has('at') ? 0 : 1);   // the speed the page loaded at
+// A landing: an address with neither `at` nor `speed`. It plays at the landing speed from the real time the page
+// loaded, 60 times, or 1 time for a visitor who prefers reduced motion, and its address is left as loaded
+// (specs/screens/map-viewer.md#landing).
+const LANDING = !QS.has('at') && !QS.has('speed');
+const LANDING_SPEED = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 60;
+const SPEED = QS.has('speed') ? Number(QS.get('speed')) : (QS.has('at') ? 0 : LANDING_SPEED);   // the speed the page loaded at
 const FIXED = !(SPEED > 0);          // loaded on a fixed moment: read the feed once
 // The speed Resume plays at: the page's speed, else `resume` from the URL, else 1
 // (specs/screens/map-viewer.md#time-controls).
@@ -82,6 +87,8 @@ function feedQuery(anchor) {
     return q;
   }
   for (const name of PASS_THROUGH) if (QS.has(name)) q.set(name, QS.get(name));
+  // A landing above 1 time reads the feeds as if its address said `speed`; at 1 time it reads them live, with no time.
+  if (LANDING && SPEED !== 1) q.set('speed', String(SPEED));
   if (q.has('speed')) q.set('from', LOADED_AT.toISOString());
   return q;
 }
@@ -160,6 +167,7 @@ const LIMITS = Object.assign({
   poll: 10000,      // a feed read, the same
   map: 60000,       // drawing the map, once its files are in
   context: 3000,    // a lost drawing context given back within this is not a failure
+  note: 8000,       // the landing note stays this long, less while hovered or focused
 }, window.__viewerLimits || {});
 const STALL_MS = LIMITS.stall, POLL_STALL_MS = LIMITS.poll, MAP_DRAW_MS = LIMITS.map, CONTEXT_MS = LIMITS.context;
 
@@ -2322,8 +2330,11 @@ function setupTimeForm(state) {
     if (!DEADHEADS) q.set('deadheads', '0');
     location.assign(`${location.pathname}?${q}${location.hash}`);
   };
+  // Now: the current moment at the form's speed, with no time parameters at the landing speed
+  // (specs/screens/map-viewer.md#actions).
   $('time-now').onclick = () => {
     const q = new URLSearchParams();
+    if (Number($('time-speed').value) !== LANDING_SPEED) q.set('speed', $('time-speed').value);
     for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
     if (!DEADHEADS) q.set('deadheads', '0');
     location.assign(`${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
@@ -3024,6 +3035,52 @@ function checkRunning(state, t) {
   if (!running || T.want !== null) return;
   window.__viewer.running = true;
   showLoading(null);
+  if (LANDING && T.playing && T.speed === 60) showLandingNote(t);
+}
+
+// The landing note (specs/screens/map-viewer.md#the-landing-note): where a landing at 60 times starts, and a way to
+// the real time. Shown once, never focused, closed by its buttons, Escape, or its time, which stops while the
+// pointer is over it or the focus is inside it. One timer; nothing in the frame.
+function showLandingNote(t) {
+  const note = $('landing-note');
+  const at = new Date(Math.floor(t) * 1000).toISOString().slice(11, 16);
+  $('landing-text').textContent = `Starting from ${at} island time @ ${T.speed}x`;
+  let left = LIMITS.note, since = null, timer = null, hovered = false, focused = false;
+  const close = () => {
+    clearTimeout(timer);
+    removeEventListener('keydown', onKey);
+    if (note.hidden || note.classList.contains('closing')) return;
+    note.classList.add('closing');
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setTimeout(() => { note.hidden = true; note.classList.remove('closing'); }, reduce ? 0 : 400);
+  };
+  const run = () => {
+    if (hovered || focused || timer !== null) return;
+    since = performance.now();
+    timer = setTimeout(close, Math.max(0, left));
+  };
+  const hold = () => {
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+    left -= performance.now() - since;
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  note.onpointerenter = () => { hovered = true; hold(); };
+  note.onpointerleave = () => { hovered = false; run(); };
+  note.onfocusin = () => { focused = true; hold(); };
+  note.onfocusout = (e) => { if (!note.contains(e.relatedTarget)) { focused = false; run(); } };
+  $('landing-close').onclick = close;
+  $('landing-real').onclick = () => {
+    close();
+    const q = new URLSearchParams({ speed: '1' });
+    for (const name of KEEP) if (QS.has(name)) q.set(name, QS.get(name));
+    if (!DEADHEADS) q.set('deadheads', '0');
+    location.assign(`${location.pathname}?${q}${location.hash}`);
+  };
+  addEventListener('keydown', onKey);
+  note.hidden = false;
+  run();
 }
 
 // Hidden: stop polling and give up the read in flight. Shown again, back from the back-forward cache or back
