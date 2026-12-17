@@ -33,19 +33,6 @@ Built by `tods-export`. `/gtfs/tods.zip` serves the operations export of [the op
 - It is sent as it is, like the schedule zip: a zip is already compressed.
 - The public schedule zip is unchanged by it. A reader applies the supplements to `/gtfs/schedule.zip` by the standard's rules to get the operations view.
 
-### Ground truth
-
-Planned with [traffic](../behaviors/traffic.md#ground-truth) (plan `traffic-truth`, [decision 4](../behaviors/traffic.md#decisions)). These are profiled endpoints, served only under the profile prefix, so a truth file always names the profile it is the truth of. Each takes `date=YYYY-MM-DD`, a service date in the calendar range, and the `seed` parameter. Each is a function of the build, the profile, the seed and the service date. Each carries the realtime `ETag` scheme, with `feed_version` and the service version, so a truth file and a feed from one build always agree. Past dates follow the same frozen-history rules as the feeds.
-
-| Path | Content type | Holds |
-|---|---|---|
-| `/p/<profile>/truth/streets.geojson` | `application/geo+json` | Every segment with a bus on it, in canonical form: id, road, class, length, and per period its running speed, its travel speed with expected waits, its slowdown range and frequency, and the record that set it |
-| `/p/<profile>/truth/signals.csv` | `text/csv` | One row per intersection and period: id, position, frequency, `low_s`, `high_s`, expected wait, the record that set it |
-| `/p/<profile>/truth/waits.csv` | `text/csv` | One row per realised mid-trip pass: trip id, start date, vehicle id, intersection id, pass, arrival at the stop line in Unix seconds, wait |
-| `/p/<profile>/truth/vehicle?at=&vehicle=` | `application/json` | One vehicle's exact state at a moment: segment, distance, running, held or dwelling, exact speed, and its lateness so far split into running, waits and dwell |
-
-`vehicle` takes the time parameters of the feeds, with `at` required, and a vehicle id from VehiclePositions. A wrong date, time or vehicle is a `400`.
-
 ### The profile prefix
 
 Every path in the table except `/viewer/` and `/healthz` is also served under a profile prefix, `/p/<profile>`, for example `/p/baseline/gtfs-rt/vehicle-positions`. The prefix gives every profile a base URL that a consumer can store and append paths to, for a consumer that keeps a bare URL and cannot add query parameters.
@@ -194,6 +181,23 @@ The viewer page, every `/viewer/` file, every `/world/` file and the three GTFS 
 ### Statelessness
 
 Any replica answers any request the same way. The service holds no sessions, writes nothing and calls nothing. Every request is computed from the build data in the image, the URL, the profile cookie when the URL names no profile, and, when needed, `now`.
+
+## Planned endpoints
+
+Endpoints that are designed and not yet served. Nothing in the [endpoint table](#endpoint) depends on them.
+
+### Ground truth
+
+Planned with [traffic](../behaviors/traffic.md#ground-truth) (plan `traffic-truth`, [decision 4](../behaviors/traffic.md#decisions)). They are not served yet: until that plan is built, each of these paths is a `404` like any unknown path. When built, they are profiled endpoints, served only under the profile prefix, so a truth file always names the profile it is the truth of. Each takes `date=YYYY-MM-DD`, a service date in the calendar range, and the `seed` parameter. Each is a function of the build, the profile, the seed and the service date. Each carries the realtime `ETag` scheme, with `feed_version` and the service version, so a truth file and a feed from one build always agree. Past dates follow the same frozen-history rules as the feeds.
+
+| Path | Content type | Holds |
+|---|---|---|
+| `/p/<profile>/truth/streets.geojson` | `application/geo+json` | Every segment with a bus on it, in canonical form: id, road, class, length, and per period its running speed, its travel speed with expected waits, its slowdown range and frequency, and the record that set it |
+| `/p/<profile>/truth/signals.csv` | `text/csv` | One row per intersection and period: id, position, frequency, `low_s`, `high_s`, expected wait, the record that set it |
+| `/p/<profile>/truth/waits.csv` | `text/csv` | One row per realised mid-trip pass: trip id, start date, vehicle id, intersection id, pass, arrival at the stop line in Unix seconds, wait |
+| `/p/<profile>/truth/vehicle?at=&vehicle=` | `application/json` | One vehicle's exact state at a moment: segment, distance, running, held or dwelling, exact speed, and its lateness so far split into running, waits and dwell |
+
+`vehicle` takes the time parameters of the feeds, with `at` required, and a vehicle id from VehiclePositions. A wrong date, time or vehicle is a `400`.
 
 ## Principles
 
