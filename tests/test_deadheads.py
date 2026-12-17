@@ -18,7 +18,10 @@ GARAGE, OUTSTATION = "depot/waypoint-garage", "depot/epsilon-outstation"
 # direction, length in millimetres and the planned time in every service and period. Paths and times are the same
 # on every run and machine (specs/behaviors/determinism.md). A change to the roads, the stops, the depots or the
 # typical day moves it, and the spec's table is measured again then.
-DIGEST = "7945389e6b9adfbb1be1344ffd933737e702950aaa21a5588706460bc6311f59"
+# Moved on 2026-12-17 by Maeve's Crossing (plans/maeves-crossing.md): Waypoint Garage's pull-out to and pull-in from
+# stop/bus-0020 pass the crossing's T on Radius Road, so the block they run is now two segments with new ids. Their
+# paths, lengths and planned times are as before, and the spec's table did not move.
+DIGEST = "a045c722786127dcdc78d6e1da5f9143da7fdb38b9fcbf3a432fce92491ca21c"
 
 
 @pytest.fixture(scope="module")
