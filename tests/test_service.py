@@ -74,6 +74,7 @@ def bad(response, parameter):
 def test_every_endpoint(client):
     want = {
         "/gtfs/schedule.zip": "application/zip",
+        "/gtfs/tods.zip": "application/zip",
         "/gtfs-rt/vehicle-positions": "application/x-protobuf",
         "/gtfs-rt/trip-updates": "application/x-protobuf",
         "/gtfs-rt/alerts": "application/x-protobuf",
