@@ -23,7 +23,7 @@ NAMED = {
     "road/wylie-way": ("Wylie Way", {"highway": "residential"}),
     "park/four-square-park": ("Four Square Park", {"leisure": "park"}),
     "park/stop-times-square": ("Stop Times Square", {"leisure": "park"}),
-    "road/grid-y-7": ("Wait For It Way", {"highway": "residential"}),
+    "road/maeves-crossing": ("Maeve's Crossing", {"highway": "secondary", "embankment": "yes"}),
     "pitch/northing-university": ("Conditionally Required Field", {"leisure": "pitch", "sport": "soccer"}),
 }
 M_PER_DEG = 111_320
@@ -100,7 +100,8 @@ GRID = re.compile(r"^road/grid-([xy])([+-][0-9]+)(?:-(?:north|south|east|west))?
 SIDES = {"x": ("East", "West", "Avenue"), "y": ("North", "South", "Street")}
 FIRST_STREETS = {"road/grid-x-1": "Schrayer Street", "road/grid-x+1": "John Levin Boulevard",
                  "road/grid-y+1": "Continuous GTFS Way", "road/grid-y-1": "Soo Street"}
-AWAITING_A_DECISION = {"road/grid-y-7": "Wait For It Way"}
+# South 7th Street (road/grid-y-7) came off this list on 2026-12-17, given its number back: none is left.
+AWAITING_A_DECISION = {}
 
 
 def ordinal(n):
@@ -108,8 +109,8 @@ def ordinal(n):
 
 
 def test_numbered_grid_streets_keep_their_numbers(w):
-    """specs/world/base-map.md#names-on-the-grid: the four 1st streets are named, South 7th Street awaits a
-    decision, and every other grid street carries its number."""
+    """specs/world/base-map.md#names-on-the-grid: the four 1st streets are named, and every other grid street,
+    South 7th Street among them, carries its number."""
     seen = set()
     for f in w.map:
         m = GRID.match(f["id"])
@@ -198,7 +199,7 @@ def test_the_four_square_park_script_check_passes():
     assert out.returncode == 0, out.stderr
 
 
-# ---------------------------------------------------------------- Stop Times Square and Wait For It Way
+# ---------------------------------------------------------------- Stop Times Square and South 7th Street
 
 
 def test_stop_times_square_is_jarvus_square_mirrored_across_meridian_avenue(by_id):
@@ -222,9 +223,14 @@ def test_stop_times_square_is_clear_of_streets_alignments_stations_and_stops(w, 
             assert not square.intersects(Point(r["lon"], r["lat"]).buffer(0.0001)), r["id"]
 
 
-def test_the_level_crossing_on_wait_for_it_way_takes_its_name(by_id):
+def test_south_7th_street_carries_its_number(by_id):
+    assert by_id["road/grid-y-7"]["properties"]["name"] == "South 7th Street"
+    assert not AWAITING_A_DECISION
+
+
+def test_the_level_crossing_on_south_7th_street_takes_its_name(by_id):
     assert by_id["level-crossing/rail-r2-grid-y-7"]["properties"]["name"] == \
-        "Wait For It Way level crossing of the Epsilon Line"
+        "South 7th Street level crossing of the Epsilon Line"
 
 
 def test_the_level_crossing_on_schrayer_street_takes_its_name(by_id):
@@ -234,10 +240,64 @@ def test_the_level_crossing_on_schrayer_street_takes_its_name(by_id):
 
 def test_the_seventh_streets_old_names_are_gone_from_the_map(w):
     names = [f["properties"].get("name", "") for f in w.map]
-    assert not [n for n in names if "South 7th Street" in n or "University Fields pitch" in n]
+    assert not [n for n in names if "Wait For It Way" in n or "University Fields pitch" in n]
 
 
 def test_the_stop_times_square_script_check_passes():
     out = subprocess.run([sys.executable, str(REPO / "tools" / "world" / "stop_times_square.py"), "--check"],
                          capture_output=True, text=True, cwd=REPO)
     assert out.returncode == 0, out.stderr
+
+
+# ---------------------------------------------------------------- Maeve's Crossing
+
+
+def test_maeves_crossing_runs_from_radius_road_to_shore_road_across_zero_lake(by_id):
+    crossing = shape(by_id["road/maeves-crossing"]["geometry"])
+    (x0, y0), (x1, y1) = crossing.coords
+    assert y0 == y1 == -0.01556 and x0 < x1, "one straight line, west to east"
+    # The west end is Radius Road's south-east vertex, the east end on Shore Road's line, within the 1 m meeting.
+    assert [x0, y0] in by_id["road/radius-road"]["geometry"]["coordinates"]
+    assert shape(by_id["road/shore-road"]["geometry"]).distance(Point(x1, y1)) * M_PER_DEG < 0.5
+    assert 1540 < crossing.length * M_PER_DEG < 1550
+    lake = shape(by_id["water/zero-lake"]["geometry"])
+    assert lake.contains(crossing.interpolate(0.5, normalized=True)), "its middle is on the lake"
+    assert 600 < crossing.intersection(lake).length * M_PER_DEG < 650
+    assert not lake.covers(Point(x0, y0)) and not lake.covers(Point(x1, y1)), "both ends on land"
+
+
+def test_maeves_crossing_meets_only_radius_road_and_shore_road(by_id):
+    crossing = shape(by_id["road/maeves-crossing"]["geometry"])
+    met = {i for i, f in by_id.items() if i.startswith("road/") and i != "road/maeves-crossing"
+           and crossing.distance(shape(f["geometry"])) * M_PER_DEG < 1}
+    assert met == {"road/radius-road", "road/shore-road"}
+    assert not GRID.match("road/maeves-crossing"), "a street off the grid has no grid slug"
+
+
+def test_maeves_crossing_crosses_no_rail_line_and_no_park(w, by_id):
+    crossing = shape(by_id["road/maeves-crossing"]["geometry"])
+    for f in w.alignments:
+        if f["id"].startswith("line/"):
+            assert not crossing.intersects(shape(f["geometry"])), f["id"]
+    # No bus runs on it: the only bus routes it touches are the two that run through its ends.
+    touched = {f["id"] for f in w.alignments if f["id"].startswith("route/")
+               and crossing.distance(shape(f["geometry"])) * M_PER_DEG < 2}
+    assert touched == {"route/bus-1", "route/bus-4"}
+    for f in w.map:
+        if f["id"].partition("/")[0] in ("park", "building", "parking", "depot", "stadium", "level-crossing", "bridge"):
+            assert not crossing.intersects(shape(f["geometry"])), f["id"]
+
+
+def test_the_maeves_crossing_script_check_passes():
+    out = subprocess.run([sys.executable, str(REPO / "tools" / "world" / "maeves_crossing.py"), "--check"],
+                         capture_output=True, text=True, cwd=REPO)
+    assert out.returncode == 0, out.stderr
+
+
+def test_the_maeves_crossing_script_without_takes_off_only_the_crossing(w):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("maeves_crossing", REPO / "tools" / "world" / "maeves_crossing.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    left = tool.without(w.map)
+    assert {f["id"] for f in w.map} - {f["id"] for f in left} == {"road/maeves-crossing"}
