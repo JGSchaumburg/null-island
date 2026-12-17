@@ -23,7 +23,7 @@ The method is carried by the `specops` skill in [`.agents/skills/specops`](../.a
 | [`behaviors/dwell-scatter.md`](behaviors/dwell-scatter.md) | The first disruption factor: dwell scatter, how lateness carries, and the predictions |
 | [`behaviors/disruption.md`](behaviors/disruption.md) | The disruption framework: factor kinds, disruption records, effective windows, composition, what each kind does to each feed |
 | [`behaviors/traffic.md`](behaviors/traffic.md) | Traffic for buses: typical speeds and signal waits, slowdown and wait records, the motion model, ground truth, and the decisions of 2026-12-13 |
-| [`behaviors/non-revenue.md`](behaviors/non-revenue.md) | Depots, the vehicle day, deadheads, the fleet, what each feed shows of non-revenue movement, the owner's decisions of 2026-12-14, and the TODS files they will fill |
+| [`behaviors/non-revenue.md`](behaviors/non-revenue.md) | Depots, the vehicle day, deadheads, the fleet, what each feed shows of non-revenue movement, the owner's decisions of 2026-12-14, and the TODS export |
 | [`screens/map-viewer.md`](screens/map-viewer.md) | The browser map viewer |
 | [`proposals/`](proposals/README.md) | Proposals for the owner to read. Not specs: nothing is built from one until it is accepted, and an accepted one becomes a pointer to the specs it moved into |
 

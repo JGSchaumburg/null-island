@@ -4,13 +4,13 @@
 
 Every vehicle has a working day. It starts at a **depot**, makes a **pull-out** to the first stop of its block, runs its trips, and makes a **pull-in** back. Between trips it may lay over at a terminal, drive to the next trip's first stop, or go back to the depot for a while. Each drive outside scheduled service is a **deadhead**: a pull-out from the depot, a pull-in to it, or a reposition between trips. A deadhead is **non-revenue** movement: no rider may board. A vehicle on a trip is in service even when nobody happens to be on board. A deadhead has a path on the network, a running time and a time to leave. A depot is a bus garage or a rail yard on the map, with a gate or a lead where its vehicles join the network.
 
-The vehicle day is world data. It follows from the blocks, the depots and the network by the rules below, with no hand-written run. It changes nothing in the public feeds by default: vehicles not in service are excluded from the realtime feed, as they are today. The day is there for the operations feeds that will carry it ([TODS](#the-operations-feeds)), for the map viewer, which shows deadheading vehicles ghosted ([the viewer](#the-viewer)), and for anyone who asks the realtime feed for them with the non-revenue flag ([the flag](#the-non-revenue-flag)).
+The vehicle day is world data. It follows from the blocks, the depots and the network by the rules below, with no hand-written run. It changes nothing in the public feeds by default: vehicles not in service are excluded from the realtime feed, as they are today. The day is there for the operations feed that carries it ([TODS](#the-operations-feeds)), for the map viewer, which shows deadheading vehicles ghosted ([the viewer](#the-viewer)), and for anyone who asks the realtime feed for them with the non-revenue flag ([the flag](#the-non-revenue-flag)).
 
 The project owner agreed to the item on 2026-12-13: "A bus garage and a rail yard. Today vehicles appear at their first stop and vanish at their last. Real feeds have pull-outs, pull-ins and deadheads, and the operations standards we work with are built around them." His standing rule, kept here: vehicles not in service are excluded from the realtime feed. He decided the design's five open questions on 2026-12-14 ([decisions](#decisions)).
 
 ## Applies To
 
-The base map (depot features, [base-map.md](../world/base-map.md#depots)), the `depots` sheet ([transit-network.md](../world/transit-network.md#sheets)), the validator (rules [M15 to M17 and M21 to M23](../world/validation.md#map)), the realtime state, VehiclePositions with the non-revenue flag, the map viewer, and planned operations exports. Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
+The base map (depot features, [base-map.md](../world/base-map.md#depots)), the `depots` sheet ([transit-network.md](../world/transit-network.md#sheets)), the validator (rules [M15 to M17 and M21 to M23](../world/validation.md#map)), the realtime state, VehiclePositions with the non-revenue flag, the map viewer, and the TODS export ([the operations feeds](#the-operations-feeds)). Not the GTFS Schedule feed, which keeps its `block_id` and gains nothing.
 
 ## Details
 
@@ -29,7 +29,7 @@ The design was written on 2026-12-13 and the owner decided its open questions on
 | The realtime rule checked, and the non-revenue flag that adds deadheading vehicles to VehiclePositions ([decision 1](#decisions)) | `non-revenue-realtime` | Yes |
 | Fleet numbers as vehicle ids in the realtime feeds ([decision 5](#decisions)) | `fleet-numbers-in-realtime` | Yes |
 | The viewer's ghosted deadheads and the control that hides them ([decision 1](#decisions)) | `viewer-deadheads` | Yes |
-| A TODS export | `tods-export` | No |
+| The TODS 2.1.0 export, `/gtfs/tods.zip` and `null-island tods` ([the operations feeds](#the-operations-feeds)) | `tods-export` | Yes |
 
 Until a part is built, the rules below for it describe what it will do, and the code does what the other specs say today. The GTFS Schedule feed already has `block_id` on every trip ([trips.txt](../feeds/gtfs-schedule.md#tripstxt)), so no plan adds it.
 
@@ -307,23 +307,83 @@ The owner decided on 2026-12-14 that deadheads stay out of the public feeds and 
 
 ### The operations feeds
 
-Planned, not built. The Transit Operational Data Standard ([TODS](https://tods-transit.org/), [specification](https://github.com/MobilityData/transit-operational-data-standard)) "leverages the existing General Transit Feed Specification (GTFS) and extends it to include information about personnel and non-revenue service". It was last updated on 2025-04-16, version 2.1.0. Every file is optional.
+Built by `tods-export`, in the module `null_island.tods`. The Transit Operational Data Standard ([TODS](https://tods-transit.org/), [specification](https://github.com/MobilityData/transit-operational-data-standard)) "leverages the existing General Transit Feed Specification (GTFS) and extends it to include information about personnel and non-revenue service". The export follows TODS **2.1.0**, "last updated on 2025-04-16", as its reference reads at commit `c9f577b` of the specification's repository. Every TODS file is optional.
 
-Version 2.0.0 removed the files `deadheads.txt`, `ops_locations.txt` and `deadhead_times.txt` of version 1. Deadheads are now trips added to the GTFS files by **supplement** files, which match a GTFS row by its primary key and add, change or delete it.
+Version 2.0.0 removed the files `deadheads.txt`, `ops_locations.txt` and `deadhead_times.txt` of version 1. Deadheads are now trips added to the GTFS files by **supplement** files. A supplement row is paired with a GTFS row by the GTFS file's primary key: with `TODS_delete` `1` it deletes that row, otherwise its non-empty fields update it, and a row whose key the GTFS file lacks is added whole. An added row "must define every field marked Required in the corresponding GTFS file". The standard says the supplement mechanism for files other than its own is "not yet formally adopted into the specification and remains subject to change".
 
-| TODS 2.1.0 file | What this design gives it | What is still missing |
+**What the export is.** One zip, `/gtfs/tods.zip` ([endpoints](../api/endpoints.md#the-tods-export)), beside the schedule zip, and `null-island tods` writes the same bytes. It is the **planned** vehicle day: every block's day on its scheduled times with its deadheads on their planned times, the same under every profile and seed, as `baseline` runs it. A factor never changes it, as a factor never changes the schedule ([perfect first](../principles.md#perfect-first)). It changes nothing in `/gtfs/schedule.zip` or the realtime feeds: the supplements only add rows, so the public feed stays the riders' feed and a reader who wants the operations view applies the supplements to it.
+
+- **The files**, in the order of the standard's table of files: `trips_supplement.txt`, `stops_supplement.txt`, `stop_times_supplement.txt`, `routes_supplement.txt`, `run_events.txt`, `vehicles.txt`, `vehicle_assignments.txt`. Each is UTF-8 CSV with a header row, LF line endings and fields quoted only when they must be, its rows sorted by its primary key, as the schedule's files are ([gtfs-schedule.md](../feeds/gtfs-schedule.md)). The zip is written the way the schedule zip is: entries in that order, a fixed timestamp and attributes, deflate at a fixed level. So the same world and the same start date give the same bytes on any machine.
+- **The command.** `null-island tods` checks the world, then writes the zip to `dist/gtfs/tods.zip` under the repo root, or to `--out`. `--date YYYY-MM-DD` is the start date, 2027-03-01 by default, a Monday, so two builds of one commit are byte-identical without naming one. `--applied FILE` also writes the schedule zip with the supplements applied, for the validator.
+- **No supplement deletes or changes a GTFS row.** No `TODS_delete` column is written. Every supplement row adds a row whose key the schedule does not have.
+- **The dates.** Every file but `vehicle_assignments.txt` holds a service's day, the same on every date it runs. `vehicle_assignments.txt` covers **seven** service dates from a start date, one week so that every service appears. The calendar runs to 2099, so a file of every date would hold more than two million rows. The standard allows it: "Not every block and date combo needs to have a vehicle specified."
+
+The files, field by field, with the counts on the start date 2027-03-01, a Monday:
+
+| File | Rows | What each row is |
 |---|---|---|
-| `trips_supplement.txt` | One trip per deadhead: pull-outs, pull-ins and repositions, each with its block's `block_id`, its service, and `TODS_trip_type` (`pull-out`, `pull-in` or `deadhead`) | A shape: TODS has no supplement for `shapes.txt` yet, so the path is in the stop times only |
-| `routes_supplement.txt` | One non-public route per mode that the deadhead trips belong to, as the TODS example does | Nothing |
-| `stops_supplement.txt` | Each depot and each gate or lead end as a non-public stop, with `TODS_location_type` | Nothing |
-| `stop_times_supplement.txt` | Each deadhead's times at the depot, at the gate, and at the first or last stop | Times at points along the path, if a consumer wants them |
-| `calendar_supplement.txt`, `calendar_dates_supplement.txt` | Not needed: a deadhead runs on its block's service | Nothing |
-| `vehicles.txt` | One row per unit, with `vehicle_id` equal to the realtime `vehicle.id` as TODS recommends, and `vehicle_label` | Nothing |
-| `vehicle_assignments.txt` | One row per date and block, with its unit | Nothing |
-| `run_events.txt` | Report, pull-out, each trip, pull-in and sign-off, if one operator works each block | Runs. The world has no operators, no meal breaks and no reliefs, so a run is not a block. A first export can say one run per block, plainly labelled |
-| `employee_run_dates.txt` | Nothing | Operators |
+| `trips_supplement.txt` | 696 | A deadhead |
+| `stops_supplement.txt` | 8 | A depot, a bus gate or a yard's lead junction |
+| `stop_times_supplement.txt` | 2,088 | A deadhead at one of its three stops |
+| `routes_supplement.txt` | 3 | The deadheads of one mode |
+| `run_events.txt` | 6,035 | One event of a block's run |
+| `vehicles.txt` | 108 | A unit |
+| `vehicle_assignments.txt` | 577 | A block's unit on a date |
+
+**`routes_supplement.txt`.** One non-public route per mode that the deadheads belong to, as the standard's example puts all its deadheads on one route: `route_id` `deadheads/bus`, `deadheads/rail` and `deadheads/subway`, `agency_id` `simta`, `route_long_name` `Bus deadheads`, `Rail deadheads` and `Subway deadheads`, and `route_type` the mode's, 3, 2 and 1. It has no short name, colour or URL.
+
+**`stops_supplement.txt`.** The places a deadhead starts, ends or passes that the schedule lacks. Each added row has `stop_id`, `stop_name`, `stop_lat`, `stop_lon` and `location_type` `0`, the fields GTFS requires of a stop.
+
+- **A depot**: `stop_id` its world id, `depot/waypoint-garage`, its name, the centroid of its site to seven decimals, and `TODS_location_type` `garage` for a bus depot or `yard` for a rail or subway yard. Where `TODS_location_type` is set, the standard says the GTFS `location_type` "shall be ignored".
+- **A bus gate** that a deadhead passes: its world id, `gate/waypoint-garage-west`, its name from the map and its point. Waypoint Garage's east gate is on no deadhead's shortest path, so it is not in the file.
+- **A yard's lead junction**, where the lead meets its line and the path of every deadhead of the yard joins the line: `junction/<lead>`, `junction/bearing-yard-lead`, named `Bearing Yard lead junction`, at the end of the lead's first piece. Antipode Yard's lead runs on from the end of the Cerulean Line, so its junction is at Easting.
+- A gate and a junction have no `TODS_location_type`, as the standard's example leaves its garage waypoint without one: they are points on the deadhead's way, not depots.
+
+**`trips_supplement.txt`.** One trip per deadhead of each block's planned day: its pull-out, each mid-day pull-in and pull-out, and its pull-in. Fields: `route_id` its mode's deadhead route; `service_id` its block's; `trip_id` `deadhead/<block_id>/<type>/<HHMMSS of its departure>`, such as `deadhead/route/bus-8/weekday/1/pull-out/045350`, which leaves Epsilon Outstation at 04:53:50, which no schedule trip id can be; `trip_headsign` the name of where it goes, a stop, a station or a depot; `block_id` its block's, so the deadheads and the trips of a block are one vehicle's work in GTFS's own terms; and `TODS_trip_type`. It has no `direction_id` and no `shape_id`: TODS has no supplement for `shapes.txt` yet, so the path is in the stop times only.
+
+- **`TODS_trip_type`** is free text in the standard ("Defines the type of the trip if distinct from a standard revenue trip"), which lists no values. The export uses the ones the standard's examples use: `pull-out` for a pull-out, `pull-back` for a pull-in and `deadhead` for a reposition. This spec says pull-in. The file says `pull-back`, the word a TODS reader has seen.
+- **Today** a weekday has 470 deadheads, 89 pull-outs and 89 pull-ins and 146 mid-day pull-ins each followed by a pull-out, and a weekend day 226. No planned day has a reposition: under today's block rule every trip starts where the one before it ended, and repositions come only from cancelled trips, a factor, which the plan never takes.
+
+**`stop_times_supplement.txt`.** Each deadhead's times at three stops, with `trip_id`, `arrival_time`, `departure_time`, `stop_id`, `stop_sequence` 1 to 3 and `timepoint` 1, its planned times being exact. No `shape_dist_traveled`, since a deadhead has no shape.
+
+- A **bus pull-out**: the depot and its gate at the planned departure, then the first stop of its block's next trip at the planned arrival, `pull_out_s` before that trip. A move inside a depot is not modelled, so the depot and the gate share a time. A **bus pull-in** is the same backwards: the last stop at the trip's last arrival, then the gate and the depot at the planned arrival.
+- A **rail or subway pull-out**: the yard at the planned departure, the lead junction when its lead piece ends, and the terminal's platform, `station/<id>/<line>`, at the planned arrival. Where the path reverses at the junction, as Bearing Yard's to and from Headway Heights does, the train stands there for the yard's `reverse_s`, and the junction's departure is that much after its arrival. A pull-in is the same backwards.
+- A reposition, should a block rule ever plan one, would be its two ends: the stop where it leaves and the stop where it arrives.
+- Each time is the planned one in whole seconds, rounded half up, in GTFS time past 24:00 where it falls after midnight, as the schedule's are.
+
+**`run_events.txt`.** One run per block, **plainly a block's run, not a crew schedule**. The world has no operators, no meal breaks and no reliefs, so a run here is what one operator would do if one operator worked the whole block. Its `run_id` says so: `block-run/<block_id>`. Each row has:
+
+- `service_id` the block's, `run_id`, `event_sequence` 10, 20, 30 and on, as the standard's examples count, and `block_id` the block's;
+- `job_type` `Operator`;
+- `event_type`, `trip_id`, `start_location`, `start_time`, `end_location`, `end_time`, by the event, below;
+- `start_mid_trip` and `end_mid_trip` `2`, "does not start mid-trip", on an event with a trip, and empty on one without.
+
+The events of a run, in order:
+
+| Event | `event_type` | `trip_id` | Starts | Ends |
+|---|---|---|---|---|
+| Report | `Report Time` | none | the depot, at the first pull-out's planned departure less the depot's `report_s` | the same, a point in time |
+| A pull-out | `Pull-Out` | the deadhead's | the depot, at its departure | its stop, at its arrival |
+| A trip | `Operator` | the trip's | its first stop, at its departure | its last stop, at its arrival |
+| A pull-in | `Pull-Back` | the deadhead's | its stop, at its departure | the depot, at its arrival |
+| Sign-off | `Sign-Off` | none | the depot, at the last pull-in's planned arrival plus `sign_off_s` | the same, a point in time |
+
+A mid-day pull-in and pull-out are a `Pull-Back` and a `Pull-Out` between two trips. The standard leaves `event_type` free text and asks that values be consistent; these are its first example's, with `Sign-Off` for the event it has no example of. Events with a trip touch and never overlap, as the standard requires: a pull-out ends `pull_out_s` before the trip it serves, and a pull-in starts at the trip's last arrival. Today a weekday has 3,538 events over 89 runs, every one of its 2,890 trips in exactly one run, and a weekend day 2,497 over 66.
+
+**`vehicles.txt`.** One row per unit of every depot's fleet: `vehicle_id` the unit id, `bus/1042`, equal to the realtime `vehicle.id` as the standard recommends, and `vehicle_label` its fleet number, `1042`, the realtime `label` ([fleet numbers](#fleet-numbers-in-the-realtime-feeds)). Spares included: 71 + 3 + 10 + 24 = 108 units. No `license_plate`: the world has none.
+
+**`vehicle_assignments.txt`.** One row per block on each of the seven service dates from the start date: `date` `YYYYMMDD`, `service_id` the block's, `block_id` and `vehicle_id` the unit [the assignment](#the-fleet) gives it that day, the same unit the realtime feeds name. The standard requires `service_id` only when a block id is used by trips of more than one service. No block id is, and the export writes it anyway. A date outside the calendar has no rows. A week from a Monday has 5 × 89 + 2 × 66 = 577 rows.
+
+**What it leaves out.** On purpose:
+
+| TODS 2.1.0 file | Why it is not in the export |
+|---|---|
+| `employee_run_dates.txt` | The world has no operators, so no employee works a run |
+| `calendar_supplement.txt`, `calendar_dates_supplement.txt` | A deadhead runs on its block's service and a run on its block's, so no service is added |
 
 TIDES, the other standard named in the [future extensions](../principles.md#future-extensions), records what happened rather than the plan. It needs its own spec.
+
+**Checked.** The schedule zip with the supplements applied by the standard's rules is a valid GTFS feed under the pinned validator: no `ERROR` notice but the accepted `point_near_origin` ([validator gate](../feeds/gtfs-schedule.md#validator-gate)). `null-island tods --applied FILE` writes that feed. The added rows bring a `WARNING`, `duplicate_trips`, where two blocks of different routes pull out to the same stop at the same moment, as routes 10 and 11 do, and an `INFO`, `unknown_column`, for `TODS_trip_type` and `TODS_location_type`, which GTFS does not know. CI builds the export twice and compares the bytes, and runs the gate on the applied feed ([continuous integration](../architecture.md#continuous-integration)).
 
 ### The viewer
 
@@ -370,7 +430,7 @@ Built with `depot-records`, in [validation.md](../world/validation.md#map):
 | Left out | Why | What adding it would need |
 |---|---|---|
 | Moves inside a depot | No feed carries them | Yard tracks and bays as places in the state |
-| Operators, runs, breaks and reliefs | The world has no people | A runs model, for `run_events.txt` and `employee_run_dates.txt` |
+| Operators, runs, breaks and reliefs | The world has no people. `run_events.txt` gives one run per block, labelled `block-run/<block_id>` | A runs model, for real runs in `run_events.txt` and for `employee_run_dates.txt` |
 | Deadheads around a detour's closed streets | A detour is a factor and a deadhead is planned | A rule that re-plans a deadhead when its path meets a closed stretch, under the profile |
 | Interlining routes in one block | Today's block rule keeps a block on one route | A block rule across routes. Repositions handle it |
 | A vehicle breaking down and a spare going out | Spares are counted, not used | A breakdown factor that swaps a unit |

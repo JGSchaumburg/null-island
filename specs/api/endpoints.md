@@ -8,6 +8,7 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 |---|---|---|
 | `/` | `text/html` | The map viewer ([map-viewer.md](../screens/map-viewer.md)), with its assets under `/viewer/` ([assets](../screens/map-viewer.md#assets)) |
 | `/gtfs/schedule.zip` | `application/zip` | The GTFS Schedule feed ([gtfs-schedule.md](../feeds/gtfs-schedule.md)) |
+| `/gtfs/tods.zip` | `application/zip` | The TODS 2.1.0 export: deadheads, depots, one run per block, the fleet and a week of vehicle assignments ([the operations feeds](../behaviors/non-revenue.md#the-operations-feeds), [below](#the-tods-export)) |
 | `/gtfs-rt/vehicle-positions` | `application/x-protobuf` | VehiclePositions ([gtfs-realtime.md](../feeds/gtfs-realtime.md)) |
 | `/gtfs-rt/trip-updates` | `application/x-protobuf` | TripUpdates, with the `TripModifications`, `Shape` and `Stop` entities of detours ([detours](../feeds/gtfs-realtime.md#detours)) |
 | `/gtfs-rt/alerts` | `application/x-protobuf` | Alerts |
@@ -20,6 +21,17 @@ The service answers plain HTTP `GET` and `HEAD`. There is no authentication and 
 The page's files under `/viewer/` are listed in [the viewer's assets](../screens/map-viewer.md#assets). They are the viewer's, not feeds. One of them, `/viewer/schedule-tables.zip`, holds five of the schedule's files, each with the same bytes as in `/gtfs/schedule.zip`, so a phone can draw the map without downloading `stop_times.txt`. A consumer of the schedule reads `/gtfs/schedule.zip`.
 
 The three `/gtfs-rt/` paths and `/version` are the **profiled endpoints**: what they answer depends on the [profile](../behaviors/determinism.md#profiles) and the seed.
+
+### The TODS export
+
+Built by `tods-export`. `/gtfs/tods.zip` serves the operations export of [the operations feeds](../behaviors/non-revenue.md#the-operations-feeds) beside the schedule: the supplement files that add the deadheads, the depots and their deadhead route to `/gtfs/schedule.zip`, the runs, the fleet, and the vehicle assignments of seven service dates. It is a function of the build and the start date. No profile or seed changes it: it is the planned day.
+
+- It takes one parameter, `date=YYYY-MM-DD`, the first of the seven service dates in `vehicle_assignments.txt`. Every other file is the same whatever the date. Without `date` the start date is the UTC date of `now`, the one time the clock enters.
+- A `date` that is not a real date in that form, or that falls outside the calendar range (the feed's `feed_start_date` to its `feed_end_date`), is a `400` with `parameter` `date`. Given twice, it is a `400`. Other parameters are ignored, `profile` among them, and the cookie is not read.
+- Under the [profile prefix](#the-profile-prefix) it answers what it answers without it, as the schedule does: the profile is checked, and a bad one is a `400`.
+- It carries an `ETag` of the feed version, the service version and the start date, `"<feed_version>-<service_version>-tods-<YYYYMMDD>"`. With `date` it carries `Cache-Control: public, max-age=86400`, since the bytes never change for a build. Without it, `public, max-age=<s>` with `<s>` the whole seconds to the next UTC midnight, at most 300.
+- It is sent as it is, like the schedule zip: a zip is already compressed.
+- The public schedule zip is unchanged by it. A reader applies the supplements to `/gtfs/schedule.zip` by the standard's rules to get the operations view.
 
 ### Ground truth
 
@@ -40,7 +52,7 @@ Every path in the table except `/viewer/` and `/healthz` is also served under a 
 
 - `<profile>` is one path segment, percent-decoded once, then read by the [profile grammar](../behaviors/determinism.md#grammar). `/p/dwell-scatter%2Csignal-delays/...` and `/p/dwell-scatter,signal-delays/...` are the same request.
 - Under the prefix, a profiled endpoint answers for that profile.
-- Under the prefix, `/gtfs/schedule.zip` and `/world/` answer exactly what they answer without it: the same bytes and the same headers, because no profile changes them. The profile is still checked, and a bad one is a `400`, so a stored base URL with a typo fails at once rather than pairing a good schedule with a realtime feed that fails.
+- Under the prefix, `/gtfs/schedule.zip`, `/gtfs/tods.zip` and `/world/` answer exactly what they answer without it: the same bytes and the same headers, because no profile changes them. The profile is still checked, and a bad one is a `400`, so a stored base URL with a typo fails at once rather than pairing a good schedule with a realtime feed that fails.
 - `/p/<profile>/` (and `/p/<profile>` without the slash) serves the map viewer page, which then reads the feeds under the same prefix ([map-viewer.md](../screens/map-viewer.md#route)). The profile is checked as for the schedule, and a bad one is a `400`. The viewer's files stay under `/viewer/` only.
 - A path under the prefix that is not in the table is a `404`.
 
@@ -106,7 +118,7 @@ The cookie is read only when the URL names no profile, and never overrides it. I
 
 The seed is taken only from the `seed` query parameter, or is the profile's pinned seed.
 
-`/gtfs/schedule.zip` and `/world/` take no parameters. A `profile` query parameter there is ignored like any unknown parameter, and the cookie is not read.
+`/gtfs/schedule.zip` and `/world/` take no parameters, and `/gtfs/tods.zip` takes only `date` ([the TODS export](#the-tods-export)). A `profile` query parameter there is ignored like any unknown parameter, and the cookie is not read.
 
 ### Version
 
@@ -156,7 +168,7 @@ So any response can be reproduced from its URL and these headers, whatever chose
 - A response with an explicit profile (query or prefix) is cached by the rules above and nothing else: the prefix and the query parameter are part of the URL that caches key on.
 - A profiled response without an explicit profile could differ by the cookie, so it carries `Vary: Cookie`. When the cookie chose the profile, its `Cache-Control` is `private` in place of `public`, with the same `max-age`, so no shared cache keeps it. When no cookie was sent and the default profile answered, it stays `public`: a shared cache keys it on the absent cookie through `Vary`.
 - `/version` carries no `Cache-Control`, and carries `Vary: Cookie` when the URL names no profile.
-- `/gtfs/schedule.zip` and `/world/` files carry an `ETag` of the feed version and `Cache-Control: public, max-age=300`.
+- `/gtfs/schedule.zip` and `/world/` files carry an `ETag` of the feed version and `Cache-Control: public, max-age=300`. `/gtfs/tods.zip` carries its own ([the TODS export](#the-tods-export)).
 - The viewer page is always revalidated, and its files are addressed by content and cached forever. So a reload after a deploy runs the new viewer at once:
   - The page (`/`, `/p/<profile>/` and `/p/<profile>`) carries an `ETag` of its bytes and `Cache-Control: no-cache`, so a browser checks it on every load.
   - The page addresses every file it loads from `/viewer/` as `/viewer/<file>?v=<version>`, where `<version>` is the first 12 hex digits of the SHA-256 of the file's bytes, computed once when the service starts. A changed file has a changed address. The map label glyphs share one version, made from all of them, because the map library builds their addresses from one template.
@@ -177,7 +189,7 @@ The viewer page, every `/viewer/` file, every `/world/` file and the three GTFS 
 - The decoded bytes are exactly the bytes sent without compression. A client that sends no `Accept-Encoding`, or refuses gzip, gets the bytes and headers it got before, but for `Vary`.
 - The `ETag` and `Cache-Control` stay as [Caching](#caching) says. The `ETag` names the content, not its encoding, so the compressed and the plain response of one feed at one fixed moment carry the same `ETag`. The service never answers a conditional request with `304`: a request with `If-None-Match` gets the `200` and the full body it would get without it. So no validator is reused across encodings.
 - A `HEAD` carries the headers its `GET` would, the encoding and the length included.
-- `/version`, `/healthz`, error bodies and `/gtfs/schedule.zip` are sent as they are. The zip is already compressed.
+- `/version`, `/healthz`, error bodies, `/gtfs/schedule.zip` and `/gtfs/tods.zip` are sent as they are. A zip is already compressed.
 
 ### Statelessness
 
