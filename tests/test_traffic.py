@@ -121,7 +121,8 @@ def test_the_neutral_day_resolves_to_20_kmh_and_no_waits_everywhere_a_bus_runs(c
     paths = [*st.patterns.values(), *st.detours.values()]
     segs = {s for p in paths for s in p.segments}
     ints = {c.intersection for p in paths for c in p.crossings}
-    assert len(segs) == 91 + 56 + 15 and len(ints) > 31   # with a scheduled bus, route 1's 56 more on the ring, detours
+    # With a scheduled bus, route 1's 56 more on the ring, route 7's block that Wylie Way cuts in two, detours.
+    assert len(segs) == 91 + 56 + 1 + 15 and len(ints) > 31
     picked = frozenset(schedule.build(w).disruptions.picked(profiles.REALISTIC, profiles.NAMED))
     for ymd in (MONDAY, SATURDAY):
         for period in sorted(p["id"] for p in w.records("periods")):
@@ -425,11 +426,11 @@ def test_the_traffic_command_on_the_neutral_day(capsys):
     assert cli.main(["traffic", "--root", str(REPO), "--route", "bus-7", "--period", "pm-peak"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "traffic: bus-7 in pm-peak on 2027-03-01 (weekday), profile realistic"
-    assert out[1] == ("route/bus-7/0: 32 segments at 20 km/h, 0 slowed; 31 intersections mid-trip, 0 with a signal, "
+    assert out[1] == ("route/bus-7/0: 33 segments at 20 km/h, 0 slowed; 32 intersections mid-trip, 0 with a signal, "
                       "0 with a wait")
     assert out[2] == "       0.0 m  segment grid-y+4/grid-x+3/grid-x+4: 20 km/h, street-speeds/secondary (class)"
     assert out[3] == "     200.4 m  intersection grid-x+3--grid-y+4: no signal"
-    assert len(out) == 2 + 32 + 31
+    assert len(out) == 2 + 33 + 32
 
 
 def test_the_traffic_command_names_the_deciding_records(w, capsys):

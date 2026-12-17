@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Name Wait For It Way and Mr G Way, and write Stop Times Square, in the base map.
+"""Name Wait For It Way, give North 7th Street its number, and write Stop Times Square, in the base map.
 
     python tools/world/stop_times_square.py          # rewrites world/map.geojson in canonical form
     python tools/world/stop_times_square.py --check  # exits 1 if the committed features differ
 
-Two old grid streets that nothing else names take names (specs/world/base-map.md#named-places): South 7th
-Street becomes Wait For It Way and North 7th Street becomes Mr G Way. Each keeps its id and its line. Stop
+South 7th Street (road/grid-y-7) is named Wait For It Way, the one grid street other than a 1st street that carries
+a name while it awaits the owner's decision (specs/world/base-map.md#names-on-the-grid). North 7th Street
+(road/grid-y+7) carries its number. Each keeps its id and its line. Stop
 Times Square is the block north-west of City Hall station, across Meridian Avenue from Jarvus Square and the
 same size, set in about 11 m from the street centre lines.
 
@@ -22,9 +23,9 @@ from null_island import geojson, world
 
 ROOT = Path(__file__).resolve().parents[2]
 
-NAMES = {"road/grid-y-7": "Wait For It Way", "road/grid-y+7": "Mr G Way"}
+NAMES = {"road/grid-y-7": "Wait For It Way", "road/grid-y+7": "North 7th Street"}
 PARK = ("park/stop-times-square", "Stop Times Square")
-# west, south, east, north in degrees: 0.0001 inside Wylie Way (lon -0.0018), Equator Street (lat 0),
+# west, south, east, north in degrees: 0.0001 inside Schrayer Street (lon -0.0018), Equator Street (lat 0),
 # Meridian Avenue (lon 0) and Continuous GTFS Way (lat 0.0018). Jarvus Square mirrored across Meridian Avenue.
 BOUNDS = (-0.0017, 0.0001, -0.0001, 0.0017)
 

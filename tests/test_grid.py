@@ -346,7 +346,8 @@ def test_the_placeholder_buildings_fill_the_band_inside_the_ring(w):
     band = [s for s in shapes_ if not old.contains(s)]
     # 1,510 with the band, then 1,509: Four Square Park took the one box on its quarter block.
     # Then 1,505: Stop Times Square took the four boxes on its block.
-    assert len(boxes) == 1505 and len(band) == 597
+    # Then 1,503: Wylie Way took the two boxes on the east side of Four Square Park's block.
+    assert len(boxes) == 1503 and len(band) == 597
     inside = Polygon(ring(w).coords)
     assert all(inside.contains(s) for s in shapes_)
     clear = 8 / M_PER_DEG
