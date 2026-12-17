@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [two-named-streets, stop-times-square]
 specs:
   - specs/world/base-map.md
   - specs/world/streets.md
+pr: 67
 ---
 
 # Plan: Numbered streets keep their numbers, and Wylie Way moves beside Four Square Park
@@ -40,15 +41,27 @@ Out: South 7th Street, Wait For It Way, which awaits the owner's decision; any s
 
 ## Validation
 
-- [ ] `null-island validate` passes with every rule (79).
-- [ ] The tests above pass, and every existing test passes.
-- [ ] Every `tools/world/*.py --check` passes.
-- [ ] `null-island gtfs` differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited and no pin moves.
-- [ ] No bus route's path or length, no deadhead's path, length or planned time and no realtime feed changes (step 4).
-- [ ] The viewer draws the labels Wylie Way, Schrayer Street, North 5th Street and Four Square Park around the park at zoom 17.4, at 1280 by 800 and at 390 by 800.
+- [x] `null-island validate` passes with every rule (79).
+- [x] The tests above pass, and every existing test passes.
+- [x] Every `tools/world/*.py --check` passes.
+- [x] `null-island gtfs` differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited and no pin moves.
+- [x] No bus route's path or length, no deadhead's path, length or planned time and no realtime feed changes (step 4).
+- [x] The viewer draws the labels Wylie Way, Schrayer Street, North 5th Street and Four Square Park around the park at zoom 17.4, at 1280 by 800 and at 390 by 800.
 
 ## Risks / unknowns
 
 - **feed_version.** Any map change gives a new `feed_version` and so a new zip digest, by design.
 - **A new street can move a deadhead.** A deadhead takes the shortest path over the streets, with ties broken by segment ids, and a new street changes ids. The comparison in step 4 is what shows none moved.
 - **A one-block label.** A 199 m street's name may not draw where longer streets take the room. The screenshots show it.
+
+## Notes
+
+- The schedule zip changed only in `feed_version`, `ef84bef45634` to `f203b20e212c`. No realtime pin moved, and the TODS export is byte for byte `main`'s.
+- Step 4 found no change: 24 pull-outs and pull-ins and 110 repositions with the same lengths and planned times, every pull-out and pull-in on the same coordinates, and 768 realtime feeds the same. Three repositions along North 4th Street gain a vertex at Wylie Way's T, on the same line. Route 7 runs 33 segments and crosses 32 intersections mid-trip, at 889 m the new one.
+- Wylie Way took the two placeholder boxes on the east half of the park's block, so the count in `tests/test_grid.py` went from 1,505 to 1,503. Four count tests move with route 7's extra block, and the street count from the airport's day takes Wylie Way off with the script's `without()`.
+- East 1st Avenue south of Datum Park, `road/grid-x+1-south`, is a feature of its own and keeps its number; the spec says so.
+- The four labels draw at `#17.4/0.0083/-0.0012/0/30` at 1280 by 800 and at 390 by 800 with no change to the label rules. The README's screenshots were redrawn.
+
+## Follow-ups
+
+- South 7th Street, Wait For It Way, awaits the owner's decision.
