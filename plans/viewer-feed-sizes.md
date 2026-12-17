@@ -1,9 +1,10 @@
 ---
-status: in-progress
+status: done
 depends: [viewer-feeds-menu]
 specs:
   - specs/screens/map-viewer.md
   - specs/api/endpoints.md
+pr: 69
 ---
 
 # Plan: file sizes in the feeds list, and three endpoints corrections
@@ -33,8 +34,18 @@ Out: any change to a feed, the service, a world file or a pinned digest.
 
 ## Validation
 
-- [ ] The ground-truth paths answer `404` from a local serve; `at` with `speed=0` and no `from` answers `400` and with `from` is cached as a fixed moment; `/p/baseline/` serves the viewer.
-- [ ] `test_the_feeds_list_links_every_feed_by_the_rules` sees five sizes of the form `350 kB` or `36 kB gzipped`, and exactly one `HEAD` per file across opening the list three times.
-- [ ] Screenshots of the open list at 1280 x 800 and 390 x 800 looked at.
-- [ ] No pinned digest moved.
+- [x] The ground-truth paths answer `404` from a local serve; `at` with `speed=0` and no `from` answers `400` and with `from` is cached as a fixed moment; `/p/baseline/` serves the viewer.
+- [x] `test_the_feeds_list_links_every_feed_by_the_rules` sees five sizes of the form `350 kB` or `36 kB gzipped`, and exactly one `HEAD` per file across opening the list three times.
+- [x] Screenshots of the open list at 1280 x 800 and 390 x 800 looked at.
+- [x] No pinned digest moved.
 - [ ] The suite and the viewer browser tests pass (see Notes).
+
+## Notes
+
+- The last Validation box is left to CI on this pull request. Locally, the 15 feeds, row and copy browser tests, `test_frozen_history.py`, `test_check_links.py` and `specops dag` passed; the full suite was not run on the loaded machine.
+- A size is what the browser downloads: the GeoJSON files come gzipped to a browser, so their `Content-Length` is the compressed size and is labelled `gzipped`. The zips are sent as they are.
+- Open question 4 in the endpoints spec keeps its number, marked resolved, because the done plan `profiles-and-seeds` cites questions 4 and 5 by number.
+
+## Follow-ups
+
+None.
