@@ -2957,3 +2957,214 @@ def test_drawn_deadheads_are_never_read_empty_after_an_update(base, browser):
         p.clean(base)
     finally:
         p.close()
+
+
+# The feeds list (specs/screens/map-viewer.md#feeds).
+
+FEED_PATHS = {
+    "Vehicle positions": ("/gtfs-rt/vehicle-positions", "realtime"),
+    "Trip updates": ("/gtfs-rt/trip-updates", "realtime"),
+    "Alerts": ("/gtfs-rt/alerts", "realtime"),
+    "GTFS Schedule": ("/gtfs/schedule.zip", "file"),
+    "TODS operations": ("/gtfs/tods.zip", "dated"),
+    "Base map": ("/world/map.geojson", "file"),
+    "Line alignments": ("/world/alignments.geojson", "file"),
+    "Street model": ("/world/streets.geojson", "file"),
+}
+NEVER_IN_A_FEED_LINK = ("non_revenue", "deadheads", "resume", "speed", "from=")
+
+SHOWN_FEEDS = """() => [...document.querySelectorAll('#feeds li[data-feed]')].map((li) => {
+  const a = li.querySelector('.feed-open'), c = li.querySelector('.feed-copy');
+  return { name: li.querySelector('.feed-name').textContent.trim(), path: li.querySelector('.feed-path').textContent,
+           open: a.getAttribute('href'), openText: a.textContent, openLabel: a.getAttribute('aria-label'),
+           download: a.hasAttribute('download'), target: a.getAttribute('target'), copyLabel: c.getAttribute('aria-label') };
+})"""
+
+
+def expected_feed(name, at=None, prefix="", named=""):
+    """A feed's link by the spec: the prefix, the path, `at` and the named profile and seed on realtime links, `date` on
+    TODS operations, nothing on the other files."""
+    path, kind = FEED_PATHS[name]
+    q = []
+    if kind == "realtime":
+        q += [f"at={at}"] if at else []
+        q += [named] if named else []
+    elif kind == "dated" and at:
+        q.append(f"date={at[:10]}")
+    return f"{prefix}{path}{'?' + '&'.join(q) if q else ''}"
+
+
+def status_of(url):
+    with urllib.request.urlopen(url, timeout=120) as r:
+        r.read()
+        return r.status
+
+
+def check_feeds(p, base, at=None, prefix="", named=""):
+    """Every feed shown is the spec's link, its buttons name it, and it and its JSON answer 200."""
+    rows = p.js(SHOWN_FEEDS)
+    assert [r["name"] for r in rows] == list(FEED_PATHS)
+    for r in rows:
+        want = expected_feed(r["name"], at, prefix, named)
+        assert r["path"] == want, r
+        assert r["copyLabel"] == f"Copy the {r['name']} link"
+        if FEED_PATHS[r["name"]][1] == "realtime":
+            assert (r["openText"], r["open"], r["target"]) == ("JSON", f"{want}{'&' if '?' in want else '?'}format=json", "_blank")
+            assert r["openLabel"] == f"{r['name']} as JSON" and not r["download"]
+        else:
+            assert (r["openText"], r["open"], r["download"]) == ("Get", want, True)
+            assert r["openLabel"] == f"Get {r['name']}"
+        for link in (r["path"], r["open"]):
+            assert not any(x in link for x in NEVER_IN_A_FEED_LINK), link
+            assert status_of(f"{base}{link}") == 200, link
+    version = p.js("document.querySelector('#feeds .feeds-version').getAttribute('href')")
+    assert version == f"{prefix}/version{'?' + named if named else ''}" and status_of(f"{base}{version}") == 200
+    return rows
+
+
+def test_the_feeds_list_links_every_feed_by_the_rules(base, browser):
+    """Paused: this time names the paused moment and follows a step; now names no time. Opening the list closes the
+    legend and starts no work on the map; Alerts closes it. The page's resume and deadheads never reach a link."""
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&resume=60&deadheads=0", width=1024, height=700)
+    try:
+        p.updates(1)
+        settle(p)
+        p.page.wait_for_function("window.__viewer.running", timeout=120000)
+        assert not p.js("document.getElementById('legend').hidden"), "the legend starts open on a wide screen"
+        assert p.js("document.getElementById('feeds').hidden")
+        p.page.click("#feeds-toggle")
+        assert p.js("[document.getElementById('feeds').hidden, document.getElementById('feeds-toggle').getAttribute('aria-expanded'),"
+                    " document.getElementById('legend').hidden, document.getElementById('legend-toggle').getAttribute('aria-expanded')]") \
+            == [False, "true", True, "false"]
+        # Nothing on the map: a paused map stays idle with the list open.
+        p.page.evaluate("new Promise((done) => { const m = window.__viewer.state.map; m.once('idle', done); m.triggerRepaint(); })")
+        assert p.page.evaluate(FRAMES_IN, 2000) == 0, "the map drew with the list open"
+        check_feeds(p, base, at=WEEKDAY_0800)
+        # A step moves the moment the links name.
+        p.page.click("#step-forward")
+        settle(p)
+        p.page.wait_for_function("document.querySelector('#feeds .feed-path').textContent.endsWith('08:01:00Z')", timeout=10000)
+        check_feeds(p, base, at="2027-03-01T08:01:00Z")
+        # Now: no time on any link.
+        p.page.check("#feeds input[value=now]")
+        check_feeds(p, base)
+        p.page.check("#feeds input[value=moment]")
+        check_feeds(p, base, at="2027-03-01T08:01:00Z")
+        # Opening another of the row's lists closes the feeds list, and opening it again closes that one.
+        p.page.click("#alerts-toggle")
+        assert p.js("[document.getElementById('feeds').hidden, document.getElementById('feeds-toggle').getAttribute('aria-expanded')]") \
+            == [True, "false"]
+        p.page.click("#feeds-toggle")
+        assert p.js("[document.getElementById('alerts').hidden, document.getElementById('feeds').hidden]") == [True, False]
+        p.page.click("#feeds-toggle")
+        assert p.js("document.getElementById('feeds').hidden")
+        # The list asks for nothing itself: no feed file was requested by the page.
+        asked = [u for u in p.requests if "/gtfs/" in u or "/world/streets" in u]
+        assert asked == [], asked
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_feed_links_while_playing_name_the_moment_on_the_clock(base, browser):
+    """Playing, a link names the drawn time rounded down to the step, never speed or from, and follows the clock;
+    Copy copies the full link at the press."""
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&speed=60", permissions=["clipboard-read", "clipboard-write"])
+    try:
+        p.updates(3)
+        p.page.wait_for_function("window.__viewer.running", timeout=120000)
+        p.page.click("#feeds-toggle")
+        fresh = p.js("""(() => { const f = window.__viewer.state.fleet, step = (t) => Math.floor(t / 5) * 5;
+          const a = step(f.drawnTime(performance.now())), path = window.__viewer.feeds.path('Vehicle positions'),
+                b = step(f.drawnTime(performance.now()));
+          return { path, a, b, json: window.__viewer.feeds.path('Trip updates', true) }; })()""")
+        iso = lambda t: f"{utc(t):%Y-%m-%dT%H:%M:%S}Z"
+        assert fresh["path"] in (f"/gtfs-rt/vehicle-positions?at={iso(fresh['a'])}", f"/gtfs-rt/vehicle-positions?at={iso(fresh['b'])}")
+        assert re.fullmatch(r"/gtfs-rt/trip-updates\?at=2027-03-01T08:\d\d:\d[05]Z&format=json", fresh["json"]), fresh
+        first = p.js("document.querySelector('#feeds .feed-path').textContent")
+        at = first.split("at=")[1]
+        check_feeds(p, base, at=at)
+        # The links shown follow the clock, checked once a second.
+        p.page.wait_for_function(f"document.querySelector('#feeds .feed-path').textContent !== {json.dumps(first)}", timeout=15000)
+        # Copy takes the moment at the press.
+        before = p.js("Math.floor(window.__viewer.state.fleet.drawnTime(performance.now()) / 5) * 5")
+        p.page.click("#feeds li[data-feed='0'] .feed-copy")
+        p.page.wait_for_function("document.getElementById('feeds-said').textContent !== ''", timeout=5000)
+        after = p.js("Math.floor(window.__viewer.state.fleet.drawnTime(performance.now()) / 5) * 5")
+        copied = p.js("navigator.clipboard.readText()")
+        assert p.js("document.querySelector(\"#feeds li[data-feed='0'] .feed-copy\").textContent") == "Copied"
+        assert p.js("document.getElementById('feeds-said').textContent") == "Vehicle positions link copied"
+        moment = copied.split("at=")[1]
+        assert copied == f"{base}/gtfs-rt/vehicle-positions?at={moment}" and before <= datetime.fromisoformat(moment).timestamp() <= after
+        assert status_of(copied) == 200
+        p.clean(base)
+    finally:
+        p.close()
+
+
+@pytest.mark.parametrize("query, prefix, named", [
+    ("", "/p/baseline", ""),
+    ("&profile=baseline&seed=7", "", "profile=baseline&seed=7"),
+])
+def test_feed_links_carry_the_profile_and_seed_the_page_names(base, browser, query, prefix, named):
+    p = Page(browser, f"{base}{prefix}/?at={WEEKDAY_0800}{query}")
+    try:
+        p.updates(1)
+        p.page.click("#feeds-toggle")
+        check_feeds(p, base, at=WEEKDAY_0800, prefix=prefix, named=named)
+        p.page.check("#feeds input[value=now]")
+        check_feeds(p, base, prefix=prefix, named=named)
+        with urllib.request.urlopen(f"{base}{p.js('window.__viewer.feeds.version()')}", timeout=30) as r:
+            v = json.load(r)
+        assert (v["profile"], v["seed"]) == ("baseline", 7 if named else v["seed"])
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_four_panel_buttons_fit_one_row_and_the_list_is_reached_with_tab(base, browser):
+    for width, touch in ((1280, False), (390, True)):
+        p = Page(browser, f"{base}/?at={WEEKDAY_0800}", width=width, height=800, has_touch=touch, is_mobile=touch)
+        try:
+            p.updates(1)
+            row = p.js("[...document.querySelectorAll('#panel > .buttons > button')].map((b) => {"
+                       " const r = b.getBoundingClientRect(); return [b.id, r.top, r.bottom, r.right]; })")
+            assert [r[0] for r in row] == ["time-toggle", "legend-toggle", "alerts-toggle", "feeds-toggle"]
+            assert len({round(r[1]) for r in row}) == 1, f"the buttons wrap at {width}: {row}"
+            panel = p.js("document.getElementById('panel').getBoundingClientRect().right")
+            assert all(r[3] <= panel for r in row)
+            if touch:
+                assert all(r[2] - r[1] >= 40 for r in row), row
+            # By keyboard: Enter opens the list, and Tab reaches each feed's buttons.
+            p.page.focus("#feeds-toggle")
+            p.page.keyboard.press("Enter")
+            assert not p.js("document.getElementById('feeds').hidden")
+            reached = []
+            for _ in range(8):
+                p.page.keyboard.press("Tab")
+                reached.append(p.js("document.activeElement.getAttribute('aria-label') || document.activeElement.textContent"))
+            assert "Copy the Vehicle positions link" in reached and "Vehicle positions as JSON" in reached, reached
+            p.clean(base)
+        finally:
+            p.close()
+
+
+def test_copy_feed_link_falls_back_to_selecting_it(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}")
+    try:
+        p.updates(1)
+        # The test origin is localhost, a secure context: stand in for plain http from another host.
+        p.js("Object.defineProperty(window, 'isSecureContext', { value: false })")
+        p.js("Object.defineProperty(navigator, 'clipboard', { value: undefined })")
+        p.page.click("#feeds-toggle")
+        p.page.click("#feeds li[data-feed='5'] .feed-copy")
+        p.page.wait_for_function("document.getElementById('feeds-said').textContent !== ''", timeout=5000)
+        shown, selected, button, said = p.js("""(() => { const li = document.querySelector("#feeds li[data-feed='5']");
+          return [li.querySelector('.feed-path').textContent, getSelection().toString(), li.querySelector('.feed-copy').textContent,
+                  document.getElementById('feeds-said').textContent]; })()""")
+        assert shown == selected == f"{base}/world/map.geojson"
+        assert (button, said) in (("Copied", "Base map link copied"), ("Selected", "Base map link selected: copy it"))
+        p.page.wait_for_function("document.querySelector(\"#feeds li[data-feed='5'] .feed-copy\").textContent === 'Copy'", timeout=5000)
+        p.clean(base)
+    finally:
+        p.close()
