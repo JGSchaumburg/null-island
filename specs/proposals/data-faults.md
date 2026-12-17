@@ -1,6 +1,6 @@
 # Proposal: data faults
 
-Status: a proposal for the owner to read. It is not a spec, and nothing is built from it until the owner accepts it ([proposals](README.md)).
+Status: tabled by the owner on 2026-12-16. SimTA exists to publish clean data, and faults are not in scope for now. This file keeps the design for the day an opt-in fault layer is wanted. Nothing is built from it until the owner accepts it ([proposals](README.md)).
 
 ## Purpose
 
@@ -29,6 +29,10 @@ A tester picks a profile and a fault, runs a tool on the faulted feeds and compa
 | Does it tell riders about a disruption the feed half describes? | Unattached alerts, unreported detours | Shows the alert anyway, and does not plan a trip through a closed street with confidence |
 | Does it survive a schedule change? | Trip id drift | Falls back to the schedule and says so, rather than showing nothing |
 | Does it survive the endpoint failing? | Transport errors | Keeps the last good feed, with its age |
+
+## Scope
+
+SimTA's job is a clean feed that matches a believable system, and nothing here changes that. Faults are a separate layer, off unless a request names one. A request without one gets the same bytes it gets today, and every faulted feed names its faults in a header. The clean feeds stay the product, and the layer is something a tester turns on.
 
 ## The faults
 
