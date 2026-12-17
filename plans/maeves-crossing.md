@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: done
 depends: [schrayer-street-by-the-park]
 specs:
   - specs/world/base-map.md
@@ -7,6 +7,7 @@ specs:
   - specs/world/validation.md
   - specs/behaviors/traffic.md
   - specs/screens/map-viewer.md
+pr: 70
 ---
 
 # Plan: Maeve's Crossing across Zero Lake, and South 7th Street gets its number back
@@ -45,15 +46,23 @@ Out: any stop, station, line, route, headsign or schedule change; any bus route 
 
 ## Validation
 
-- [ ] `null-island validate` passes with every rule (79).
-- [ ] The tests above pass, and every existing test passes.
-- [ ] Every `tools/world/*.py --check` passes.
-- [ ] `null-island gtfs` differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited.
-- [ ] No bus route's path or length, no deadhead's path, length or planned time and no realtime feed changes (step 5).
-- [ ] The viewer draws Maeve's Crossing over Zero Lake with its label at 1280 by 800 and 390 by 800, and South 7th Street's label.
+- [x] `null-island validate` passes with every rule (79).
+- [x] The tests above pass, and every existing test passes.
+- [x] Every `tools/world/*.py --check` passes.
+- [x] `null-island gtfs` differs from `main`'s only in `feed_version`. `tests/test_frozen_history.py` passes unedited.
+- [x] No bus route's path or length, no deadhead's path, length or planned time and no realtime feed changes (step 5).
+- [x] The viewer draws Maeve's Crossing over Zero Lake with its label at 1280 by 800 and 390 by 800, and South 7th Street's label.
 
 ## Risks / unknowns
 
 - **feed_version.** Any map change gives a new `feed_version` and so a new zip digest, by design.
 - **A new road can shorten a deadhead.** A causeway between the ring and the shore road is a new way round the south-east. Step 5 shows whether any deadhead takes it.
 - **A segment over water.** The causeway's midpoint lies on the lake, which no district covers, so the areas rule of the typical day holds it in no district.
+
+## Notes
+
+- The schedule zip changed only in `feed_version`, `f203b20e212c` to `28be90517754`: every other file is byte for byte `main`'s. The TODS export is byte for byte `main`'s. `tests/test_frozen_history.py` passes unedited.
+- Step 5 found no change: 158 pull-outs, pull-ins and repositions between terminals with the same coordinates, lengths and planned times in every service and period, and 24 realtime feeds the same entity for entity, headers included. Four deadheads pass the T on Radius Road on the same path and gain a run and a crossing: Waypoint Garage's pull-out to and pull-in from `stop/bus-0020`, and the repositions between `stop/bus-0001` and `stop/bus-0020`. The first two are in the pinned deadhead digest, which lists segment ids, so it moved in a commit of its own.
+- Route 1 runs 62 segments and crosses 61 intersections mid-trip, the new one at 13,380 m. Route 4 runs 4 and crosses 3, at 4,428 m one way and 3,987 m the other. Both keep their paths and lengths.
+- The street model has 70 roads, 522 intersections and 988 segments, 150 with a scheduled bus. Three count tests gain the two cut blocks, the grid's and the airport's tests take the crossing off with the script's `without()`, and the areas test names the causeway's segment, whose midpoint is on the lake and so in no district.
+- No viewer code changed. Roads draw over the lake fill, so the causeway draws as a `secondary` road across the water, and its label from zoom 15, at `#15/-0.0153/0.0225` at 1280 by 800 and at 390 by 800. South 7th Street's label draws at zoom 16. The README's island screenshot was redrawn; the downtown one does not show the lake.
