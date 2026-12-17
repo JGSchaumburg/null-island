@@ -111,28 +111,36 @@ A **level crossing** is a place where a road crosses a surface rail line at grad
 - A level crossing is not an intersection and does not cut a segment: the street model reads only roads. Traffic may later hold buses at one, as at an intersection.
 - There are 32. 30 were there before the grid reached the ring, untagged: 17 where the Epsilon Line crosses the old grid's streets, 6 where the Headway Line does, and 7 outside downtown, where each line crosses Radius Road and Shore Road, the Headway Line crosses Northeast Boulevard and the Epsilon Line crosses Epsilon Loop Road twice. The other two are new, on West 7th and West 8th Avenues.
 
+### Streets off the grid
+
+Names go on features off the numbered grid ([names on the grid](base-map.md#names-on-the-grid)), and one of them is a street. **Wylie Way** (`road/wylie-way`) is a quiet local street, `residential`, one block from North 4th Street to North 5th Street along the east side of Four Square Park, 11 m from the park as Schrayer Street is on its west. It is written by [`tools/world/four_square_park.py`](../../tools/world/four_square_park.py), at longitude -0.0008, 199.3 m long.
+
+- **Where it meets.** It ends on each street it meets, in a T: `grid-y+4--wylie-way` and `grid-y+5--wylie-way`. It is one segment, `wylie-way/grid-y+4/grid-y+5`. The two blocks it meets are cut in two, 111.3 m and 89.1 m, by the [rule for ids](#ids-are-derived): North 4th Street's `grid-y+4/grid-x-1/grid-x+0` is now `grid-y+4/grid-x-1/wylie-way` and `grid-y+4/wylie-way/grid-x+0`, and North 5th Street's the same. No record named either old id.
+- **What it keeps clear of.** It crosses no rail line, park, building or alignment, so no level crossing is added. The provisional buildings keep clear of it as of any road.
+- **Buses.** No route runs on it, and no bus moves differently for it. Route 7 runs through the T on North 4th Street: its path, its length and its stops are as before, and it has one more run, 33, and one more intersection mid-trip, 32, at 889 m. Every bus pull-out and pull-in keeps its path and planned time, and the three repositions that run along North 4th Street pass the T on the same path, length and time. The typical day is neutral and no record names the new ids, so nothing waits there. It is a street a deadhead may use: today none is shorter for it.
+
 ### One network per island
 
 The roads on one island form one network: from any of them a bus can reach any other over segments and intersections ([T8](validation.md#streets)). A road is on an island when any of it lies within 2 m of that island. Today that is two networks, the main island and Epsilon Isle, where Epsilon Loop Road is alone and Epsilon Bridge carries rail only.
 
 ### The streets today
 
-After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), the roads out of downtown of 2026-12-14, the airport's two roads, and the grid carried out to the ring ([the grid to the ring](#the-grid-to-the-ring)):
+After the 4th Street cleanup of 2026-12-13 ([decision 6](../behaviors/traffic.md#decisions)), the stadium, the university, which added footways and no road, the downtown routes 9, 10 and 11 ([transit-network.md](transit-network.md#downtown-bus-routes)), the roads out of downtown of 2026-12-14, the airport's two roads, the grid carried out to the ring ([the grid to the ring](#the-grid-to-the-ring)) and Wylie Way ([streets off the grid](#streets-off-the-grid)):
 
 | Thing | Downtown grid, out to the ring | Other roads | Total |
 |---|---|---|---|
-| Road features | 58 grid street features: 54 `residential` and the four 4th streets, `secondary` end to end | 10: 8 `primary`, and Epsilon Loop Road and Nanosecond Way, `secondary` | 68 |
-| Intersections | 434 of grid streets alone, and 17 where a grid street meets a road out of downtown: 5 on the old square's edge and 12 in the band | 67: 56 where a grid street meets Radius Road, 10 where a road meets Radius Road or Shore Road, and Airport Way at Nanosecond Way | 518 |
-| Segments | 890 blocks, from 86 m at the ring to 210 m | 92, from 84 m to about 6.2 km: Radius Road's 61, the roads out of downtown cut at the 9th to 11th streets, and the rest | 982 |
-| Segments with a scheduled bus on them | 75: 32 of route 7 and 43 of routes 9, 10 and 11 | 72, 61 of them route 1's on Radius Road | 147 |
+| Road features | 58 grid street features: 54 `residential` and the four 4th streets, `secondary` end to end | 11: 8 `primary`, Epsilon Loop Road and Nanosecond Way, `secondary`, and Wylie Way, `residential` | 69 |
+| Intersections | 434 of grid streets alone, and 17 where a grid street meets a road out of downtown: 5 on the old square's edge and 12 in the band | 67: 56 where a grid street meets Radius Road, 10 where a road meets Radius Road or Shore Road, Airport Way at Nanosecond Way, and Wylie Way's two ends on North 4th and North 5th Streets | 520 |
+| Segments | 892 blocks, from 86 m at the ring to 210 m, two of them cut by Wylie Way | 93, from 84 m to about 6.2 km: Radius Road's 61, the roads out of downtown cut at the 9th to 11th streets, Wylie Way's one block, and the rest | 985 |
+| Segments with a scheduled bus on them | 76: 33 of route 7 and 43 of routes 9, 10 and 11 | 72, 61 of them route 1's on Radius Road | 148 |
 | Segments with two or more bus routes | 8: six blocks of South 4th Street (routes 7 and 11), West 8th Avenue from Equator Street to the first street north (9 and 11), East 2nd Avenue from South 4th to South 5th Street (10 and 11) | 4 | 12 |
 | Segments on a detour path | 22, 15 of them with no scheduled bus | none | 22 |
 
-The intersections by class: 347 of two `residential` streets, 83 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the corners of route 7's ring), 61 of a `primary` road and a `residential` street, 8 of a `primary` road and a `secondary` street, 9 of two `primary` roads, 1 of three `primary` roads (Shore Road, Northeast Boulevard and Airport Way), and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the old square's edge. Of the 982 segments, 89 are `primary`, 97 `secondary` and 796 `residential`.
+The intersections by class: 348 of two `residential` streets, 84 of a `residential` and a `secondary` street, 4 of two `secondary` streets (the corners of route 7's ring), 61 of a `primary` road and a `residential` street, 8 of a `primary` road and a `secondary` street, 9 of two `primary` roads, 1 of three `primary` roads (Shore Road, Northeast Boulevard and Airport Way), and 5 of a `primary` road and two `residential` streets, where the roads out of downtown meet the old square's edge. Of the 985 segments, 89 are `primary`, 98 `secondary` and 798 `residential`.
 
 | Route | Length | Segments | Intersections crossed mid-trip | Stops at an intersection |
 |---|---|---|---|---|
-| 7 Downtown Circulator (loop) | 6,403 m | 32 blocks of about 200 m on the 4th streets | 31, plus the corner where it starts and ends | 4, all at ring corners |
+| 7 Downtown Circulator (loop) | 6,403 m | 33: blocks of about 200 m on the 4th streets, one of them cut in two by Wylie Way | 32, plus the corner where it starts and ends | 4, all at ring corners |
 | 9 Crosstown | 3,798 m | 20: 16 blocks of North 2nd Street and 2 of each 8th Avenue, the first half of one of them | 19 | 5 |
 | 10 East Second Avenue | 2,849 m | 15: 2 of North 8th Street, the first half of one of them, and 13 of East 2nd Avenue, the last 149 m of 199 | 14 | 6 |
 | 11 Zero Market Connector | 3,049 m | 16: 5 of West 8th Avenue, the first half of one of them, 10 of South 4th Street and 149 m of one of East 2nd Avenue | 15 | 4, two of them route 7's ring corner and the crossing with route 10 |
