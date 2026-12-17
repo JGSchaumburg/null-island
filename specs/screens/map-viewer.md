@@ -4,7 +4,7 @@
 
 `/` on the service, and the same page under a profile prefix at `/p/<profile>/` ([endpoints](../api/endpoints.md#the-profile-prefix)). The page's own files, the pinned libraries and glyphs, and the provisional buildings are served under `/viewer/` only, without a prefix ([Assets](#assets)).
 
-The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It also sends `non_revenue=1` on the VehiclePositions reads, and on no other, unless the reader hides deadheads, which the page's URL keeps as `deadheads=0` ([the viewer](../behaviors/non-revenue.md#the-viewer)). It sends no other feed parameter. The page's own address and every link it shows never carry `non_revenue`. The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
+The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It also sends `non_revenue=1` on the VehiclePositions reads, and on no other, unless the reader hides deadheads, which the page's URL keeps as `deadheads=0` ([the viewer](../behaviors/non-revenue.md#the-viewer)). It sends no other feed parameter. The page's own address and every link it shows never carry `non_revenue`, the feeds list's links included ([Feeds](#feeds)). The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
 
 The page also reads `resume`, a speed in the same form as `speed`, which the feeds never see. It names the speed that **Resume** plays at on a page that shows a fixed moment ([Time controls](#time-controls)). It counts only when `speed` is absent or `0`, and a value that is not a speed above 0 and at most 1000 is ignored. Without it, a fixed moment resumes at 1 time.
 
@@ -156,7 +156,7 @@ The viewer shows what the trip updates and alerts feeds say, at the drawn time, 
   - The viewer finds both by walking the modified shape and the trip's scheduled shape from each end while they agree within 3 m at the same distance along them. It needs no stop times.
 - **A temporary stop** of a detour in force, a `Stop` entity that a `replacement_stops` entry of its `TripModifications` names, is drawn at its `stop_lat` and `stop_lon` as a white disc with an amber ring and a bold amber `T`, at every zoom, so it is never taken for a stop of the schedule, which has a grey ring and no letter. Its details on hover or tap give its `stop_name`, `Temporary stop while the detour is in force`, and the header of the detour's alert. Its detour's entry in the alerts list names it (`Temporary stop: West 5th Avenue at Equator Street`). It is drawn only while its detour is.
 - **A stop not served at the drawn time** is marked by a red ring and a red cross on its stop or station, at every zoom, so a closed bus stop shows before the other bus stops are drawn. A stop is not served when an alert in force with effect `NO_SERVICE` or `DETOUR` informs it by `stop_id` (a platform marks its station), or when it is the first or last stop not served of a detour in force (its `start_stop_selector` and `end_stop_selector`). Its details say which routes do not stop there and why, from the alert's header.
-- **The alerts control** is a button labelled **Alerts** beside **Time** and **Legend**, with a count badge: the number of entries in its list at the drawn time. With no entry the badge is hidden and its space kept, so the button never changes width. It has `aria-expanded`, `aria-controls` and an accessible name that says the count (`Alerts, 3 in force`). It opens a list in the panel, as the legend opens, with one entry per alert in force at the drawn time, in feed order:
+- **The alerts control** is a button labelled **Alerts** between **Legend** and **Feeds**, with a count badge: the number of entries in its list at the drawn time. With no entry the badge is hidden and its space kept, so the button never changes width. It has `aria-expanded`, `aria-controls` and an accessible name that says the count (`Alerts, 3 in force`). It opens a list in the panel, as the legend opens, with one entry per alert in force at the drawn time, in feed order:
   - the colour chip and ref of each informed route, and the header,
   - the effect and the cause in plain words (`Detour · Construction`),
   - the active period that holds the drawn time, in the clock's form (`Wed 2026-12-16 00:00 to Wed 2026-12-23 01:00 UTC`, or `Thu 2026-12-17 09:30 to 15:30 UTC` within a day),
@@ -167,6 +167,42 @@ The viewer shows what the trip updates and alerts feeds say, at the drawn time, 
 - **Show on map** highlights what the alert informs: each informed route's alignment drawn wider with a light halo, each informed stop with a ring, and the detour whose alert it is, with its path and closed stretch drawn wider. It fits the camera to those things, keeping the pitch and bearing. Pressing it again, or another alert's button, takes the highlight away or moves it. Only one alert is highlighted at a time, and the highlight goes when the alert is no longer in force.
 - **Cancelled trips** are shown in the alerts list, never as vehicles. A trip is cancelled at `d` when the trip updates feed lists it with `schedule_relationship CANCELED` and its scheduled start (`start_date` and `start_time`) is at or before `d`. The feed lists a cancelled trip only until its scheduled last arrival, so such a trip would be running now. The trips it lists that start within the next hour are counted apart. Each route's line reads `Route 3: 1 trip cancelled now, 3 more in the next hour`. It sits in the entry of an alert in force that informs the route, else in an entry of its own, headed `Cancelled trips`, which counts in the badge. The counts are as of the last trip updates read ([Reading the feeds](#reading-the-feeds)).
 - The list and the badge follow the drawn time: stepping, pausing or playing across an alert's start or end changes them, and they are checked at most every 200 ms of real time, outside the frame's drawing.
+
+### Feeds
+
+The feeds list gives a reader the links to the data the map is drawn from, so they can read the same feeds in their own tools.
+
+- **The Feeds button** is the last of the panel's row, after **Alerts**, with `aria-expanded` and `aria-controls`. It opens the list in the panel, under the row, as the legend opens, and the list scrolls inside the panel. Pressing it again closes the list. Opening it closes the time form, the legend and the alerts list, and opening any of those closes it. Whether it is open is not kept in the URL, as the legend's and the alerts list's are not. Nothing is drawn on the map for it, and the map at rest shows only the button.
+- At the top of the list, `Realtime links:` and a choice of two radio buttons, **this time**, chosen when the page loads, and **now**. It changes the links shown, not the map.
+- Three groups, in this order, each headed by its name and a short line on what kind of files it holds:
+
+  | Group | Its line | Feed | What it is | Path | Second button |
+  |---|---|---|---|---|---|
+  | Realtime | `GTFS Realtime · new every 5 s` | Vehicle positions | `Where each vehicle is and which trip it runs.` | `/gtfs-rt/vehicle-positions` | **JSON** |
+  | | | Trip updates | `Predicted arrivals, delays, cancellations and detours.` | `/gtfs-rt/trip-updates` | **JSON** |
+  | | | Alerts | `Service alerts in force.` | `/gtfs-rt/alerts` | **JSON** |
+  | Schedule | `Zip files · change with each build` | GTFS Schedule | `Stops, routes, trips and timetables.` | `/gtfs/schedule.zip` | **Get** |
+  | | | TODS operations | `Deadheads, depots, runs, the fleet and a week of vehicle assignments.` | `/gtfs/tods.zip` | **Get** |
+  | Map files | `GeoJSON` | Base map | `Land, water, districts, roads and places.` | `/world/map.geojson` | **Get** |
+  | | | Line alignments | `The path of each line and route.` | `/world/alignments.geojson` | **Get** |
+  | | | Street model | `Every street segment and intersection, with ids.` | `/world/streets.geojson` | **Get** |
+
+- Each feed shows its name, its line, its link as a path with its query, without the host, and two buttons. **Copy** copies the link with the page's origin in front. **JSON** opens the realtime link with `format=json` added, in a new tab. **Get** downloads the file (a link with `download`), so the page is never left. Each button's accessible name names its feed: `Copy the Vehicle positions link`, `Vehicle positions as JSON`, `Get Base map`.
+- No file size is shown. A size written into the page would go stale with the next build.
+- A footnote under the groups says that other profiles are under `/p/<profile>/` (`/p/baseline/` runs exactly on schedule), that `/version` describes the running build, with a link to it, and links to the endpoints documentation, [`specs/api/endpoints.md`](../api/endpoints.md) in the repository the **Source** link names.
+
+**The links.** Each link is a fixed request that gives the same answer to anyone who opens it, by the [endpoints](../api/endpoints.md) rules:
+
+- **The profile and seed** are carried only when the page's own URL names them, in the form it names them. Under `/p/<profile>/` every link, files included, starts with the same prefix, a base URL a consumer can keep ([the profile prefix](../api/endpoints.md#the-profile-prefix)). A `profile` or `seed` in the page's query is carried into each realtime link and the `/version` link as the same query parameter, after `at`. A profile chosen by the cookie is not written into any link, since the cookie is the reader's own; the status line names it.
+- **This time:** each realtime link carries `at=<moment>`, ISO 8601 UTC to the second, as the address bar writes it. Paused, the moment is the paused moment. Playing, it is the drawn time on the clock, rounded down to the feed's update step of 5 seconds, at the moment the link is shown, copied or opened. Before the first moment is shown, it is the page's own `at` rounded down to the step, or no time when the page has none. A link never carries `speed` or `from`: it names the moment the reader saw, which any reader can open at any time and get the same bytes, where a running clock would name another moment for each reader. `speed` without `from` is a `400`, so `speed=0` is never written either. TODS operations carries `date=<the UTC date of the moment>`.
+- **Now:** no realtime link carries a time, so each answers the current moment, and TODS operations carries no `date`, so it starts on today's date.
+- GTFS Schedule and the map files carry no parameters. `non_revenue`, `deadheads`, `resume` and every other parameter of the page are never in a link.
+- Realtime links put their parameters in the order `at`, `profile`, `seed`, then `format=json` for **JSON**.
+- While the list is open and playing, the links shown follow the clock: the moment is checked once a second, outside the frame's drawing, and a link is rewritten only when it changes. **Copy** and **JSON** take the moment at the press, so they are never a second behind. The check stops when the list closes.
+
+**Copy.** In a secure context it uses the clipboard API. When that is missing or refuses, the link shown becomes the full link and is selected, and the viewer tries the browser's copy command. The button then reads `Copied`, or `Selected` when the copy command failed too, for 2 seconds, keeping its width, and a polite live region in the list says `Vehicle positions link copied` or `Vehicle positions link selected: copy it`. It never fails silently.
+
+**Cost.** Opening the list starts no work on the map and adds nothing to the frame. Building it and the once-a-second check run outside the map's drawing, and it makes no request; a paused map stays idle with the list open.
 
 ### Details on hover or tap
 
@@ -235,10 +271,11 @@ The line goes away when the clock is running, that is when the drawn time has mo
 ## Actions
 
 - Pan, zoom, rotate and tilt the camera, by mouse, touch and keyboard.
-- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown, and with `Paused` as the speed while the time controls hold the map still. Besides the camera and the alerts list, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
+- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown, and with `Paused` as the speed while the time controls hold the map still. Besides the camera, the alerts list and the feeds list, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
 - Pause, resume, step and copy a link to the moment shown ([Time controls](#time-controls)).
 - Hover or tap for details ([Details on hover or tap](#details-on-hover-or-tap)).
 - Open the alerts list and show an alert on the map ([Disruptions](#disruptions)). Showing an alert moves the camera only.
+- Open the feeds list, choose whether its realtime links name the moment shown or now, and copy, open or download a feed ([Feeds](#feeds)). It reads; it changes nothing on the map.
 - Nothing else. There are no controls that change the world, the schedule or the vehicles.
 
 ## Time controls
@@ -293,7 +330,7 @@ The URL stays the session: a reload, and a copy of the address bar, always says 
 
 The bar is one row that fits a 390 pixel wide phone screen beside the map controls. Its buttons are at least 40 pixels tall, with a visible focus ring. The legend keeps its toggle in view.
 
-The **Time**, **Legend** and **Alerts** buttons are one row at 390 pixels, at least 40 pixels tall on a touch screen, with the same focus ring. The alerts list scrolls inside the panel, which never runs off the screen, and each **Show on map** button is reached with Tab.
+The **Time**, **Legend**, **Alerts** and **Feeds** buttons are one row in the 300 pixel panel and at 390 pixels, at least 40 pixels tall on a touch screen, with the same focus ring. Their side padding is 8 pixels, 2 less than other buttons', so the four fit. The alerts list and the feeds list scroll inside the panel, which never runs off the screen, and each **Show on map** button and each feed's buttons are reached with Tab.
 
 ## Navigation
 
@@ -325,7 +362,7 @@ Measured with the prototype on 2026-12-12, 500 vehicles, no dropped frames on ei
 ## Principles
 
 **Inherited**
-- [Display only](../principles.md#display-only): camera controls and the choice of time only. The details label and the alerts list read; they never write.
+- [Display only](../principles.md#display-only): camera controls and the choice of time only. The details label, the alerts list and the feeds list read; they never write.
 - [One source of truth](../principles.md#one-source-of-truth): the viewer reads the same public feeds as any client, never a private channel.
 - [Legible over realistic](../principles.md#legible-over-realistic): plain looks, so the data stays readable.
 - [Deterministic](../principles.md#deterministic): the URL says which moment is shown, so two people with the same URL see the same vehicles, detours and alerts. While paused the address bar is kept in step with the frame, so a copied address is the frame.

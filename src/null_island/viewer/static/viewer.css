@@ -81,6 +81,10 @@ button:disabled:hover { background: #fff; }
 #legend .stops.hint { margin-top: 2px; font-size: 12px; color: #4a4a4a; }
 #details .ghost-line { font-weight: 600; color: #4a4a4a; }
 
+/* The row's four buttons, Time, Legend, Alerts and Feeds, fit one row in the 300 pixel panel at 8 pixels of side
+   padding (specs/screens/map-viewer.md#layout). */
+#panel > .buttons > button { padding-left: 8px; padding-right: 8px; }
+
 #alerts-toggle { display: inline-flex; align-items: center; gap: 5px; }
 #alerts-toggle .count { display: inline-block; min-width: 1.5em; box-sizing: border-box; padding: 0 4px; border-radius: 9px;
   background: #a1140a; color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -102,6 +106,36 @@ button:disabled:hover { background: #fff; }
 #alerts .alert-temp { margin: 3px 0; display: flex; align-items: center; gap: 5px; }
 #alerts .temp-mark { flex: none; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid #b35900; border-radius: 50%;
   color: #b35900; font-size: 10px; font-weight: 700; line-height: 12px; text-align: center; }
+
+/* The feeds list (specs/screens/map-viewer.md#feeds), in the legend's and the alerts list's style. */
+#feeds { margin-top: 8px; border-top: 1px solid #ddd; padding-top: 4px; font-size: 13px; }
+#feeds .feeds-mode { margin: 4px 0 0; color: #3d3d3d; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+#feeds .feeds-mode label { display: inline-flex; align-items: center; gap: 4px; color: #1d1d1d; font-size: 13px; cursor: pointer; }
+#feeds .feeds-mode input { margin: 0; }
+#feeds h2 { font-size: 13px; margin: 8px 0 1px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
+#feeds h2 .kind { font-weight: normal; font-size: 12px; color: #4a4a4a; }
+#feeds ul { list-style: none; margin: 0; padding: 0; }
+#feeds li { padding: 4px 0; border-bottom: 1px solid #eee; }
+#feeds li:last-child { border-bottom: 0; }
+#feeds .feed-head { display: flex; align-items: center; gap: 5px; }
+#feeds .feed-name { font-weight: 600; flex: 1; }
+#feeds .feed-head button, #feeds .feed-head a { font-size: 12px; padding: 1px 7px; line-height: 18px; box-sizing: border-box;
+  border: 1px solid #8a8a8a; border-radius: 5px; background: #fff; color: #1d1d1d; text-decoration: none; text-align: center; }
+#feeds .feed-head .feed-copy { width: 4.8em; padding-left: 0; padding-right: 0; }
+@media (hover: hover) { #feeds .feed-head a:hover { background: #f0f0f0; } }
+#feeds .feed-what { color: #3d3d3d; font-size: 12px; line-height: 1.3; }
+#feeds code { display: block; font: 11px/1.35 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; color: #1a4f9c;
+  word-break: break-all; margin-top: 1px; }
+#feeds .feeds-foot { margin: 6px 0 2px; font-size: 12px; color: #3d3d3d; }
+#feeds .feeds-foot a { color: #1a4f9c; }
+#feeds .feeds-foot code { display: inline; color: #1d1d1d; font-size: 11px; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0; }
+@media (pointer: coarse) {
+  #feeds .feed-head button, #feeds .feed-head a { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  #feeds .feed-head a { padding: 0 10px; }
+  #feeds .feeds-mode label { min-height: 40px; }
+}
 
 #details {
   position: absolute; right: 8px; bottom: 44px; width: 300px; max-width: calc(100% - 16px); box-sizing: border-box;
