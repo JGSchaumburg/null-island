@@ -70,7 +70,7 @@ Built with `non-revenue-realtime` ([the non-revenue flag](../behaviors/non-reven
 - TripUpdates and Alerts accept it and answer the same bytes with it or without it, so the three feeds can share one query string.
 - `non_revenue=0`, or no `non_revenue`, is the public feed. Its bytes and headers are exactly those of a request without the parameter. Any other value, an empty one included, is a `400` with `parameter` `non_revenue`, checked after `format` and before the calendar range. Given twice, it is a `400` like any parameter.
 - The `ETag` of VehiclePositions with `non_revenue=1` differs from the one without it ([caching](#caching)). TripUpdates and Alerts keep the `ETag` they have without it, since their bytes are the same.
-- The links this project publishes, in the README, this table and any documentation for feed consumers, show the feeds without the flag. The map viewer sets it ([map viewer](../screens/map-viewer.md#map)).
+- The links this project publishes, in the README, this table and any documentation for feed consumers, show the feeds without the flag, and so does the map viewer's feeds list ([feeds](../screens/map-viewer.md#feeds)). The map viewer sets it on its own reads ([map viewer](../screens/map-viewer.md#map)).
 
 ### Time parameters
 
