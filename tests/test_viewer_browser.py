@@ -85,8 +85,10 @@ def browser():
 class Page:
     """One page load, with its console errors and every URL it requested."""
 
-    def __init__(self, browser, url, width=1024, height=700, **options):
+    def __init__(self, browser, url, width=1024, height=700, limits=None, **options):
         self.page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1, **options)
+        if limits:
+            self.page.add_init_script(f"window.__viewerLimits = {json.dumps(limits)};")
         self.errors, self.requests = [], []
         self.page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
@@ -3185,6 +3187,262 @@ def test_copy_feed_link_falls_back_to_selecting_it(base, browser):
         assert shown == selected == f"{base}/world/map.geojson"
         assert (button, said) in (("Copied", "Base map link copied"), ("Selected", "Base map link selected: copy it"))
         p.page.wait_for_function("document.querySelector(\"#feeds li[data-feed='5'] .feed-copy\").textContent === 'Copy'", timeout=5000)
+        p.clean(base)
+    finally:
+        p.close()
+
+
+# Landing (specs/screens/map-viewer.md#landing): an address with neither `at` nor `speed` plays at 60 times from the
+# real time the page loaded, and says so in the landing note. The real time decides how many vehicles run, so these
+# tests check the clock and the motion rule, and count vehicles only through the rule's own check.
+
+def positions_reads(p):
+    return [u for u in p.requests if "/gtfs-rt/vehicle-positions" in u]
+
+
+def query_of(url):
+    from urllib.parse import parse_qs, urlsplit
+    return {k: v[0] for k, v in parse_qs(urlsplit(url).query, keep_blank_values=True).items()}
+
+
+def wait_running(p):
+    p.page.wait_for_function("window.__viewer.running || window.__viewer.errors.length", timeout=120000)
+
+
+NOTE_SHOWN = "!document.getElementById('landing-note').hidden"
+
+
+def test_a_plain_landing_plays_at_60_times_from_now(base, browser):
+    loaded = time.time()
+    p = Page(browser, f"{base}/")
+    try:
+        entries = p.js("history.length")
+        p.updates(3)
+        wait_running(p)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed]") == [True, 60]
+        assert "60x" in p.js("document.getElementById('status').textContent")
+        # The feeds are read as if the address said speed=60, from the real time the page loaded, with no `at`.
+        for url in positions_reads(p):
+            q = query_of(url)
+            assert q.get("speed") == "60" and "at" not in q and q.get("non_revenue") == "1", url
+            frm = datetime.fromisoformat(q["from"].replace("Z", "+00:00")).timestamp()
+            assert loaded - 5 < frm < time.time(), url
+        # The clock starts at the real time and runs at about 60 times it.
+        d0, r0 = p.js("[window.__viewer.state.fleet.drawnTime(performance.now()), Date.now() / 1000]")
+        assert loaded - 120 < d0 < r0 + 60 * (r0 - loaded) + 60
+        p.page.wait_for_timeout(4000)
+        d1, r1 = p.js("[window.__viewer.state.fleet.drawnTime(performance.now()), Date.now() / 1000]")
+        assert 30 <= (d1 - d0) / (r1 - r0) <= 120, (d1 - d0) / (r1 - r0)
+        # The address is left as loaded: no query, no history entry.
+        assert p.js("location.search") == "" and p.js("history.length") == entries
+        # The time form shows 60x.
+        p.page.click("#time-toggle")
+        assert p.js("document.getElementById('time-speed').value") == "60"
+        # The motion rule holds from a cold landing.
+        check = p.js("window.__viewer.state.fleet.check(performance.now())")
+        assert check["aheadOfLatestUpdate"] == 0 and check["behindPreviousDrawn"] == 0, check
+        assert check["fasterThanBound"] == 0 and check["offPath"] == 0 and check["maxOffShapeM"] < 0.5, check
+        # Polling follows the rule for a fast clock: at most once a second, and a slow answer skips polls, never more.
+        n0 = len(positions_reads(p))
+        p.page.wait_for_timeout(5000)
+        assert 1 <= len(positions_reads(p)) - n0 <= 6
+        p.clean(base)
+    finally:
+        p.close()
+
+
+@pytest.mark.parametrize("query, playing, speed, step", [
+    ("?speed=0", False, 1, 5),
+    ("?speed=1", True, 1, 5),
+    ("?speed=10", True, 10, 10),
+    (f"?at={WEEKDAY_0800}", False, 1, 5),
+    (f"?at={WEEKDAY_0800}&resume=60", False, 60, 60),
+    (f"?at={WEEKDAY_0800}&speed=300", True, 300, 300),
+])
+def test_a_speed_or_moment_in_the_address_is_kept_and_shows_no_note(base, browser, query, playing, speed, step):
+    p = Page(browser, f"{base}/{query}")
+    try:
+        p.updates(1)
+        wait_running(p)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed, window.__viewer.stepS()]") == [playing, speed, step]
+        given = query_of(f"{base}/{query}")
+        for url in positions_reads(p)[:1]:
+            q = query_of(url)
+            assert q.get("speed") == given.get("speed") and q.get("at") == given.get("at"), url
+            assert ("from" in q) == ("speed" in given), url
+        p.page.wait_for_timeout(1500)
+        assert p.js("document.getElementById('landing-note').hidden")
+        assert p.js("location.search") == query
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_reduced_motion_lands_at_real_time_with_no_note(base, browser):
+    p = Page(browser, f"{base}/", reduced_motion="reduce")
+    try:
+        p.updates(2)
+        wait_running(p)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed]") == [True, 1]
+        for url in positions_reads(p):
+            q = query_of(url)
+            assert not {"at", "speed", "from"} & set(q), url
+        p.page.wait_for_timeout(1500)
+        assert p.js("document.getElementById('landing-note').hidden")
+        p.page.click("#time-toggle")
+        assert p.js("document.getElementById('time-speed').value") == "1"
+        # Now at 1x is this landing's speed, so it writes no time.
+        p.page.click("#time-now")
+        p.page.wait_for_function("window.__viewer && window.__viewer.ready", timeout=120000)
+        assert p.js("location.search") == ""
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_pausing_a_landing_writes_resume_60_and_its_link_opens_the_same_frame(base, browser):
+    p = Page(browser, f"{base}/#14/0/0/0/50", permissions=["clipboard-read", "clipboard-write"])
+    try:
+        p.updates(2)
+        wait_running(p)
+        p.page.click("#play-pause")
+        frame = settle(p)
+        link = p.js("window.__viewer.link()")
+        assert re.fullmatch(re.escape(base) + r"/\?at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ&resume=60#[\d.\-/]+", link), link
+        assert p.js("location.href") == link
+        p.page.click("#copy-link")
+        p.page.wait_for_function("document.getElementById('flash').textContent === 'Link copied'")
+        assert p.js("navigator.clipboard.readText()") == link
+        q = Page(browser, link)
+        try:
+            q.updates(1)
+            again = settle(q)
+            assert again["clock"] == frame["clock"] and again["d"] == frame["d"]
+            assert set(again["v"]) == set(frame["v"])
+            if frame["v"]:
+                assert farthest_m(frame, again) < 2
+            assert q.js("[window.__viewer.time.playing, window.__viewer.time.speed, window.__viewer.stepS()]") == [False, 60, 60]
+            assert q.js("document.getElementById('landing-note').hidden")
+            q.clean(base)
+        finally:
+            q.close()
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_now_loads_the_current_moment_at_the_forms_speed(base, browser):
+    p = Page(browser, f"{base}/?at={WEEKDAY_0800}&seed=7")
+    try:
+        p.updates(1)
+        p.page.click("#time-toggle")
+        p.page.select_option("#time-speed", "1")
+        p.page.click("#time-now")
+        p.page.wait_for_url(re.compile(r"/\?speed=1&seed=7(#|$)"), timeout=30000)
+        p.page.wait_for_function("window.__viewer && window.__viewer.ready", timeout=120000)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed]") == [True, 1]
+        p.page.click("#time-toggle")
+        p.page.select_option("#time-speed", "60")
+        p.page.click("#time-now")
+        p.page.wait_for_url(re.compile(r"/\?seed=7(#|$)"), timeout=30000)
+        p.page.wait_for_function("window.__viewer && window.__viewer.ready", timeout=120000)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed]") == [True, 60]
+        p.page.click("#time-toggle")
+        p.page.select_option("#time-speed", "0")
+        p.page.click("#time-now")
+        p.page.wait_for_url(re.compile(r"/\?speed=0&seed=7(#|$)"), timeout=30000)
+        p.page.wait_for_function("window.__viewer && window.__viewer.ready", timeout=120000)
+        assert p.js("window.__viewer.time.playing") is False
+    finally:
+        p.close()
+
+
+# The landing note (specs/screens/map-viewer.md#the-landing-note).
+
+def rect(p, selector):
+    return p.js(f"(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();"
+                " return [r.left, r.top, r.right, r.bottom]; })()")
+
+
+def overlaps(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_the_landing_note_says_where_the_clock_starts_and_covers_nothing(base, browser, width):
+    p = Page(browser, f"{base}/", width=width, height=800, limits={"note": 60000})
+    try:
+        p.updates(1)
+        p.page.wait_for_function(NOTE_SHOWN, timeout=120000)
+        text = p.js("document.getElementById('landing-text').textContent")
+        m = re.fullmatch(r"Starting from (\d\d):(\d\d) island time @ 60x", text)
+        assert m, text
+        # The drawn time when it showed, in island time, which is the clock's UTC: within a few simulated minutes of
+        # the clock now, which runs on at 60 times.
+        clock = p.js("document.getElementById('clock').textContent")
+        hh, mm = re.search(r" (\d\d):(\d\d):\d\d UTC$", clock).groups()
+        assert (int(hh) * 60 + int(mm) - int(m[1]) * 60 - int(m[2])) % 1440 <= 5, (text, clock)
+        assert p.js("document.getElementById('landing-note').getAttribute('role')") == "status"
+        assert p.js("document.getElementById('landing-close').getAttribute('aria-label')") == "Close this note"
+        assert not p.js("document.getElementById('landing-note').contains(document.activeElement)"), "it took the focus"
+        note = rect(p, "#landing-note")
+        assert 0 <= note[0] and note[2] <= width and 0 <= note[1] and note[3] <= 800
+        for other in ["#clock", "#alerts-toggle", ".maplibregl-ctrl-top-right", "#note", "#panel"]:
+            assert not overlaps(note, rect(p, other)), other
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_switch_to_real_time_loads_1x_and_closes_the_note(base, browser):
+    p = Page(browser, f"{base}/?seed=7&deadheads=0", limits={"note": 60000})
+    try:
+        p.updates(1)
+        p.page.wait_for_function(NOTE_SHOWN, timeout=120000)
+        p.page.click("#landing-real")
+        p.page.wait_for_url(re.compile(r"/\?speed=1&seed=7&deadheads=0(#|$)"), timeout=30000)
+        p.page.wait_for_function("window.__viewer && window.__viewer.ready", timeout=120000)
+        p.updates(1)
+        wait_running(p)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed]") == [True, 1]
+        assert p.js("document.getElementById('landing-note').hidden")
+        p.clean(base)
+    finally:
+        p.close()
+
+
+@pytest.mark.parametrize("how", ["button", "escape"])
+def test_the_landing_note_closes_by_its_button_and_escape(base, browser, how):
+    p = Page(browser, f"{base}/", limits={"note": 60000})
+    try:
+        p.updates(1)
+        p.page.wait_for_function(NOTE_SHOWN, timeout=120000)
+        if how == "button":
+            p.page.click("#landing-close")
+        else:
+            p.page.keyboard.press("Escape")
+        p.page.wait_for_function("document.getElementById('landing-note').hidden", timeout=3000)
+        assert p.js("[window.__viewer.time.playing, window.__viewer.time.speed]") == [True, 60]
+        p.clean(base)
+    finally:
+        p.close()
+
+
+def test_the_landing_note_goes_after_its_time_and_waits_while_hovered_or_focused(base, browser):
+    p = Page(browser, f"{base}/", limits={"note": 1500})
+    try:
+        p.updates(1)
+        p.page.wait_for_function(NOTE_SHOWN, timeout=120000)
+        p.page.hover("#landing-text")
+        p.page.wait_for_timeout(2500)
+        assert p.js(NOTE_SHOWN), "it went while hovered"
+        # The focus comes in while the pointer is still over it, so a busy page cannot let the time run between the two.
+        p.page.focus("#landing-real")
+        p.page.mouse.move(600, 300)
+        p.page.wait_for_timeout(2500)
+        assert p.js(NOTE_SHOWN), "it went while focused"
+        p.js("document.activeElement.blur()")
+        p.page.wait_for_function("document.getElementById('landing-note').hidden", timeout=10000)
         p.clean(base)
     finally:
         p.close()

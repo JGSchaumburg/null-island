@@ -4,7 +4,7 @@
 
 `/` on the service, and the same page under a profile prefix at `/p/<profile>/` ([endpoints](../api/endpoints.md#the-profile-prefix)). The page's own files, the pinned libraries and glyphs, and the provisional buildings are served under `/viewer/` only, without a prefix ([Assets](#assets)).
 
-The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. It also sends `non_revenue=1` on the VehiclePositions reads, and on no other, unless the reader hides deadheads, which the page's URL keeps as `deadheads=0` ([the viewer](../behaviors/non-revenue.md#the-viewer)). It sends no other feed parameter. The page's own address and every link it shows never carry `non_revenue`, the feeds list's links included ([Feeds](#feeds)). The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
+The page passes `at`, `speed`, `profile` and `seed` from its own query string to the realtime feeds, as described in [endpoints](../api/endpoints.md#time-parameters). When `speed` is given, the viewer adds `from`, set to the real time the page loaded. A page whose address names neither `at` nor `speed` plays at the landing speed, 60 times, and reads the feeds as if its address said `speed=60`: `speed=60&from=<the real time the page loaded>`, while its own address stays as it was loaded ([Landing](#landing)). It also sends `non_revenue=1` on the VehiclePositions reads, and on no other, unless the reader hides deadheads, which the page's URL keeps as `deadheads=0` ([the viewer](../behaviors/non-revenue.md#the-viewer)). It sends no other feed parameter. The page's own address and every link it shows never carry `non_revenue`, the feeds list's links included ([Feeds](#feeds)). The camera position is kept in the URL hash as `#zoom/lat/lon/bearing/pitch`.
 
 The page also reads `resume`, a speed in the same form as `speed`, which the feeds never see. It names the speed that **Resume** plays at on a page that shows a fixed moment ([Time controls](#time-controls)). It counts only when `speed` is absent or `0`, and a value that is not a speed above 0 and at most 1000 is ignored. Without it, a fixed moment resumes at 1 time.
 
@@ -223,7 +223,7 @@ Hovering over a vehicle, station, bus stop, stadium name or airport name with a 
 
 ### Clock
 
-A small clock shows the simulated date, weekday and time (UTC) of the vehicles as drawn, and the speed. It shows the drawn time ([the rule for smooth motion](#vehicles)), so the clock always matches the positions on screen. It updates with the animation. Beside it is the number of vehicles in service, and, while any are drawn, the number not in service.
+A small clock shows the simulated date, weekday and time (UTC) of the vehicles as drawn, and the speed. That time is island time: Null Island, at latitude 0 and longitude 0, keeps UTC all year, so island time and UTC are one clock, and the page shows no other. It shows the drawn time ([the rule for smooth motion](#vehicles)), so the clock always matches the positions on screen. It updates with the animation. Beside it is the number of vehicles in service, and, while any are drawn, the number not in service.
 
 The status line says `paused` while the time stands still, and the speed while it runs, so it never claims the map is moving when it is not. After it, in the error colour, it names a trip updates or alerts read that failed ([Reading the feeds](#reading-the-feeds)), and `Reconnecting` while the positions cannot be read ([Loading and failures](#loading-and-failures)).
 
@@ -268,17 +268,41 @@ The line goes away when the clock is running, that is when the drawn time has mo
 
 **Play and pause while loading.** Until the first moment is shown, **Step back**, **Step forward** and **Copy link** are disabled, and **Pause** is disabled only until the page's script has run. After that a press of **Pause**, or of Space, is kept: the button shows its new state at once, the status line says what it will do (`paused` or the speed), and it takes effect when the first moment is shown. A page loaded playing and paused while loading shows the first update's moment, rounded down to the step, paused. A page loaded paused and resumed while loading plays from its moment once it is shown. A press is never lost.
 
-**What the page exposes for its tests.** `window.__viewer.loading` is the loading line's words while it shows, else `null`; `window.__viewer.problem` is the failure message while it shows, else `null`; `window.__viewer.reconnecting` is `true` while `Reconnecting` shows; `window.__viewer.running` turns `true` when the loading line goes away for good. A test may shorten the limits above by setting `window.__viewerLimits` (`stall`, `poll`, `map` and `context`, in milliseconds) before the script runs.
+**What the page exposes for its tests.** `window.__viewer.loading` is the loading line's words while it shows, else `null`; `window.__viewer.problem` is the failure message while it shows, else `null`; `window.__viewer.reconnecting` is `true` while `Reconnecting` shows; `window.__viewer.running` turns `true` when the loading line goes away for good. A test may shorten the limits above by setting `window.__viewerLimits` (`stall`, `poll`, `map` and `context`, in milliseconds) before the script runs, and the landing note's time by `note` ([The landing note](#the-landing-note)).
 
 ## Actions
 
 - Pan, zoom, rotate and tilt the camera, by mouse, touch and keyboard.
-- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page with no time parameters. The form starts filled with the time being shown, and with `Paused` as the speed while the time controls hold the map still. Besides the camera, the alerts list and the feeds list, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
+- Choose the time the map shows. A small time form sets a date, a time of day and a speed (paused, 1, 10, 60 or 300 times), and loads the page with them in the URL: `?at=<date>T<time>:00Z` and, unless paused, `&speed=<n>`, keeping the page's path and its `profile` and `seed`. A **Now** button loads the page at the current moment at the form's speed: with no time parameters when that is the landing speed ([Landing](#landing)), else `?speed=<n>`, `speed=0` for `Paused`. So `Now` at 1x is the real time, read live, since the feed's `at` defaults to `from`. The form starts filled with the time being shown and the speed playing, so a plain landing shows `60x`, and with `Paused` as the speed while the time controls hold the map still. Besides the camera, the alerts list and the feeds list, the time form and the time controls are the only controls, and they only change which moment is read from the feed ([Display only](../principles.md#display-only)).
 - Pause, resume, step and copy a link to the moment shown ([Time controls](#time-controls)).
 - Hover or tap for details ([Details on hover or tap](#details-on-hover-or-tap)).
 - Open the alerts list and show an alert on the map ([Disruptions](#disruptions)). Showing an alert moves the camera only.
 - Open the feeds list, choose whether its realtime links name the moment shown or now, and copy, open or download a feed ([Feeds](#feeds)). It reads; it changes nothing on the map.
 - Nothing else. There are no controls that change the world, the schedule or the vehicles.
+
+## Landing
+
+A visitor who opens the page with neither `at` nor `speed` in its address lands on the current moment, playing at 60 times, so the vehicles visibly move. At 1 time a bus covers a few metres a second and the map looks still (the owner, 2026-12-17: "let's have the site default to 60x time when you land").
+
+- The clock starts from the real time the page loaded: the feeds are read with `speed=60&from=<that time>`, and `at` defaults to `from` ([endpoints](../api/endpoints.md#time-parameters)). The status line and the time form say `60x`. Steps are one minute, as at any 60 times. `resume` on such a page is ignored, as on any page that plays.
+- An address that names `speed`, `speed=0` and `speed=1` among them, plays or stops at that speed as it always has. An address with `at` and no `speed` is a fixed moment, paused, as it always has been ([Pause and resume](#pause-and-resume)): every link **Copy link** has given names its moment that way, and it must open the same frame for everyone.
+- With `prefers-reduced-motion: reduce` the landing speed is 1 time, read with no time parameters, as every landing was before 2026-12-17. Sixty times is motion such a visitor asked not to be shown, and the map at 1 time still says what is running now. The time form then shows `1x`.
+- The viewer keeps no speed of its own: no cookie, no storage. The address alone says the speed, and the landing speed is what an address with neither `at` nor `speed` means.
+- The clock runs ahead of the real time, one simulated hour each real minute. The feeds answer any moment in the calendar range ([endpoints](../api/endpoints.md#time-parameters)), which runs to 2099, and no rule keeps the map at or before the real time: the clock always names the moment it shows. Past midnight UTC the date on the clock turns and the alerts are read again, by [Reading the feeds](#reading-the-feeds).
+- Cost. A landing reads positions once a second, trip updates every 5 seconds and alerts once each simulated day (each 24 real minutes): about 72 requests a minute, against about 14 at 1 time (12 positions reads and 2 trip updates reads). Each landing's feed addresses carry its own `from`, so a shared cache cannot answer one landing from another's.
+
+### The landing note
+
+When a landing at 60 times starts, a short note says so and offers the real time.
+
+- It shows once, when the clock first runs on a page whose address names neither `at` nor `speed` and that plays at 60 times. It never shows on a page whose address names `at` or `speed`, on a landing at 1 time, or when the speed changes later.
+- Its words: `Starting from 20:30 island time @ 60x`, the drawn time when it shows, in island time as the clock gives it ([Clock](#clock)), to the minute, and the speed.
+- **Switch to real time** loads the page with `?speed=1`, keeping the path, `profile`, `seed`, `deadheads=0` and the camera, the page **Now** gives with `1x` chosen ([Actions](#actions)), and so closes the note.
+- A close button, named `Close this note`, and Escape close it at once.
+- It closes by itself 8 seconds after it shows, fading out over 0.4 seconds. The 8 seconds stop while the pointer is over it or the focus is inside it, and run on from where they stopped when both leave, so a keyboard user reaches its buttons before it goes. With `prefers-reduced-motion: reduce` it appears and goes without a fade.
+- It never takes the focus. It is a `role="status"` region, so a screen reader announces it politely.
+- It sits at the bottom, just right of the panel and above the fixed note, clear of the panel's clock and its buttons, the alerts badge, the map's zoom and compass buttons and the fixed note, at 1280 by 800 and at 390 by 800. On a narrow screen it spans the width above the fixed note. It uses the panel's font, colours, corner radius and shadow.
+- It is one timer and no work in the frame. A test may shorten its 8 seconds by setting `window.__viewerLimits.note`, in milliseconds.
 
 ## Time controls
 
@@ -314,7 +338,7 @@ The URL stays the session: a reload, and a copy of the address bar, always says 
 - While paused, after Pause and after every step, the viewer rewrites the address with `history.replaceState`, never a reload and never a new history entry: `?at=<moment>&resume=<speed>`, keeping `profile`, `seed`, the path and the camera hash. `<moment>` is ISO 8601 UTC to the second, `2027-03-01T08:03:15Z`, with its colons unescaped. With no `speed`, the URL names a fixed moment ([endpoints](../api/endpoints.md#time-parameters)). `resume` is written only when Resume would play at another speed than 1.
 - After Resume the address becomes `?at=<paused moment>&speed=<speed>`, the same URL the time form writes, so a reload plays from the moment Resume was pressed.
 - A reload while paused shows the same frame, paused, and Resume then plays at the same speed as before the reload.
-- Until a time control is pressed the address is left as it was loaded, so `?at=…&speed=60` and `?at=…` work as they always have.
+- Until a time control is pressed the address is left as it was loaded, so `?at=…&speed=60` and `?at=…` work as they always have, and a plain landing stays `/`: the landing speed is the speed a page with no time parameters plays at, so it is never written into the address. Pausing it writes `?at=<moment>&resume=60` by the first rule, since a page with `at` and no `resume` resumes at 1 time.
 
 ### Copy link
 
