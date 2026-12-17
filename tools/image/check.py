@@ -29,6 +29,7 @@ import urllib.parse
 import urllib.request
 
 AT = "2027-03-01T08:00:00Z"
+TODS_DATE = "2027-03-01"   # the start date of the TODS export it fetches
 FEEDS = ("vehicle-positions", "trip-updates", "alerts")
 PROTOBUF = "application/x-protobuf"
 GEOJSON = "application/geo+json"
@@ -62,7 +63,7 @@ def requests(manifest):
     """Every (path, content type) to check."""
     now = int(time.time())
     out = [("/healthz", "text/plain"), ("/version", "application/json"),
-           ("/gtfs/schedule.zip", "application/zip"),
+           ("/gtfs/schedule.zip", "application/zip"), (f"/gtfs/tods.zip?date={TODS_DATE}", "application/zip"),
            ("/world/map.geojson", GEOJSON), ("/world/alignments.geojson", GEOJSON), ("/world/streets.geojson", GEOJSON),
            ("/", "text/html"), ("/viewer/viewer.js", "text/javascript"), ("/viewer/viewer.css", "text/css"),
            ("/viewer/buildings.geojson", GEOJSON)]
@@ -73,7 +74,8 @@ def requests(manifest):
     for profile in ("baseline", "realistic"):
         p = f"/p/{profile}"
         out += [(f"{p}/", "text/html"), (p, "text/html"), (f"{p}/version", "application/json"),
-                (f"{p}/gtfs/schedule.zip", "application/zip"), (f"{p}/world/map.geojson", GEOJSON),
+                (f"{p}/gtfs/schedule.zip", "application/zip"), (f"{p}/gtfs/tods.zip?date={TODS_DATE}", "application/zip"),
+                (f"{p}/world/map.geojson", GEOJSON),
                 (f"{p}/world/alignments.geojson", GEOJSON), (f"{p}/world/streets.geojson", GEOJSON)]
         out += [(f"{p}/gtfs-rt/{feed}?at={AT}", PROTOBUF) for feed in FEEDS]
     for entry in manifest:
