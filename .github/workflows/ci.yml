@@ -96,7 +96,8 @@ jobs:
           exit $status
 
   gtfs:
-    # Check 3 (two builds, same bytes) and check 4 (the validator gate). The zip and the validator's
+    # Check 3 (two builds, same bytes, for the schedule and the TODS export) and check 4 (the validator gate, on
+    # the schedule and on the schedule with the TODS supplements applied). The zip and the validator's
     # reports are kept as a run artifact whatever the outcome.
     name: GTFS Schedule (build twice, validator gate)
     runs-on: ubuntu-24.04
@@ -122,6 +123,13 @@ jobs:
           null-island gtfs --root "$second" --out "$second/schedule.zip"
           cmp dist/gtfs/schedule.zip "$second/schedule.zip"
           sha256sum dist/gtfs/schedule.zip "$second/schedule.zip"
+      - name: Build the TODS export twice, the second from the clean export, and compare
+        run: |
+          second="$RUNNER_TEMP/second-build"
+          null-island tods --applied dist/gtfs/applied.zip
+          null-island tods --root "$second" --out "$second/tods.zip"
+          cmp dist/gtfs/tods.zip "$second/tods.zip"
+          sha256sum dist/gtfs/tods.zip "$second/tods.zip"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -150,6 +158,10 @@ jobs:
         env:
           GTFS_VALIDATOR_JAR: ${{ steps.pin.outputs.jar }}
         run: tools/gtfs-validator/run.sh dist/gtfs/schedule.zip dist/gtfs/validator
+      - name: Run the validator and the gate on the schedule with the TODS supplements applied
+        env:
+          GTFS_VALIDATOR_JAR: ${{ steps.pin.outputs.jar }}
+        run: tools/gtfs-validator/run.sh dist/gtfs/applied.zip dist/gtfs/validator-applied
       - name: Keep the feed and the reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -160,6 +172,11 @@ jobs:
             dist/gtfs/validator/report.json
             dist/gtfs/validator/report.html
             dist/gtfs/validator/system_errors.json
+            dist/gtfs/tods.zip
+            dist/gtfs/applied.zip
+            dist/gtfs/validator-applied/report.json
+            dist/gtfs/validator-applied/report.html
+            dist/gtfs/validator-applied/system_errors.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -191,7 +208,7 @@ jobs:
           at=2027-03-01T08:00:00Z
           now=$(date +%s)
           status=0
-          for path in /healthz /version /gtfs/schedule.zip /world/map.geojson /world/alignments.geojson \
+          for path in /healthz /version /gtfs/schedule.zip "/gtfs/tods.zip?date=2027-03-01" /world/map.geojson /world/alignments.geojson \
               / /viewer/viewer.js /viewer/buildings.geojson \
               "/gtfs-rt/vehicle-positions?at=$at" "/gtfs-rt/trip-updates?at=$at" "/gtfs-rt/alerts?at=$at" \
               "/gtfs-rt/vehicle-positions?at=$at&format=json" "/gtfs-rt/vehicle-positions?at=$at&from=$now&speed=10"; do

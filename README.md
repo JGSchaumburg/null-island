@@ -36,6 +36,7 @@ It takes a few seconds to build the schedule, then open:
 
 - <http://127.0.0.1:8080/> for the map viewer, or <http://127.0.0.1:8080/p/baseline/> for the perfect schedule
 - <http://127.0.0.1:8080/gtfs/schedule.zip> for the GTFS Schedule feed
+- <http://127.0.0.1:8080/gtfs/tods.zip> for the operations export in [TODS](https://tods-transit.org/) 2.1.0: deadheads, depots, one run per block, the fleet and a week of vehicle assignments (add `?date=2027-03-01` for another week)
 - <http://127.0.0.1:8080/gtfs-rt/vehicle-positions>, `/gtfs-rt/trip-updates` and `/gtfs-rt/alerts` for GTFS Realtime (add `?format=json` to read them)
 - <http://127.0.0.1:8080/version> and <http://127.0.0.1:8080/healthz>
 

@@ -2,6 +2,7 @@
 
     null-island validate [--root DIR]
     null-island gtfs [--root DIR] [--out FILE]
+    null-island tods [--root DIR] [--date YYYY-MM-DD] [--out FILE] [--applied FILE]
     null-island serve [--root DIR] [--host HOST] [--port PORT]
     null-island viewer-assets [--root DIR]
     null-island streets [--root DIR] [--route ROUTE] [--depot DEPOT]
@@ -12,6 +13,11 @@ failure, `<code> <world id or record path>: <what is wrong>`, then a summary. Ex
 
 `gtfs` validates the world, then writes the GTFS Schedule zip of specs/feeds/gtfs-schedule.md to
 dist/gtfs/schedule.zip under the repo root, or to --out. It writes nothing if the world fails.
+
+`tods` validates the world, then writes the TODS 2.1.0 export of specs/behaviors/non-revenue.md#the-operations-feeds
+to dist/gtfs/tods.zip under the repo root, or to --out: the same bytes /gtfs/tods.zip serves for that --date, the
+first of the seven service dates its vehicle assignments cover (default 2027-03-01, a Monday). --applied also writes
+the schedule zip with the supplements applied by the standard's rules, for the GTFS validator.
 
 `serve` validates the world, builds the schedule in memory and serves the endpoints of
 specs/api/endpoints.md over plain HTTP on --port, or the PORT environment variable, default 8080.
@@ -79,6 +85,46 @@ def cmd_gtfs(args):
     version = texts["feed_info.txt"].splitlines()[1].split(",")[5]
     print(f"gtfs: feed_version {version}; " + "; ".join(f"{n} {c}" for n, c in rows.items()))
     print(f"gtfs: wrote {out}, {len(data)} bytes")
+    return 0
+
+
+def cmd_tods(args):
+    import datetime
+
+    from . import realtime, schedule, tods
+
+    try:
+        w = world.load(args.root)
+    except FileNotFoundError as e:
+        print(f"null-island: {e}", file=sys.stderr)
+        return 2
+    try:
+        start = datetime.date.fromisoformat(args.date)
+    except ValueError:
+        print(f"null-island: --date must be YYYY-MM-DD, not {args.date}", file=sys.stderr)
+        return 2
+    problems = validate.run(w)
+    if problems:
+        for p in problems:
+            print(p)
+        print(f"tods: not built, the world has {len(problems)} problems (run null-island validate)")
+        return 1
+    export = tods.Export(realtime.Model(schedule.build(w)))
+    if args.date != start.isoformat() or not export.in_range(start):
+        print(f"null-island: --date {args.date} is not a date in the calendar", file=sys.stderr)
+        return 2
+    texts = export.files(start)
+    writes = [(args.out or os.path.join(w.root, "dist", "gtfs", "tods.zip"), gtfs.zip_bytes(texts))]
+    if args.applied:
+        writes.append((args.applied, gtfs.zip_bytes(tods.apply(gtfs.files(w), texts))))
+    for out, data in writes:
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        with open(out, "wb") as fh:
+            fh.write(data)
+    rows = {name: text.count("\n") - 1 for name, text in texts.items()}
+    print(f"tods: TODS {tods.VERSION} from {start.isoformat()}; " + "; ".join(f"{n} {c}" for n, c in rows.items()))
+    for out, data in writes:
+        print(f"tods: wrote {out}, {len(data)} bytes")
     return 0
 
 
@@ -306,6 +352,13 @@ def main(argv=None):
     g.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
     g.add_argument("--out", help="where to write the zip (default: dist/gtfs/schedule.zip under the repo root)")
     g.set_defaults(func=cmd_gtfs)
+    o = sub.add_parser("tods", help="build the TODS 2.1.0 export of specs/behaviors/non-revenue.md")
+    o.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
+    o.add_argument("--date", default="2027-03-01",
+                   help="the first of the seven service dates of the vehicle assignments (default: 2027-03-01)")
+    o.add_argument("--out", help="where to write the zip (default: dist/gtfs/tods.zip under the repo root)")
+    o.add_argument("--applied", help="also write the schedule zip with the supplements applied here")
+    o.set_defaults(func=cmd_tods)
     r = sub.add_parser("serve", help="serve the feeds and the endpoints of specs/api/endpoints.md")
     r.add_argument("--root", help="the repo root (default: the nearest one at or above the current directory)")
     r.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)")
