@@ -2094,6 +2094,7 @@ function renderTime(state) {
   if (T.playing) $('link-box').hidden = true;
   if (state.report) setStatus(state.report);
   else $('status').textContent = T.want !== null ? speedText() : '';   // what a press while loading will do
+  if (FEEDS.open) refreshFeeds(state);   // a step or a pause changes the moment the links name
 }
 
 function setStatus(r) {
@@ -2658,6 +2659,196 @@ function setupAlerts(state) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The feeds list (specs/screens/map-viewer.md#feeds): the links to the data the map is drawn from. It reads; it
+// changes nothing, and opening it starts no work on the map.
+
+const FEED_GROUPS = [
+  { name: 'Realtime', line: 'GTFS Realtime · new every 5 s', feeds: [
+    { name: 'Vehicle positions', what: 'Where each vehicle is and which trip it runs.', path: '/gtfs-rt/vehicle-positions', realtime: true },
+    { name: 'Trip updates', what: 'Predicted arrivals, delays, cancellations and detours.', path: '/gtfs-rt/trip-updates', realtime: true },
+    { name: 'Alerts', what: 'Service alerts in force.', path: '/gtfs-rt/alerts', realtime: true },
+  ] },
+  { name: 'Schedule', line: 'Zip files · change with each build', feeds: [
+    { name: 'GTFS Schedule', what: 'Stops, routes, trips and timetables.', path: '/gtfs/schedule.zip' },
+    { name: 'TODS operations', what: 'Deadheads, depots, runs, the fleet and a week of vehicle assignments.', path: '/gtfs/tods.zip', dated: true },
+  ] },
+  { name: 'Map files', line: 'GeoJSON', feeds: [
+    { name: 'Base map', what: 'Land, water, districts, roads and places.', path: '/world/map.geojson' },
+    { name: 'Line alignments', what: 'The path of each line and route.', path: '/world/alignments.geojson' },
+    { name: 'Street model', what: 'Every street segment and intersection, with ids.', path: '/world/streets.geojson' },
+  ] },
+];
+const FEED_LIST = FEED_GROUPS.flatMap((g) => g.feeds);
+const FEEDS = { open: false, now: false, timer: null, state: null };
+
+// The moment a "this time" link names, Unix seconds on the feed's step: the paused moment; playing, the drawn time
+// rounded down to the step; before the first moment is shown, the page's own `at`; else null, no time.
+function feedsMoment(state) {
+  if (!T.playing && T.moment !== null) return T.moment;
+  const t = T.playing && state && state.fleet ? state.fleet.drawnTime(performance.now()) : null;
+  if (t !== null && Number.isFinite(t)) return Math.floor(t / STEP_S) * STEP_S;
+  if (!QS.has('at')) return null;
+  const at = QS.get('at');
+  const s = /^\d+$/.test(at) ? Number(at) : Date.parse(at) / 1000;
+  return Number.isFinite(s) ? Math.floor(s / STEP_S) * STEP_S : null;
+}
+
+// The page's own profile and seed, only as its query names them; under the prefix the profile is in the path.
+function namedQuery() {
+  return KEEP.filter((name) => QS.has(name)).map((name) => `${name}=${encodeURIComponent(QS.get(name))}`);
+}
+
+// A feed's link, without the host: the page's prefix, the path, and the query the rules give it. Never `speed`,
+// `from`, `non_revenue` or any other parameter of the page.
+function feedPath(f, state, json = false) {
+  const t = FEEDS.now ? null : feedsMoment(state);
+  const q = [];
+  if (f.realtime) {
+    if (t !== null) q.push(`at=${isoSecond(t)}`);
+    q.push(...namedQuery());
+    if (json) q.push('format=json');
+  } else if (f.dated && t !== null) {
+    q.push(`date=${isoSecond(t).slice(0, 10)}`);
+  }
+  return `${PREFIX}${f.path}${q.length ? `?${q.join('&')}` : ''}`;
+}
+
+function versionPath() {
+  const q = namedQuery();
+  return `${PREFIX}/version${q.length ? `?${q.join('&')}` : ''}`;
+}
+
+function buildFeeds() {
+  const source = document.querySelector('#note a');
+  const docs = `${source ? source.href.replace(/\/$/, '') : 'https://github.com/JarvusInnovations/null-island'}/blob/main/specs/api/endpoints.md`;
+  let html = '<div class="feeds-mode" role="radiogroup" aria-label="Realtime links">Realtime links:'
+    + '<label><input type="radio" name="feeds-mode" value="moment" checked> this time</label>'
+    + '<label><input type="radio" name="feeds-mode" value="now"> now</label></div>';
+  for (const g of FEED_GROUPS) {
+    html += `<h2>${esc(g.name)}<span class="kind">${esc(g.line)}</span></h2><ul>`;
+    for (const f of g.feeds) {
+      const i = FEED_LIST.indexOf(f);
+      const open = f.realtime
+        ? `<a class="feed-open" target="_blank" rel="noopener" aria-label="${esc(f.name)} as JSON">JSON</a>`
+        : `<a class="feed-open" download aria-label="Get ${esc(f.name)}">Get</a>`;
+      html += `<li data-feed="${i}"><div class="feed-head"><span class="feed-name">${esc(f.name)}`
+        + '</span>'
+        + `<button type="button" class="feed-copy" aria-label="Copy the ${esc(f.name)} link">Copy</button>${open}</div>`
+        + `<div class="feed-what">${esc(f.what)}</div><code class="feed-path"></code></li>`;
+    }
+    html += '</ul>';
+  }
+  html += '<p class="feeds-foot">Other profiles are under <code>/p/&lt;profile&gt;/</code>: <code>/p/baseline/</code> runs exactly on'
+    + ' schedule. <a class="feeds-version" target="_blank" rel="noopener"><code>/version</code></a> describes the running build.'
+    + ` Every endpoint and parameter: <a href="${esc(docs)}" target="_blank" rel="noopener">the endpoints documentation</a>.</p>`
+    + '<p id="feeds-said" class="sr-only" role="status" aria-live="polite"></p>';
+  $('feeds').innerHTML = html;
+}
+
+// Rewrite the links shown where they changed: a step, the clock running on, or the mode.
+function refreshFeeds(state) {
+  const list = $('feeds');
+  for (const li of list.querySelectorAll('li[data-feed]')) {
+    const f = FEED_LIST[Number(li.dataset.feed)];
+    const path = feedPath(f, state);
+    if (li.dataset.path === path) continue;
+    li.dataset.path = path;
+    li.querySelector('.feed-path').textContent = path;
+    li.querySelector('.feed-open').href = f.realtime ? feedPath(f, state, true) : path;
+  }
+  const v = list.querySelector('.feeds-version');
+  if (v && v.getAttribute('href') !== versionPath()) v.href = versionPath();
+}
+
+function setFeedsOpen(state, open) {
+  const list = $('feeds');
+  FEEDS.open = open;
+  list.hidden = !open;
+  $('feeds-toggle').setAttribute('aria-expanded', String(open));
+  clearInterval(FEEDS.timer);
+  FEEDS.timer = null;
+  if (!open) return;
+  // One list open at a time: the time form, the legend and the alerts list close.
+  for (const [button, box] of [['time-toggle', 'time-form'], ['legend-toggle', 'legend'], ['alerts-toggle', 'alerts']]) {
+    $(box).hidden = true;
+    $(button).setAttribute('aria-expanded', 'false');
+  }
+  if (!list.firstChild) buildFeeds();
+  refreshFeeds(state);
+  // The links follow the clock, checked once a second outside the frame, only while the list is open.
+  FEEDS.timer = setInterval(() => refreshFeeds(state), 1000);
+}
+
+async function copyFeed(state, li, button) {
+  const f = FEED_LIST[Number(li.dataset.feed)];
+  const url = `${location.origin}${feedPath(f, state)}`;
+  let copied = false;
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch (e) { /* refused: select the link instead */ }
+  }
+  if (!copied) {
+    // The link shown becomes the full link, selected, and the browser's copy command is tried.
+    const code = li.querySelector('.feed-path');
+    code.textContent = url;
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
+  }
+  button.textContent = copied ? 'Copied' : 'Selected';
+  clearTimeout(button.copyTimer);
+  button.copyTimer = setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+  const said = $('feeds-said');
+  said.textContent = '';
+  setTimeout(() => { said.textContent = copied ? `${f.name} link copied` : `${f.name} link selected: copy it`; }, 50);
+}
+
+function setupFeeds(state) {
+  FEEDS.state = state;
+  const toggle = $('feeds-toggle'), list = $('feeds');
+  toggle.onclick = () => setFeedsOpen(state, list.hidden);
+  // Opening the time form, the legend or the alerts list closes the feeds list. Their own handlers run first.
+  document.querySelector('#panel > .buttons').addEventListener('click', (e) => {
+    const b = e.target instanceof Element ? e.target.closest('button') : null;
+    if (b && b !== toggle && FEEDS.open && b.getAttribute('aria-expanded') === 'true') setFeedsOpen(state, false);
+  });
+  list.addEventListener('change', (e) => {
+    if (e.target.name !== 'feeds-mode') return;
+    FEEDS.now = e.target.value === 'now';
+    refreshFeeds(state);
+  });
+  list.addEventListener('click', (e) => {
+    const el = e.target instanceof Element ? e.target : null;
+    const li = el && el.closest('li[data-feed]');
+    if (!li) return;
+    const copy = el.closest('.feed-copy');
+    if (copy) { copyFeed(state, li, copy); return; }
+    freshOpenLink(state, el);
+  });
+  // JSON takes the moment at the press, also from a middle click or the context menu.
+  for (const ev of ['auxclick', 'contextmenu', 'focusin']) list.addEventListener(ev, (e) => freshOpenLink(state, e.target));
+  window.__viewer.feeds = {
+    get open() { return FEEDS.open; },
+    get now() { return FEEDS.now; },
+    path: (name, json = false) => feedPath(FEED_LIST.find((f) => f.name === name), state, json),
+    version: versionPath,
+  };
+}
+
+function freshOpenLink(state, target) {
+  const a = target instanceof Element ? target.closest('.feed-open') : null;
+  const li = a && a.closest('li[data-feed]');
+  if (!li) return;
+  const f = FEED_LIST[Number(li.dataset.feed)];
+  a.href = feedPath(f, state, Boolean(f.realtime));
+}
+
+// ---------------------------------------------------------------------------------------------
 // The page
 
 function defaultCamera(map) {
@@ -2922,6 +3113,7 @@ async function main() {
   window.__viewer.refresh = () => refreshDisruptions(state);
   setupTimeForm(state);
   setupTimeControls(state);   // Pause and Space are kept from here on, applied once the first moment is shown
+  setupFeeds(state);
   setupForeground(state);
   const [[world, alignments], buildings, zip] = await loadFiles();
   showLoading('Drawing the map');
