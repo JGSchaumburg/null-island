@@ -26,7 +26,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
-from . import gtfs, profiles, realtime, schedule, streets, validate, viewer, world
+from . import gtfs, profiles, realtime, schedule, streets, tods, validate, viewer, world
 
 PROTOBUF = "application/x-protobuf"
 GEOJSON = "application/geo+json"
@@ -41,6 +41,8 @@ EXPOSED = b"ETag, Null-Island-Profile, Null-Island-Profile-Source, Null-Island-S
 UNIX = re.compile(r"-?[0-9]+")
 DECIMAL = re.compile(r"[0-9]+(\.[0-9]+)?")
 INTEGER = re.compile(r"[0-9]+")
+ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+TODS_PARAMS = ("date",)
 
 
 def service_version():
@@ -240,6 +242,34 @@ class Service:
         self.model = realtime.Model(s)
         self.feed = functools.lru_cache(maxsize=64)(self._feed)
         self.viewer = viewer.Viewer(w, texts)   # the page at / and its files under /viewer/ (specs/screens/map-viewer.md)
+        self._tods = None                       # the TODS export, planned on its first request
+        self.tods_zip = functools.lru_cache(maxsize=16)(self._tods_zip)
+
+    def _tods_zip(self, start):
+        if self._tods is None:
+            self._tods = tods.Export(self.model)
+        return self._tods.zip(start)
+
+    def tods_start(self, params):
+        """(start date, max-age) of a /gtfs/tods.zip request (specs/api/endpoints.md#the-tods-export). The clock
+        is read only without date. Raises BadParameter."""
+        given = collect(params, TODS_PARAMS)
+        if "date" in given:
+            v = given["date"]
+            try:
+                start = datetime.date.fromisoformat(v) if ISO_DATE.fullmatch(v) else None
+            except ValueError:
+                start = None
+            if start is None:
+                raise BadParameter("date", "date must be a date YYYY-MM-DD")
+            max_age = FIXED_MAX_AGE
+        else:
+            now = self.clock() // 1_000_000_000
+            start = datetime.date.fromordinal(now // realtime.DAY + realtime.EPOCH)
+            max_age = min(FILE_MAX_AGE, realtime.DAY - now % realtime.DAY)
+        if not self.model.first_day <= start.toordinal() <= self.model.last_day:
+            raise BadParameter("date", "the date falls outside the calendar range of the feed")
+        return start, max_age
 
     def _feed(self, name, t, profile, seed, fmt, non_revenue=False):
         return realtime.feed(self.model, name, t, profiles.parse(profile, self.model.factors), seed, fmt,
@@ -263,6 +293,16 @@ class Service:
         except (BadParameter, UnknownFactor) as e:
             return error(400, e.body())
         return self.file_response(self.schedule_zip, "application/zip")
+
+    async def tods_zip_handler(self, request):
+        try:
+            self.check_prefix(request)
+            start, max_age = self.tods_start(request.query_params.multi_items())
+        except (BadParameter, UnknownFactor) as e:
+            return error(400, e.body())
+        etag = f'"{self.feed_version}-{self.service_version}-tods-{start.strftime("%Y%m%d")}"'
+        return Response(self.tods_zip(start), media_type="application/zip",
+                        headers={"ETag": etag, "Cache-Control": f"public, max-age={max_age}"})
 
     async def world_handler(self, request):
         body = self.world_files.get(request.path_params["name"])
@@ -483,6 +523,7 @@ def create_app(root=None, clock=time.time_ns):
     svc = Service(root, clock)
     data = [
         ("/gtfs/schedule.zip", svc.schedule_zip_handler),
+        ("/gtfs/tods.zip", svc.tods_zip_handler),
         *((f"/gtfs-rt/{name}", svc.realtime_handler) for name in realtime.FEEDS),
         ("/world/{name}", svc.world_handler),
         ("/version", svc.version_handler),
