@@ -2679,7 +2679,7 @@ const FEED_GROUPS = [
   ] },
 ];
 const FEED_LIST = FEED_GROUPS.flatMap((g) => g.feeds);
-const FEEDS = { open: false, now: false, timer: null, state: null };
+const FEEDS = { open: false, now: false, timer: null, sized: false, state: null };
 
 // The moment a "this time" link names, Unix seconds on the feed's step: the paused moment; playing, the drawn time
 // rounded down to the step; before the first moment is shown, the page's own `at`; else null, no time.
@@ -2732,7 +2732,7 @@ function buildFeeds() {
         ? `<a class="feed-open" target="_blank" rel="noopener" aria-label="${esc(f.name)} as JSON">JSON</a>`
         : `<a class="feed-open" download aria-label="Get ${esc(f.name)}">Get</a>`;
       html += `<li data-feed="${i}"><div class="feed-head"><span class="feed-name">${esc(f.name)}`
-        + '</span>'
+        + `${f.realtime ? '' : ' <span class="feed-size"></span>'}</span>`
         + `<button type="button" class="feed-copy" aria-label="Copy the ${esc(f.name)} link">Copy</button>${open}</div>`
         + `<div class="feed-what">${esc(f.what)}</div><code class="feed-path"></code></li>`;
     }
@@ -2760,6 +2760,25 @@ function refreshFeeds(state) {
   if (v && v.getAttribute('href') !== versionPath()) v.href = versionPath();
 }
 
+// Each file's size, from one HEAD each, once for the life of the page. Nothing in the page holds a byte count.
+function readFeedSizes(state) {
+  if (FEEDS.sized) return;
+  FEEDS.sized = true;
+  for (const li of $('feeds').querySelectorAll('li[data-feed]')) {
+    const f = FEED_LIST[Number(li.dataset.feed)];
+    if (f.realtime) continue;
+    const init = { method: 'HEAD' };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(LIMITS.stall);
+    fetch(feedPath(f, state), init).then((r) => {
+      const n = Number(r.headers.get('Content-Length'));
+      if (!r.ok || !(n > 0)) return;
+      const size = n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`;
+      const gz = /\bgzip\b/.test(r.headers.get('Content-Encoding') || '');
+      li.querySelector('.feed-size').textContent = gz ? `${size} gzipped` : size;
+    }).catch(() => { /* no size */ });
+  }
+}
+
 function setFeedsOpen(state, open) {
   const list = $('feeds');
   FEEDS.open = open;
@@ -2775,6 +2794,7 @@ function setFeedsOpen(state, open) {
   }
   if (!list.firstChild) buildFeeds();
   refreshFeeds(state);
+  readFeedSizes(state);
   // The links follow the clock, checked once a second outside the frame, only while the list is open.
   FEEDS.timer = setInterval(() => refreshFeeds(state), 1000);
 }

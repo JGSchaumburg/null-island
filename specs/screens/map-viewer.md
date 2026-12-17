@@ -29,6 +29,7 @@ The viewer reads only public endpoints of the same service, the same ones any cl
 | Delays, cancelled trips, skipped stops and detours | `/gtfs-rt/trip-updates` in protobuf, with its `TripModifications`, `Shape` and `Stop` entities ([Disruptions](#disruptions)) |
 | Alerts | `/gtfs-rt/alerts` in protobuf ([Disruptions](#disruptions)) |
 | Provisional buildings | `/viewer/buildings.geojson` ([Buildings](#buildings)) |
+| The sizes of the files in the feeds list | A `HEAD` of each, once, when the list first opens ([Feeds](#feeds)) |
 
 The viewer reads the schedule's tables in the browser: the files above, plus `feed_info.txt` for the feed's first and last dates ([Time controls](#time-controls)). It reads them from `/viewer/schedule-tables.zip`, which holds exactly those five files of `/gtfs/schedule.zip`, each with the same bytes ([Assets](#assets)). It never reads `stop_times.txt`, which drawing does not need. That file is 325 kB of the published zip's 349 kB, so a phone would spend most of the schedule's download on it. It decodes all three realtime feeds with protobuf.js and the official `gtfs-realtime.proto`, so the viewer proves the same bytes any client gets. It decodes a detour's `encoded_polyline` itself, by Google's polyline algorithm at precision 5, as the [detours spec](../behaviors/disruption.md#detours) writes it.
 
@@ -188,7 +189,7 @@ The feeds list gives a reader the links to the data the map is drawn from, so th
   | | | Street model | `Every street segment and intersection, with ids.` | `/world/streets.geojson` | **Get** |
 
 - Each feed shows its name, its line, its link as a path with its query, without the host, and two buttons. **Copy** copies the link with the page's origin in front. **JSON** opens the realtime link with `format=json` added, in a new tab. **Get** downloads the file (a link with `download`), so the page is never left. Each button's accessible name names its feed: `Copy the Vehicle positions link`, `Vehicle positions as JSON`, `Get Base map`.
-- No file size is shown. A size written into the page would go stale with the next build.
+- **Sizes.** When the list first opens, the page asks each of the five files for its headers, one `HEAD` each, once for the life of the page, and shows the `Content-Length` beside the file's name, in kB (`350 kB`), or MB with one decimal from 1,000 kB. When the answer was compressed (`Content-Encoding: gzip`, as the GeoJSON files are to a browser) it says so (`36 kB gzipped`), since that is what is downloaded. A failed, refused or stalled answer shows no size. No size is written into the page, so none goes stale.
 - A footnote under the groups says that other profiles are under `/p/<profile>/` (`/p/baseline/` runs exactly on schedule), that `/version` describes the running build, with a link to it, and links to the endpoints documentation, [`specs/api/endpoints.md`](../api/endpoints.md) in the repository the **Source** link names.
 
 **The links.** Each link is a fixed request that gives the same answer to anyone who opens it, by the [endpoints](../api/endpoints.md) rules:
@@ -202,7 +203,7 @@ The feeds list gives a reader the links to the data the map is drawn from, so th
 
 **Copy.** In a secure context it uses the clipboard API. When that is missing or refuses, the link shown becomes the full link and is selected, and the viewer tries the browser's copy command. The button then reads `Copied`, or `Selected` when the copy command failed too, for 2 seconds, keeping its width, and a polite live region in the list says `Vehicle positions link copied` or `Vehicle positions link selected: copy it`. It never fails silently.
 
-**Cost.** Opening the list starts no work on the map and adds nothing to the frame. Building it and the once-a-second check run outside the map's drawing, and it makes no request; a paused map stays idle with the list open.
+**Cost.** Opening the list starts no work on the map and adds nothing to the frame. Building it, its five `HEAD` requests and the once-a-second check run outside the map's drawing; a paused map stays idle with the list open.
 
 ### Details on hover or tap
 

@@ -91,6 +91,8 @@ class Page:
         self.page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
         self.page.on("pageerror", lambda e: self.errors.append(str(e)))
         self.page.on("request", lambda r: self.requests.append(r.url))
+        self.methods = []
+        self.page.on("request", lambda r: self.methods.append((r.method, r.url)))
         self.page.goto(url)
         self.page.wait_for_function("window.__viewer && (window.__viewer.ready || window.__viewer.errors.length)",
                                     timeout=120000)
@@ -2975,7 +2977,7 @@ NEVER_IN_A_FEED_LINK = ("non_revenue", "deadheads", "resume", "speed", "from=")
 
 SHOWN_FEEDS = """() => [...document.querySelectorAll('#feeds li[data-feed]')].map((li) => {
   const a = li.querySelector('.feed-open'), c = li.querySelector('.feed-copy');
-  return { name: li.querySelector('.feed-name').textContent.trim(), path: li.querySelector('.feed-path').textContent,
+  return { name: li.querySelector('.feed-name').firstChild.textContent.trim(), path: li.querySelector('.feed-path').textContent,
            open: a.getAttribute('href'), openText: a.textContent, openLabel: a.getAttribute('aria-label'),
            download: a.hasAttribute('download'), target: a.getAttribute('target'), copyLabel: c.getAttribute('aria-label') };
 })"""
@@ -3040,6 +3042,10 @@ def test_the_feeds_list_links_every_feed_by_the_rules(base, browser):
         p.page.evaluate("new Promise((done) => { const m = window.__viewer.state.map; m.once('idle', done); m.triggerRepaint(); })")
         assert p.page.evaluate(FRAMES_IN, 2000) == 0, "the map drew with the list open"
         check_feeds(p, base, at=WEEKDAY_0800)
+        # Sizes from the service's HEAD answers, one per file, once.
+        p.page.wait_for_function("[...document.querySelectorAll('#feeds .feed-size')].every((s) => s.textContent)", timeout=60000)
+        sizes = p.js("[...document.querySelectorAll('#feeds .feed-size')].map((s) => s.textContent)")
+        assert len(sizes) == 5 and all(re.fullmatch(r"\d+(\.\d)? (kB|MB)( gzipped)?", s) for s in sizes), sizes
         # A step moves the moment the links name.
         p.page.click("#step-forward")
         settle(p)
@@ -3058,9 +3064,12 @@ def test_the_feeds_list_links_every_feed_by_the_rules(base, browser):
         assert p.js("[document.getElementById('alerts').hidden, document.getElementById('feeds').hidden]") == [True, False]
         p.page.click("#feeds-toggle")
         assert p.js("document.getElementById('feeds').hidden")
-        # The list asks for nothing itself: no feed file was requested by the page.
-        asked = [u for u in p.requests if "/gtfs/" in u or "/world/streets" in u]
-        assert asked == [], asked
+        # One HEAD for each file the page does not read itself, across three openings, and nothing else.
+        asked = [(m, u) for m, u in p.methods if "/gtfs/" in u or "/world/" in u and "/world/map" not in u and "/world/alignments" not in u]
+        assert sorted(asked) == [("HEAD", f"{base}/gtfs/schedule.zip"), ("HEAD", f"{base}/gtfs/tods.zip?date=2027-03-01"),
+                                 ("HEAD", f"{base}/world/streets.geojson")], asked
+        heads = [u for m, u in p.methods if m == "HEAD"]
+        assert len(heads) == 5 and len(set(heads)) == 5, heads
         p.clean(base)
     finally:
         p.close()

@@ -119,6 +119,7 @@ button:disabled:hover { background: #fff; }
 #feeds li:last-child { border-bottom: 0; }
 #feeds .feed-head { display: flex; align-items: center; gap: 5px; }
 #feeds .feed-name { font-weight: 600; flex: 1; }
+#feeds .feed-size { font-weight: normal; color: #4a4a4a; font-size: 12px; white-space: nowrap; }
 #feeds .feed-head button, #feeds .feed-head a { font-size: 12px; padding: 1px 7px; line-height: 18px; box-sizing: border-box;
   border: 1px solid #8a8a8a; border-radius: 5px; background: #fff; color: #1d1d1d; text-decoration: none; text-align: center; }
 #feeds .feed-head .feed-copy { width: 4.8em; padding-left: 0; padding-right: 0; }
