@@ -200,6 +200,7 @@ The feeds list gives a reader the links to the data the map is drawn from, so th
 - GTFS Schedule and the map files carry no parameters. `non_revenue`, `deadheads`, `resume` and every other parameter of the page are never in a link.
 - Realtime links put their parameters in the order `at`, `profile`, `seed`, then `format=json` for **JSON**.
 - While the list is open and playing, the links shown follow the clock: the moment is checked once a second, outside the frame's drawing, and a link is rewritten only when it changes. **Copy** and **JSON** take the moment at the press, so they are never a second behind. The check stops when the list closes.
+- One moment is taken for the whole list each time its links are written, by the check or at a press, so a row's path, its **Copy** link and its **JSON** link, and every row, always name the same moment.
 
 **Copy.** In a secure context it uses the clipboard API. When that is missing or refuses, the link shown becomes the full link and is selected, and the viewer tries the browser's copy command. The button then reads `Copied`, or `Selected` when the copy command failed too, for 2 seconds, keeping its width, and a polite live region in the list says `Vehicle positions link copied` or `Vehicle positions link selected: copy it`. It never fails silently.
 

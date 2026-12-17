@@ -3002,9 +3002,10 @@ def status_of(url):
         return r.status
 
 
-def check_feeds(p, base, at=None, prefix="", named=""):
-    """Every feed shown is the spec's link, its buttons name it, and it and its JSON answer 200."""
-    rows = p.js(SHOWN_FEEDS)
+def check_feeds(p, base, at=None, prefix="", named="", rows=None):
+    """Every feed shown is the spec's link, its buttons name it, and it and its JSON answer 200. `rows` are the rows
+    as read in one go (SHOWN_FEEDS), when the caller took `at` from them; else they are read here."""
+    rows = p.js(SHOWN_FEEDS) if rows is None else rows
     assert [r["name"] for r in rows] == list(FEED_PATHS)
     for r in rows:
         want = expected_feed(r["name"], at, prefix, named)
@@ -3090,9 +3091,11 @@ def test_feed_links_while_playing_name_the_moment_on_the_clock(base, browser):
         iso = lambda t: f"{utc(t):%Y-%m-%dT%H:%M:%S}Z"
         assert fresh["path"] in (f"/gtfs-rt/vehicle-positions?at={iso(fresh['a'])}", f"/gtfs-rt/vehicle-positions?at={iso(fresh['b'])}")
         assert re.fullmatch(r"/gtfs-rt/trip-updates\?at=2027-03-01T08:\d\d:\d[05]Z&format=json", fresh["json"]), fresh
-        first = p.js("document.querySelector('#feeds .feed-path').textContent")
+        # The rows are read once, and the moment is taken from them: the list may be rewritten between two reads.
+        rows = p.js(SHOWN_FEEDS)
+        first = rows[0]["path"]
         at = first.split("at=")[1]
-        check_feeds(p, base, at=at)
+        check_feeds(p, base, at=at, rows=rows)
         # The links shown follow the clock, checked once a second.
         p.page.wait_for_function(f"document.querySelector('#feeds .feed-path').textContent !== {json.dumps(first)}", timeout=15000)
         # Copy takes the moment at the press.
@@ -3106,6 +3109,14 @@ def test_feed_links_while_playing_name_the_moment_on_the_clock(base, browser):
         moment = copied.split("at=")[1]
         assert copied == f"{base}/gtfs-rt/vehicle-positions?at={moment}" and before <= datetime.fromisoformat(moment).timestamp() <= after
         assert status_of(copied) == 200
+        # One moment for the whole list: with the clock a step on at every reading of it, a row's path, its JSON
+        # link and every other row still name the same moment.
+        p.js("""(() => { const f = window.__viewer.state.fleet, drawn = f.drawnTime.bind(f); let n = 0;
+          f.drawnTime = (now) => drawn(now) + 5 * n++; })()""")
+        shown = p.js("document.querySelector('#feeds .feed-path').textContent")
+        p.page.wait_for_function(f"document.querySelector('#feeds .feed-path').textContent !== {json.dumps(shown)}", timeout=5000)
+        rows = p.js(SHOWN_FEEDS)
+        check_feeds(p, base, at=rows[0]["path"].split("at=")[1], rows=rows)
         p.clean(base)
     finally:
         p.close()

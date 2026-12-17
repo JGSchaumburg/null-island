@@ -2698,10 +2698,15 @@ function namedQuery() {
   return KEEP.filter((name) => QS.has(name)).map((name) => `${name}=${encodeURIComponent(QS.get(name))}`);
 }
 
-// A feed's link, without the host: the page's prefix, the path, and the query the rules give it. Never `speed`,
-// `from`, `non_revenue` or any other parameter of the page.
-function feedPath(f, state, json = false) {
-  const t = FEEDS.now ? null : feedsMoment(state);
+// The moment the list's links name: none under "now", else the moment on the clock. Taken once for the whole list
+// each time it is written, so a row's path, its Copy link and its JSON link, and every row, name the same moment.
+function linksMoment(state) {
+  return FEEDS.now ? null : feedsMoment(state);
+}
+
+// A feed's link at moment `t` (from linksMoment), without the host: the page's prefix, the path, and the query the
+// rules give it. Never `speed`, `from`, `non_revenue` or any other parameter of the page.
+function feedPath(f, t, json = false) {
   const q = [];
   if (f.realtime) {
     if (t !== null) q.push(`at=${isoSecond(t)}`);
@@ -2745,16 +2750,16 @@ function buildFeeds() {
   $('feeds').innerHTML = html;
 }
 
-// Rewrite the links shown where they changed: a step, the clock running on, or the mode.
+// Rewrite the links shown where they changed: a step, the clock running on, or the mode. One moment for them all.
 function refreshFeeds(state) {
-  const list = $('feeds');
+  const list = $('feeds'), t = linksMoment(state);
   for (const li of list.querySelectorAll('li[data-feed]')) {
     const f = FEED_LIST[Number(li.dataset.feed)];
-    const path = feedPath(f, state);
+    const path = feedPath(f, t);
     if (li.dataset.path === path) continue;
     li.dataset.path = path;
     li.querySelector('.feed-path').textContent = path;
-    li.querySelector('.feed-open').href = f.realtime ? feedPath(f, state, true) : path;
+    li.querySelector('.feed-open').href = f.realtime ? feedPath(f, t, true) : path;
   }
   const v = list.querySelector('.feeds-version');
   if (v && v.getAttribute('href') !== versionPath()) v.href = versionPath();
@@ -2764,12 +2769,13 @@ function refreshFeeds(state) {
 function readFeedSizes(state) {
   if (FEEDS.sized) return;
   FEEDS.sized = true;
+  const t = linksMoment(state);
   for (const li of $('feeds').querySelectorAll('li[data-feed]')) {
     const f = FEED_LIST[Number(li.dataset.feed)];
     if (f.realtime) continue;
     const init = { method: 'HEAD' };
     if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(LIMITS.stall);
-    fetch(feedPath(f, state), init).then((r) => {
+    fetch(feedPath(f, t), init).then((r) => {
       const n = Number(r.headers.get('Content-Length'));
       if (!r.ok || !(n > 0)) return;
       const size = n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`;
@@ -2799,9 +2805,12 @@ function setFeedsOpen(state, open) {
   FEEDS.timer = setInterval(() => refreshFeeds(state), 1000);
 }
 
+// Copy and JSON take the moment at the press: the list is rewritten at it first, so what is copied or opened is
+// the link the row then shows.
 async function copyFeed(state, li, button) {
   const f = FEED_LIST[Number(li.dataset.feed)];
-  const url = `${location.origin}${feedPath(f, state)}`;
+  refreshFeeds(state);
+  const url = `${location.origin}${li.dataset.path}`;
   let copied = false;
   if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
     try {
@@ -2855,17 +2864,14 @@ function setupFeeds(state) {
   window.__viewer.feeds = {
     get open() { return FEEDS.open; },
     get now() { return FEEDS.now; },
-    path: (name, json = false) => feedPath(FEED_LIST.find((f) => f.name === name), state, json),
+    path: (name, json = false) => feedPath(FEED_LIST.find((f) => f.name === name), linksMoment(state), json),
     version: versionPath,
   };
 }
 
 function freshOpenLink(state, target) {
   const a = target instanceof Element ? target.closest('.feed-open') : null;
-  const li = a && a.closest('li[data-feed]');
-  if (!li) return;
-  const f = FEED_LIST[Number(li.dataset.feed)];
-  a.href = feedPath(f, state, Boolean(f.realtime));
+  if (a && a.closest('li[data-feed]')) refreshFeeds(state);
 }
 
 // ---------------------------------------------------------------------------------------------
