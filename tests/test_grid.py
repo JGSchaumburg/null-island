@@ -2,7 +2,8 @@
 level crossings (specs/world/base-map.md#level-crossings).
 
 Measured against the same map with the band and the level crossings taken off by the scripts' own `without`, so
-the checks hold whatever other road a later change adds: main's numbers plus these."""
+the checks hold whatever other road a later change adds: main's numbers plus these. Maeve's Crossing, a road that
+came later and cuts the ring once more, is taken off both sides by its own `without` (tests/test_named_places.py)."""
 import hashlib
 import importlib.util
 import io
@@ -64,21 +65,31 @@ def w():
     return world.load(REPO)
 
 
-def taken_off(grid, crossings):
-    """The committed world with the band, its squares and the level crossings taken off: main's map before this."""
+@pytest.fixture(scope="module")
+def maeves_crossing():
+    return load("maeves_crossing")
+
+
+def taken_off(grid, crossings, maeves_crossing=None):
+    """The committed world with the band, its squares and the level crossings taken off: main's map before this.
+    With maeves_crossing, that road is taken off too, for the street model's counts."""
     w0 = world.load(REPO)
-    w0.geo[world.MAP].features = crossings.without(grid.without(w0.map))
+    features = w0.map if maeves_crossing is None else maeves_crossing.without(w0.map)
+    w0.geo[world.MAP].features = crossings.without(grid.without(features))
     return w0
 
 
 @pytest.fixture(scope="module")
-def before(grid, crossings):
-    return streets.build(taken_off(grid, crossings))
+def before(grid, crossings, maeves_crossing):
+    return streets.build(taken_off(grid, crossings, maeves_crossing))
 
 
 @pytest.fixture(scope="module")
-def after(w):
-    return streets.build(w)
+def after(maeves_crossing):
+    # The committed world but for Maeve's Crossing, which counts its own (tests/test_named_places.py).
+    w1 = world.load(REPO)
+    w1.geo[world.MAP].features = maeves_crossing.without(w1.map)
+    return streets.build(w1)
 
 
 def roads(features):

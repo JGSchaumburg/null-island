@@ -167,8 +167,9 @@ def test_footways_are_not_streets(w, campus):
     bare.geo[world.MAP].features = [f for f in bare.map if not f["id"].startswith("footway/")]
     without = streets.build(bare)
     assert (list(st.intersections), list(st.segments)) == (list(without.intersections), list(without.segments))
-    # 48, 43 of routes 9, 10 and 11, route 1's 56 more on the ring, and route 7's block that Wylie Way cuts in two
-    assert len({s for p in st.patterns.values() for s in p.segments}) == 91 + 56 + 1
+    # 48, 43 of routes 9, 10 and 11, route 1's 56 more on the ring, route 7's block that Wylie Way cuts in two, and
+    # route 1's block of Radius Road and route 4's stretch of Shore Road that Maeve's Crossing cuts in two
+    assert len({s for p in st.patterns.values() for s in p.segments}) == 91 + 56 + 1 + 2
     walks = {f["id"].partition("/")[2] for f in campus["footway"]}
     assert not walks & set(st.roads)
     assert not any(w_ in i for i in st.intersections for w_ in walks)

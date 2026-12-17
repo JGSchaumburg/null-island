@@ -279,8 +279,9 @@ def test_the_command():
     grid = sum(1 for i in full.intersections.values() if all(r.startswith("grid-") for r in i.roads))
     assert out.stdout.splitlines()[0] == (f"streets: {len(full.roads)} roads; {len(full.intersections)} intersections, "
                                           f"{grid} on the downtown grid; {len(full.segments)} segments; "
-                                          f"{91 + 56 + 1} with a scheduled bus, 15 more on detour paths")
-    # Route 1 on the ring's 56 new cuts, and route 7's block of North 4th Street that Wylie Way cuts in two.
+                                          f"{91 + 56 + 1 + 2} with a scheduled bus, 15 more on detour paths")
+    # Route 1 on the ring's 56 new cuts, route 7's block of North 4th Street that Wylie Way cuts in two, and
+    # Maeve's Crossing's two Ts: route 1's block of Radius Road and route 4's stretch of Shore Road, each cut in two.
     assert "  route/bus-7/0: 33 segments, 32 intersections mid-trip, 6403 m" in out.stdout
     assert "     889.4 m  intersection grid-y+4--wylie-way" in out.stdout
     assert "     200.4 m  segment grid-y+4/grid-x+2/grid-x+3 (against its coordinates)" in out.stdout

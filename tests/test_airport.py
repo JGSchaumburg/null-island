@@ -231,16 +231,16 @@ def test_airport_way_continues_northeast_boulevard_from_shore_road(by_id):
 
 
 def test_the_street_model_has_the_two_new_roads():
-    # With the grid's band, Wylie Way and the level crossings taken off by their own scripts: main's numbers when
+    # With the grid's band, Wylie Way, Maeve's Crossing and the level crossings taken off by their own scripts: main's numbers when
     # the airport came, whatever the band adds (tests/test_grid.py).
     w = world.load(REPO)
     tools = {}
-    for name in ("grid", "level_crossings", "four_square_park"):
+    for name in ("grid", "level_crossings", "four_square_park", "maeves_crossing"):
         spec = importlib.util.spec_from_file_location(name, REPO / "tools" / "world" / f"{name}.py")
         tools[name] = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tools[name])
     w.geo[world.MAP].features = tools["level_crossings"].without(
-        tools["grid"].without(tools["four_square_park"].without(w.map)))
+        tools["grid"].without(tools["four_square_park"].without(tools["maeves_crossing"].without(w.map))))
     st = streets.build(w)
     assert {"roads": len(st.roads), "intersections": len(st.intersections), "segments": len(st.segments)} == STREETS_AFTER
     assert sorted(i for i in st.intersections if "airport-way" in i) == [
