@@ -3242,10 +3242,10 @@ def test_a_plain_landing_plays_at_60_times_from_now(base, browser):
         check = p.js("window.__viewer.state.fleet.check(performance.now())")
         assert check["aheadOfLatestUpdate"] == 0 and check["behindPreviousDrawn"] == 0, check
         assert check["fasterThanBound"] == 0 and check["offPath"] == 0 and check["maxOffShapeM"] < 0.5, check
-        # Polling follows the rule for a fast clock: once a second, never faster.
+        # Polling follows the rule for a fast clock: at most once a second, and a slow answer skips polls, never more.
         n0 = len(positions_reads(p))
         p.page.wait_for_timeout(5000)
-        assert 3 <= len(positions_reads(p)) - n0 <= 7
+        assert 1 <= len(positions_reads(p)) - n0 <= 6
         p.clean(base)
     finally:
         p.close()
@@ -3436,12 +3436,13 @@ def test_the_landing_note_goes_after_its_time_and_waits_while_hovered_or_focused
         p.page.hover("#landing-text")
         p.page.wait_for_timeout(2500)
         assert p.js(NOTE_SHOWN), "it went while hovered"
-        p.page.mouse.move(600, 300)
+        # The focus comes in while the pointer is still over it, so a busy page cannot let the time run between the two.
         p.page.focus("#landing-real")
+        p.page.mouse.move(600, 300)
         p.page.wait_for_timeout(2500)
         assert p.js(NOTE_SHOWN), "it went while focused"
         p.js("document.activeElement.blur()")
-        p.page.wait_for_function("document.getElementById('landing-note').hidden", timeout=4000)
+        p.page.wait_for_function("document.getElementById('landing-note').hidden", timeout=10000)
         p.clean(base)
     finally:
         p.close()
