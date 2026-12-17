@@ -121,8 +121,9 @@ def test_the_neutral_day_resolves_to_20_kmh_and_no_waits_everywhere_a_bus_runs(c
     paths = [*st.patterns.values(), *st.detours.values()]
     segs = {s for p in paths for s in p.segments}
     ints = {c.intersection for p in paths for c in p.crossings}
-    # With a scheduled bus, route 1's 56 more on the ring, route 7's block that Wylie Way cuts in two, detours.
-    assert len(segs) == 91 + 56 + 1 + 15 and len(ints) > 31
+    # With a scheduled bus, route 1's 56 more on the ring, route 7's block that Wylie Way cuts in two, route 1's and
+    # route 4's that Maeve's Crossing cuts in two, detours.
+    assert len(segs) == 91 + 56 + 1 + 2 + 15 and len(ints) > 31
     picked = frozenset(schedule.build(w).disruptions.picked(profiles.REALISTIC, profiles.NAMED))
     for ymd in (MONDAY, SATURDAY):
         for period in sorted(p["id"] for p in w.records("periods")):
@@ -186,10 +187,13 @@ def test_a_signal_class_matches_in_any_order_and_no_signal_means_no_wait(w):
 
 
 def test_areas_hold_a_midpoint_on_their_edge(w, committed):
-    # Every midpoint and point is more than 1 m inside exactly one district today (traffic.md#the-typical-day).
+    # Every midpoint and point is more than 1 m inside exactly one district today (traffic.md#the-typical-day), but
+    # Maeve's Crossing's midpoint, which lies on Zero Lake and so in no district.
     cw, t = committed
     places = t.places
-    assert all(len(a) == 1 for a in places.segment_areas.values())
+    causeway = "maeves-crossing/radius-road/shore-road"
+    assert places.segment_areas[causeway] == set()
+    assert all(len(a) == 1 for s, a in places.segment_areas.items() if s != causeway)
     assert all(len(a) == 1 for a in places.intersection_areas.values())
     edges = [shape(f["geometry"]).exterior for f in cw.map if f["id"].startswith("district/")]
     for p in [traffic.midpoint(s) for s in places.st.segments.values()] + \

@@ -82,7 +82,7 @@ MAP_KINDS = {
     "park": ("Polygon", {"leisure": {"park"}}, set()),
     "place": ("Point", {"place": {"sea"}}, set()),
     "poi": ("Point", {"amenity": {"townhall"}, "townhall:type": {"city"}}, set()),
-    "road": ("LineString", {"highway": {"primary", "secondary", "residential"}}, set()),
+    "road": ("LineString", {"highway": {"primary", "secondary", "residential"}}, {"embankment"}),
     "bridge": ("LineString", {"bridge": {"yes"}, "layer": {"1"}, "railway": {"rail"}, "carries": ANY}, set()),
     "building": ("Polygon", {"building": ANY}, {"height", "building:levels", "roof:shape", "building:colour",
                                                 "amenity", "access", "bus", "railway", "aeroway"}),
@@ -250,6 +250,12 @@ class Context:
     @cached_property
     def land_with_allowance(self):
         return self.land.buffer(OFF_LAND_M)
+
+    @cached_property
+    def island_with_allowance(self):
+        """The islands with their lakes, for a causeway (M4)."""
+        islands = unary_union([g for _, g in self.islands]) if self.islands else shapely.Polygon()
+        return islands.buffer(OFF_LAND_M)
 
     @cached_property
     def land_within_allowance(self):
@@ -642,10 +648,28 @@ def m4_on_land(ctx):
             g = ctx.geom(f)
             if g is None:
                 continue  # F5, F7
+            if kind == "road" and (f.get("properties") or {}).get("embankment") == "yes":
+                yield from _causeway_on_land(ctx, f, g)
+                continue
             if not ctx.land_with_allowance.covers(g):
                 off = g.difference(ctx.land)
                 size = {"Polygon": f"{off.area:.0f} m²", "Point": "all"}.get(g.geom_type, f"{off.length:.0f} m")
                 yield f["id"], f"{size} of it is off land, more than {OFF_LAND_M} m from the shore"
+
+
+def _causeway_on_land(ctx, f, g):
+    """A causeway, a road tagged embankment=yes, may cross a lake (specs/world/base-map.md#rules-per-kind): every
+    point of it lies on its island, lakes and all, and its ends lie on land."""
+    if g.geom_type != "LineString":
+        return
+    if not ctx.island_with_allowance.covers(g):
+        yield f["id"], f"{g.difference(ctx.island_with_allowance).length:.0f} m of it is off its island: a causeway " \
+                       "crosses a lake, never the sea"
+    for end in (shapely.Point(g.coords[0]), shapely.Point(g.coords[-1])):
+        if not ctx.land_with_allowance.covers(end):
+            yield f["id"], f"its end at {end.x:.5f}, {end.y:.5f} is off land: a causeway ends on land"
+    if g.difference(ctx.land_with_allowance).length <= 0:
+        yield f["id"], "is tagged embankment=yes but crosses no lake"
 
 
 @rule("M5")

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Name Wait For It Way, give North 7th Street its number, and write Stop Times Square, in the base map.
+"""Give South 7th Street and North 7th Street their numbers, and write Stop Times Square, in the base map.
 
     python tools/world/stop_times_square.py          # rewrites world/map.geojson in canonical form
     python tools/world/stop_times_square.py --check  # exits 1 if the committed features differ
 
-South 7th Street (road/grid-y-7) is named Wait For It Way, the one grid street other than a 1st street that carries
-a name while it awaits the owner's decision (specs/world/base-map.md#names-on-the-grid). North 7th Street
-(road/grid-y+7) carries its number. Each keeps its id and its line. Stop
-Times Square is the block north-west of City Hall station, across Meridian Avenue from Jarvus Square and the
-same size, set in about 11 m from the street centre lines.
+Grid streets keep their numbers (specs/world/base-map.md#names-on-the-grid). South 7th Street (road/grid-y-7), once
+Wait For It Way, and North 7th Street (road/grid-y+7), once Mr G Way, carry their numbers. Each keeps its id and its
+line. Stop Times Square is the block north-west of City Hall station, across Meridian Avenue from Jarvus Square and
+the same size, set in about 11 m from the street centre lines.
 
-Wait For It Way crosses the Epsilon Line at grade, so run tools/world/level_crossings.py after this script:
+South 7th Street crosses the Epsilon Line at grade, so run tools/world/level_crossings.py after this script:
 the crossing takes its road's name.
 
 The names and the park are each one line below. A second run writes the same bytes.
@@ -23,7 +22,7 @@ from null_island import geojson, world
 
 ROOT = Path(__file__).resolve().parents[2]
 
-NAMES = {"road/grid-y-7": "Wait For It Way", "road/grid-y+7": "North 7th Street"}
+NAMES = {"road/grid-y-7": "South 7th Street", "road/grid-y+7": "North 7th Street"}
 PARK = ("park/stop-times-square", "Stop Times Square")
 # west, south, east, north in degrees: 0.0001 inside Schrayer Street (lon -0.0018), Equator Street (lat 0),
 # Meridian Avenue (lon 0) and Continuous GTFS Way (lat 0.0018). Jarvus Square mirrored across Meridian Avenue.
